@@ -8,7 +8,7 @@
 
 - 在低频流量下优先低运维、可观测、可恢复。
 - 尽量把业务请求、状态和调度放在 Supabase，不维护常驻 VPS。
-- Netlify 只提供静态前端托管，不充当 API 代理或后台任务平台。
+- vercel 只提供静态前端托管，不充当 API 代理或后台任务平台。
 - Bot 账号固定在一个 Mastodon 实例；MVP 不处理多 Bot 实例部署。
 - 保持领域逻辑与 Mastodon API 适配分离，为未来接入其它 Fediverse 平台预留边界。
 
@@ -16,7 +16,7 @@
 
 ```txt
 浏览器
-  -> Netlify 静态前端
+  -> vercel 静态前端
   -> Supabase Edge Functions
        -> Supabase Postgres / 持久化任务队列
        -> Mastodon API（OAuth、通知、互动读取、发嘟）
@@ -29,7 +29,7 @@ Supabase Cron + pg_net
 
 ### 前端
 
-Netlify 托管单页或静态前端产物。浏览器直接调用 Supabase Edge Functions；不引入 Supabase 自定义域名，也不通过 Netlify 反向代理。前端负责表单、i18n、浏览器时区读取和展示，不直接访问活动底层数据或第三方凭证。
+vercel 托管单页或静态前端产物。浏览器直接调用 Supabase Edge Functions；不引入 Supabase 自定义域名，也不通过 vercel 反向代理。前端负责表单、i18n、浏览器时区读取和展示，不直接访问活动底层数据或第三方凭证。
 
 ### 应用 API 与领域服务
 
@@ -94,7 +94,7 @@ Bot 账号必须接受来自未关注账号和非自身 follower 的 mention；�
 | Mastodon API | OAuth、Bot 通知、互动快照、block 读取、发嘟 | 不丢 cursor；可重试；长期失败将活动标记失败而不是猜测结果。 |
 | drand | 公开随机值及验证材料 | 候选冻结后不更换名单；获取失败进入可重试状态。 |
 | LLM 服务 | 用户主动的表单预填 | 只传目标嘟正文；失败不影响手动创建或开奖。 |
-| Netlify | 静态前端分发 | 不承载业务 API、OAuth 回调或任务执行。 |
+| vercel | 静态前端分发 | 不承载业务 API、OAuth 回调或任务执行。 |
 
 ## 可验证开奖的技术约束
 

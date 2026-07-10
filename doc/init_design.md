@@ -495,7 +495,7 @@ MVP 只做单次授权。
 
 这样用户完成创建授权后，在应用登录态有效期内访问个人页面不需要二次登录。
 
-MVP 前端是 Netlify 静态页面，后端 API 是 Supabase Edge Functions。前端直接调用 Supabase 项目默认域名，通过 `Authorization: Bearer <app_token>` 传递应用登录态，不依赖跨站 cookie，也不要求 Supabase custom domain。
+MVP 前端是 vercel 静态页面，后端 API 是 Supabase Edge Functions。前端直接调用 Supabase 项目默认域名，通过 `Authorization: Bearer <app_token>` 传递应用登录态，不依赖跨站 cookie，也不要求 Supabase custom domain。
 
 ### 12.4 跨实例 OAuth app
 
@@ -551,7 +551,7 @@ MVP 只开发中文界面和中文 Bot 文案，但必须按 i18n 框架组织�
 ### 15.1 部署分工
 
 ```txt
-Netlify
+vercel
   - 仅托管静态前端页面
 
 Supabase
@@ -565,7 +565,7 @@ Supabase
   - Queues / jobs: 状态推进、重试、延迟任务
 ```
 
-前端直接调用 Supabase Edge Functions，不通过 Netlify API proxy。API 鉴权使用 `Authorization: Bearer <app_token>`，Edge Function 校验后再访问数据库和外部 API。
+前端直接调用 Supabase Edge Functions，不通过 vercel API proxy。API 鉴权使用 `Authorization: Bearer <app_token>`，Edge Function 校验后再访问数据库和外部 API。
 
 ### 15.2 Mention 入口
 
