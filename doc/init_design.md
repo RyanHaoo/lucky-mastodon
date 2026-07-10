@@ -477,9 +477,9 @@ MVP 只做单次授权。
 
 长期授权作为未来功能，必须和授权管理 / 撤销入口一起设计。
 
-### 12.3 登录 session
+### 12.3 应用登录态
 
-登录 session 和抽奖授权 credential 分离。
+应用登录态和抽奖授权 credential 分离。
 
 普通登录：
 
@@ -490,10 +490,12 @@ MVP 只做单次授权。
 
 - 直接进行完整 raffle scope OAuth。
 - 回调后保存本次 raffle credential。
-- 同时建立 / 刷新浏览器 session。
-- session 不保存高权限 access token。
+- 同时签发 / 刷新应用登录 token。
+- 应用登录 token 不保存高权限 Mastodon access token。
 
-这样用户完成创建授权后，在 session 有效期内访问个人页面不需要二次登录。
+这样用户完成创建授权后，在应用登录态有效期内访问个人页面不需要二次登录。
+
+MVP 前端是 Netlify 静态页面，后端 API 是 Supabase Edge Functions。前端直接调用 Supabase 项目默认域名，通过 `Authorization: Bearer <app_token>` 传递应用登录态，不依赖跨站 cookie，也不要求 Supabase custom domain。
 
 ### 12.4 跨实例 OAuth app
 
@@ -550,11 +552,7 @@ MVP 只开发中文界面和中文 Bot 文案，但必须按 i18n 框架组织�
 
 ```txt
 Netlify
-  - 前端页面
-  - API functions
-  - OAuth callback
-  - Scheduled Function: 每 1min tick
-  - Background Function: 处理耗时 job
+  - 仅托管静态前端页面
 
 Supabase
   - Postgres
@@ -562,67 +560,91 @@ Supabase
   - jobs 表
   - inbound_events 表
   - 活动 / 候选 / 结果数据
-
-VPS
-  - Mastodon streaming sentinel
-  - 收到 mention 后 POST Netlify /ingest
-  - 每 30s ping Healthchecks
-
-Healthchecks
-  - 90s 未收到 heartbeat
-  - POST Netlify /degrade
-  - 系统进入 degraded mode
+  - Edge Functions: 业务 API、OAuth callback、worker
+  - pg_cron + pg_net: 每 1min 触发 tick
+  - Queues / jobs: 状态推进、重试、延迟任务
 ```
+
+前端直接调用 Supabase Edge Functions，不通过 Netlify API proxy。API 鉴权使用 `Authorization: Bearer <app_token>`，Edge Function 校验后再访问数据库和外部 API。
 
 ### 15.2 Mention 入口
 
-不使用纯 serverless 长连接监听。
+MVP 不使用 VPS、Healthchecks、Mastodon streaming 长连接或 Mastodon Push API。
 
-MVP 使用 VPS streaming sentinel：
+原因：
 
-- 连接 Mastodon streaming notification API。
-- 只监听 Bot mention。
-- 收到 mention 后调用 Netlify `/ingest`。
-- VPS 只做传感器，不处理业务。
+- Mastodon streaming 需要常驻长连接，不适合 Supabase Edge Functions。
+- Mastodon Push API 属于 Web Push 语义，不是普通 webhook；需要额外处理订阅生命周期和 Web Push 加密解密，MVP 复杂度过高。
+- REST polling 最简单、可观测、可重试，符合低运维目标。
 
-VPS 不做：
+MVP 使用 Supabase 双相轮询：
 
-- 不发嘟。
-- 不创建 raffle。
-- 不处理 OAuth。
-- 不抓候选人。
-- 不保存用户授权 token。
-- 不持有 Supabase service role。
+```txt
+pg_cron 每 1min 调用 Edge Function /tick
+  - 立即 poll 一次 Mastodon notifications
+  - 使用 EdgeRuntime.waitUntil:
+      - sleep 30s
+      - 再 poll 一次 Mastodon notifications
+```
 
-`/ingest` 必须有签名或 shared secret。
+效果：
 
-### 15.3 降级模式
+- 最坏 mention 发现延迟约 30 秒。
+- 平均延迟约 15 秒。
+- 无需维护常驻进程。
+- 每分钟只有一次 Edge Function invocation，但包含两次轻量 notifications 请求。
 
-Healthchecks 用作 dead man's switch。
+两次 poll 都写入 `inbound_events`，按 Mastodon notification id 去重。
+
+### 15.3 轮询规则
+
+Bot mention 轮询使用 Bot 账号 token 调用 Mastodon notifications API。
 
 规则：
 
-- VPS 每 30 秒 ping Healthchecks。
-- Healthchecks 90 秒未收到 ping 时调用 Netlify `/degrade`。
-- `/degrade` 切换系统到 degraded mode。
-- degraded mode 下，Netlify 每分钟 tick 时轮询 Mastodon notifications。
-- 不自动恢复。
-- Ryan 手动修复 VPS 后，手动切回 streaming mode。
+- 只处理 mention 类型通知。
+- `private` 目标嘟文直接 mention Bot 时，Bot 即使不关注发起者也应能收到；被 mention 用户属于该嘟文的可见对象。
+- Bot 账号 notification policy 必须接受来自未关注账号、非 follower 和新账号的通知。否则合法的 `@bot` 可能根本不生成可轮询的 notification。
+- 若实例支持 notification policy API，部署时检查相关规则为 `accept`。`filter` 的通知可用 `include_filtered=true` 诊断或兼容读取；`drop` 不生成 notification，不能依赖轮询补回。
+- 使用 `since_id` / cursor 只拉新通知。
+- 每次 poll 限制单批数量，避免异常积压拖垮 tick。
+- 轮询结果写入 `inbound_events`。
+- `inbound_events` 按 Mastodon notification id 唯一去重。
+- 同一目标嘟 A 重复 mention 不重复创建活动。
 
-streaming 和 polling 共用 `inbound_events`，按 Mastodon notification id 去重。
+如果某次 poll 失败：
+
+- 记录错误。
+- 不推进 cursor。
+- 下一次 tick 自动重试。
+
+如果连续失败：
+
+- 记录系统事件。
+- 通知管理员 Ryan。
+- 不需要切换 degraded mode，因为 MVP 没有另一个实时入口。
 
 ### 15.4 任务调度
 
-开奖和状态推进不依赖 VPS。
+开奖和状态推进完全在 Supabase 内完成。
 
-Netlify Scheduled Function 每 1 分钟 tick：
+Supabase `pg_cron` 每 1 分钟调用 Edge Function `/tick`：
 
-- degraded mode 下 poll bot notifications。
 - 处理 inbound_events。
 - 扫描 `active` 且 `end_at <= now` 的 raffle。
 - 推进 freezing / frozen / draw / announce / retry。
 
-耗时任务交给 Netlify Background Function。
+耗时任务不依赖单次长函数跑到底，而是拆成可恢复 job：
+
+- 抓取 favourites 分页。
+- 抓取 reblogs 分页。
+- 抓取 blocks 分页。
+- 构建候选快照。
+- 锁定 drand round。
+- 开奖。
+- 发布结果或失败通知。
+
+每个 job 处理一小段工作，保存 cursor / 中间状态，然后入队下一个 job。这样避免 Edge Function 单次执行时间、内存或网络抖动影响完整流程。
 
 所有 job 需要：
 
