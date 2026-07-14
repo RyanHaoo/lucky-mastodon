@@ -1,20 +1,20 @@
 # Lucky Mastodon
 
-基于 Next.js App Router 的起始应用，已配置 TypeScript、Biome、shadcn/ui、lucide-react 与 Spec Kit。
+A Next.js App Router starter configured with TypeScript, Biome, shadcn/ui, lucide-react, and Spec Kit.
 
-## 启动
+## Getting Started
 
 ```powershell
 npm install
 npm run dev
 ```
 
-访问 `http://localhost:3000`。
+Open `http://localhost:3000`.
 
-## 质量检查
+## Quality Checks
 
 ```powershell
 npm run precommit
 ```
 
-提交前钩子会自动格式化、执行 Biome 的安全修复，并完成 TypeScript 检查。
+The pre-commit hook automatically formats the code, applies safe Biome fixes, and runs TypeScript checks.

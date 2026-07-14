@@ -1,12 +1,13 @@
-# Lucky Mastodon 开发说明
+# Lucky Mastodon Development Guide
 
-## 技术栈
+## Technology Stack
 
-- Next.js 16，App Router，TypeScript，Tailwind CSS 4。
-- 代码质量由 Biome 管理；组件使用 shadcn/ui，图标使用 lucide-react。
-- Spec Kit 已初始化，PowerShell 工作流位于 `.specify/`。
+- Next.js 16, App Router, TypeScript, and Tailwind CSS 4.
+- Biome manages code quality; UI components use shadcn/ui and icons use lucide-react.
+- Spec Kit is initialized, with PowerShell workflows in `.specify/`.
+- Docker Compose is the self-hosting baseline. The target runtime consists of the Next.js web application, a separate worker process, and PostgreSQL.
 
-## 常用命令
+## Common Commands
 
 ```powershell
 npm run dev
@@ -16,11 +17,11 @@ npm run typecheck
 npm run precommit
 ```
 
-Git 提交前钩子会依次执行格式化、Biome lint 的安全修复与 TypeScript 检查。无需执行或处理 `npm audit`。
+The Git pre-commit hook runs formatting, safe Biome lint fixes, and TypeScript checks in sequence. Do not run or address `npm audit`.
 
-## 开发约定
+## Development Conventions
 
-- 使用 App Router；页面与布局放在 `app/`。
-- 优先使用 shadcn/ui 组件和 Lucide 图标，避免重复造基础组件。
-- 文档、README 与新增说明统一使用中文。
-- 需要外部文档时，先查本地 skill；缺少时使用 Context7；仍无结果才进行网络搜索。若使用 Context7 查询常用库，须将对应 library ID 记录在本文件。当前未记录任何 Context7 library ID。
+- Use the App Router; place pages and layouts in `app/`.
+- Prefer shadcn/ui components and Lucide icons instead of recreating foundational UI components.
+- Write all source code, comments, documentation, configuration guidance, and developer-facing text in English.
+- When external documentation is needed, check local skills first, use Context7 if local guidance is unavailable, and search the web only if neither source is sufficient. Record any Context7 library ID used for a common library in this file. No Context7 library IDs are currently recorded.

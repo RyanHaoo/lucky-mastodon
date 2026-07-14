@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Lucky Mastodon",
-  description: "Lucky Mastodon 的起始应用",
+  description: "The Lucky Mastodon starter application",
 };
 
 export default function RootLayout({

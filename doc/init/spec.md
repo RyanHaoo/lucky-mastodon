@@ -1,182 +1,189 @@
-# 长毛象抽奖 Bot 初版功能规格
+# Mastodon Giveaway Bot Initial Feature Specification
 
-## 文档定位
+## Document Purpose
 
-本文定义 MVP 的用户可见行为和业务规则，是后续 `speckit specify` 的输入基础。它不定义数据表、接口、token 格式、算法实现或部署方式。产品背景与取舍见 [prd.md](prd.md)，技术架构见 [tech.md](tech.md)。
+This document defines the MVP's user-visible behavior and business rules and serves as the input foundation for a later `speckit specify` workflow. It does not define database tables, APIs, token formats, algorithm implementations, or deployment methods. See [prd.md](prd.md) for product context and trade-offs, and [tech.md](tech.md) for the technical architecture.
 
-## 范围与术语
+## Scope and Terminology
 
-- **目标嘟文 A**：用户直接 `@bot` 的嘟文，也是活动唯一绑定对象。
-- **创建通知 B**：Bot 对 A 的 direct 回复，只有发起者被 mention，内含创建链接。
-- **活动通知 C**：创建成功后的 Bot 通知；公开活动回复 A，私密活动 direct 回复 A。
-- **结果通知 D**：开奖或失败后的 Bot 通知。
-- **发起者**：目标嘟文 A 的作者，也是唯一能创建、编辑和取消活动的用户。
-- **公开活动**：目标嘟文 A 为 `public` 或 `unlisted`。
-- **私密活动**：目标嘟文 A 为 `private`。
+- **Target post A**: The post in which the user directly mentions `@bot`, and the sole object to which the event is bound.
+- **Creation notification B**: The Bot's direct reply to A. It mentions only the organizer and contains the creation link.
+- **Event notification C**: The Bot notification sent after successful creation. It replies to A for a public event and directly replies to A for a private event.
+- **Result notification D**: The Bot notification sent after a draw or failure.
+- **Organizer**: The author of target post A and the only user who can create, edit, or cancel the event.
+- **Public event**: An event whose target post A has `public` or `unlisted` visibility.
+- **Private event**: An event whose target post A has `private` visibility.
 
-## 支持范围
+## Supported Scope
 
-| 目标嘟文可见性 | 是否支持 | 活动形式 |
+| Target Post Visibility | Supported | Event Type |
 | --- | --- | --- |
-| `public` | 是 | 公开活动 |
-| `unlisted` | 是 | 公开活动 |
-| `private` | 是 | 私密活动 |
-| `direct` | 否 | Bot direct 提示不支持 |
+| `public` | Yes | Public event |
+| `unlisted` | Yes | Public event |
+| `private` | Yes | Private event |
+| `direct` | No | The Bot sends a direct unsupported-message notice |
 
-同一条目标嘟文最多创建一个活动。目标嘟文可以是对其它嘟文的回复，但活动仍只以它本身为对象。
+At most one event may be created for the same target post. The target post may reply to another post, but the event still applies only to the target post itself.
 
-私密活动不要求 Bot 与发起者互相关注：A 直接 mention Bot 后，Bot 是该 `private` 嘟文的明确接收者。Bot 对发起者发送的 B、C 和 D 均为 direct 回复并明确 mention 发起者。账户或客户端自身的通知过滤可能影响用户是否立即看到提醒，但不改变该嘟文的访问范围。
+A private event does not require the Bot and organizer to follow each other. Once A directly mentions the Bot, the Bot is an explicit recipient of that `private` post. B, C, and D are direct replies to the organizer and explicitly mention the organizer. Account-level or client-level notification filtering may affect whether the user sees a notification immediately, but it does not change the post's access scope.
 
-## 创建活动
+## Localization
 
-### 触发与身份确认
+The MVP has one predefined locale: `zh-CN`. Every user-visible string in the frontend and every Bot message, including notices, statuses, validation feedback, default display labels, and failure explanations, must resolve through localization resources or message catalogs. User-visible text must not be hard-coded in frontend, server, worker, or Bot logic. Additional locales are deferred and are not part of the MVP.
 
-1. 用户发布目标嘟文 A，并直接 mention Bot。
-2. Bot 通过持续运行的通知流接收并识别可支持的 A 后，向 A 发送 direct 创建通知 B。
-3. B 含一个绑定 A 的高随机性、一次性创建链接，有效期 24 小时。
-4. 用户打开链接后，以 Mastodon 账号登录并授权创建本活动所需权限。
-5. 系统必须确认授权账号就是 A 的作者；不一致时拒绝继续。
-6. 链接过期或已使用时，用户需要重新发布一条新的 `@bot` 嘟文，不从旧链接续期。
+## Event Creation
 
-如果 Bot 无法发送 B，系统只记录并有限重试；不另行公开创建入口。
+### Trigger and Identity Verification
 
-通知流短暂断开时，系统必须自动重连并补齐断线期间的 notification；同 notification 即使经实时流和补偿读取重复到达，也只能处理一次。长连接不可用期间允许创建通知延迟，但不得把尚未确认是否遗漏的事件视为已处理。
+1. The user publishes target post A and directly mentions the Bot.
+2. After receiving and recognizing a supported A through the continuously running notification stream, the Bot sends direct creation notification B as a reply to A.
+3. B contains a high-entropy, one-time creation link bound to A and valid for 24 hours.
+4. After opening the link, the user signs in with a Mastodon account and authorizes the permissions required to create this event.
+5. The system must verify that the authorized account is the author of A; otherwise, it refuses to continue.
+6. If the link is expired or already used, the user must publish a new post mentioning `@bot`. An old link cannot be renewed.
 
-### 配置与确认
+If the Bot cannot send B, the system records the failure and retries a limited number of times. It does not expose a separate public creation entry point.
 
-发起者须明确确认：
+If the notification stream disconnects briefly, the system must reconnect automatically and recover notifications missed during the interruption. The same notification may arrive through both the real-time stream and recovery retrieval but must be processed only once. While the persistent connection is unavailable, creation notifications may be delayed, but the system must not mark an event as handled before it has determined whether events were missed.
 
-- 截止时间；
-- 中奖人数，范围为 1 至 20；
-- 公开活动的互动条件；
-- 可选标题；
-- 用于对外展示截止时间的时区。
+### Configuration and Confirmation
 
-标题为空时，产品使用“抽奖活动”作为展示名称。截止时间以发起者确认时选定的展示时区显示，系统内部统一以 UTC 处理。
+The organizer must explicitly confirm:
 
-页面初始不填入任何业务默认值。用户可主动点击“LLM 自动解析”：系统仅将目标嘟正文发送给模型服务，尝试填充模型明确识别出的内容，标记自动填充项；不发送授权 token，也不替用户确认或提交。解析失败时仍可手动完成创建。
+- The deadline.
+- The number of winners, from 1 to 20.
+- The interaction requirement for a public event.
+- An optional title.
+- The timezone used to display the deadline externally.
 
-### 创建成功通知
+When the title is empty, the product uses the localized `zh-CN` default giveaway title from the message catalog. The deadline is displayed in the timezone selected during organizer confirmation and is handled internally in UTC.
 
-- 公开活动：Bot 在 A 下回复 C，内容包含抽奖概要和公开详情页链接，回复可见性跟随 A。
-- 私密活动：Bot 在 A 下 direct 回复 C，只 mention 发起者，内容包含抽奖概要和发起者管理链接。
+The page initially provides no business defaults. The user may explicitly select the LLM-assisted parsing action. The system then sends only the target post body to the model service, attempts to fill content that the model identifies clearly, and marks the automatically populated fields. It does not send authorization tokens and does not confirm or submit on the user's behalf. If parsing fails, the user can still complete creation manually.
 
-## 参与资格与快照
+### Successful Creation Notification
 
-### 公开活动互动条件
+- Public event: The Bot replies to A with C. Its localized content includes a giveaway summary and a link to the public details page, and its reply visibility follows A.
+- Private event: The Bot directly replies to A with C, mentions only the organizer, and includes a localized giveaway summary and an organizer management link.
 
-发起者须从以下四种资格条件中选择一种：
+## Eligibility and Snapshot
 
-- 只点星；
-- 只转发；
-- 点星且转发；
-- 点星或转发。
+### Public Event Interaction Requirements
 
-满足条件的用户每人只有一个候选资格，不存在权重或额外抽取机会。
+The organizer must choose one of four eligibility requirements:
 
-### 私密活动互动条件
+- Favorite only.
+- Boost only.
+- Favorite and boost.
+- Favorite or boost.
 
-私密活动固定使用点星参与，不能选择或编辑为转发条件。
+Each eligible user receives exactly one candidacy, with no weighting or additional draw entries.
 
-### 固定排除与边界
+### Private Event Interaction Requirements
 
-- 被发起者 blocked 的账号固定不进入候选名单。
-- muted 状态不影响候选资格。
-- 不提供“必须关注发起者”等额外门槛。
-- 单次活动最多接受 5,000 名候选人；超过上限时活动进入失败处理，不开奖。
+A private event always uses favorite-based participation. It cannot be selected or edited to use a boost requirement.
 
-### 截止与冻结
+### Fixed Exclusions and Limits
 
-到达截止时间后，系统抓取一次互动状态，按抓取时的状态计算候选名单。系统不追踪历史，也不按互动发生时间判断资格：例如截止后产生、但在抓取时已经可见的互动，MVP 不排除；抓取前已经取消的互动不计入。
+- Accounts blocked by the organizer are always excluded from the candidate list.
+- Muted status does not affect eligibility.
+- No additional threshold such as requiring users to follow the organizer is available.
+- A single event accepts at most 5,000 candidates. If it exceeds the limit, the event enters failure handling and no draw occurs.
 
-公开活动必须在冻结后才展示候选名单，活动生效期间不展示实时人数或实时名单。
+### Deadline and Freeze
 
-## 编辑与取消
+After the deadline, the system fetches interaction state once and calculates the candidate list from the state visible at fetch time. It does not track history or determine eligibility from interaction timestamps. For example, the MVP does not exclude an interaction created after the deadline if it is visible when the snapshot is fetched; an interaction removed before the fetch does not count.
 
-### 可编辑范围
+A public event must not display the candidate list until after it is frozen. While the event is active, it displays neither a real-time count nor a real-time list.
 
-活动处于已生效状态时，发起者可修改：
+## Editing and Cancellation
 
-- 截止时间；
-- 中奖人数；
-- 标题；
-- 公开活动的互动条件。
+### Editable Fields
 
-私密活动的点星互动条件固定，不可修改。目标嘟文、发起者、活动可见性和活动模式都不可修改。系统不监听或同步目标嘟文的编辑历史。
+While an event is active, the organizer may change:
 
-新的截止时间须至少晚于当前时间 5 分钟。
+- The deadline.
+- The number of winners.
+- The title.
+- The interaction requirement for a public event.
 
-### 编辑通知
+The favorite-only requirement of a private event is fixed and cannot be changed. The target post, organizer, event visibility, and event type cannot be changed. The system does not listen for or synchronize the target post's edit history.
 
-- 公开活动每次成功编辑后，Bot 都在 A 下新增一条活动更新通知，不静默修改旧通知。
-- 私密活动 direct 通知发起者。
+A new deadline must be at least five minutes later than the current time.
 
-公开活动的结果通知始终回复最新的一条创建或编辑活动通知。
+### Edit Notifications
 
-### 取消
+- After every successful edit to a public event, the Bot adds a new localized event update notification under A instead of silently modifying an earlier notification.
+- For a private event, the Bot sends the organizer a localized direct notification.
 
-发起者可在截止时间前取消活动；开始冻结后不可取消。取消后，系统终止活动、撤销本次授权，并发布与活动可见性相符的取消通知。
+The result notification for a public event always replies to the latest creation or edit event notification.
 
-## 开奖与结果
+### Cancellation
 
-### 活动状态
+The organizer may cancel the event before the deadline. Cancellation is unavailable after freezing begins. After cancellation, the system terminates the event, revokes the event-specific authorization, and publishes a localized cancellation notification that matches the event's visibility.
 
-活动对用户呈现以下主要阶段：
+## Draw and Results
+
+### Event States
+
+The event follows the logical state sequence below. These are internal state keys; each corresponding user-visible label is resolved from the `zh-CN` localization catalog:
 
 ```txt
-待确认 -> 已生效 -> 正在冻结 -> 等待随机源 -> 已开奖 -> 已发布结果
+pending_confirmation -> active -> freezing -> awaiting_randomness -> drawn -> result_published
 ```
 
-创建链接过期、发起者取消、冻结失败、随机源失败和结果通知失败都应显示为明确的终止或待重试状态。已确定的结果不会因通知失败而重新抽取。
+An expired creation link, organizer cancellation, freeze failure, randomness-source failure, or result-notification failure must appear as an explicit terminal or retry-pending state. A determined result is never redrawn because notification delivery failed.
 
-### 候选人数处理
+### Candidate Count Handling
 
-- 候选人数为 0：发布无人中奖结果。
-- 候选人数不超过中奖人数：所有候选人中奖，并说明未使用随机源。
-- 候选人数超过中奖人数：冻结候选名单后，锁定一个尚未产生的 drand 轮次，等随机值可用后再抽取中奖者。
+- If the candidate count is 0, publish a localized no-winner result.
+- If the candidate count does not exceed the winner count, every candidate wins, and the result states that no randomness source was used.
+- If the candidate count exceeds the winner count, freeze the candidate list, lock a drand round that has not yet occurred, and select winners after its random value becomes available.
 
-候选名单冻结后，候选账号删除、改名或实例不可达不改变已得出的结果；Bot 无法 mention 某个中奖者时不重抽。
+After the candidate list is frozen, deletion or renaming of a candidate account, or loss of connectivity to its instance, does not change the result. If the Bot cannot mention a winner, it does not redraw.
 
-### 可验证性
+### Verifiability
 
-公开活动提供可验证闭环：候选名单冻结后才确定未来 drand 轮次；公开详情页展示完整候选名单、候选人数、候选快照摘要、drand 信息、抽取规则版本与中奖结果。私密活动不公开这些验证材料。
+A public event provides a closed verification loop: only after the candidate list is frozen does the system select a future drand round. The public details page displays the complete candidate list, candidate count, candidate snapshot digest, drand information, selection-rule version, and winner result. A private event does not publish this verification material.
 
-### 结果通知
+### Result Notifications
 
-- 公开活动：Bot 在最新活动通知下发布 D，提及发起者和中奖者；无人中奖时只提及发起者。
-- 私密活动：Bot 在 A 下 direct 发布 D，提及发起者和中奖者，不附活动链接。
-- 不提及未中奖参与者，也不额外私信中奖者。
+- Public event: The Bot publishes D under the latest event notification and mentions the organizer and winners. When there is no winner, it mentions only the organizer.
+- Private event: The Bot publishes D directly under A, mentions the organizer and winners, and includes no event link.
+- The Bot does not mention non-winning participants or send additional direct messages to winners.
 
-## 页面与可见性
+All result-notification content resolves from the predefined `zh-CN` localization resources.
 
-### 创建/确认页
+## Pages and Visibility
 
-只有持有有效创建链接并登录为 A 作者的用户可进入。该页面承担配置、授权结果提示和创建确认。
+### Creation and Confirmation Page
 
-### 公开详情页
+Only a user who holds a valid creation link and is signed in as the author of A may enter. This page handles configuration, authorization-result feedback, and creation confirmation.
 
-仅适用于公开活动，任何人可访问。它展示活动规则、目标嘟链接、截止时间、中奖人数和变更历史；冻结后展示候选与验证材料；开奖后展示结果。失败或取消时只显示必要状态与原因，不在取消活动中展示候选名单。
+### Public Details Page
 
-### 发起者管理页与我的发起列表
+This page applies only to public events and is accessible to anyone. It displays event rules, the target-post link, deadline, number of winners, and change history. After freezing, it displays candidates and verification material; after the draw, it displays the result. For a failed or canceled event, it displays only the necessary localized status and reason and does not display a candidate list for a canceled event.
 
-需要最低权限登录。发起者可查看自己发起的活动，并对仍可操作的活动执行编辑或取消。私密活动仅通过发起者管理页查看活动数据，不生成公开详情页。
+### Organizer Management Page and My Events List
 
-## 授权与失败处理
+These views require sign-in with minimum permissions. Organizers can view events they created and edit or cancel events that remain actionable. Private event data is available only through the organizer management page; no public details page is generated.
 
-MVP 的每次活动使用独立授权，不提供永久保存开关。活动取消、开奖完成或冻结失败后，系统撤销并删除本次授权。
+## Authorization and Failure Handling
 
-若授权被撤销、目标嘟不可访问、实例 API 长期异常或候选人数越过上限，活动失败且不产生中奖者：公开活动在最新活动通知下公开说明并提及发起者，私密活动 direct 通知发起者。通知流中断属于可恢复的接入故障，系统重连后先补齐遗漏事件，不把它直接解释为活动失败。若随机源或发嘟短暂失败，系统保留冻结名单和已确定结果并重试，不换名单、不换已锁定的随机轮次、不重抽。
+Each MVP event uses separate authorization and provides no persistent-storage toggle. After cancellation, draw completion, or freeze failure, the system revokes and deletes the event-specific authorization.
 
-## 滥用控制
+If authorization is revoked, the target post becomes inaccessible, an instance API remains unhealthy, or the candidate limit is exceeded, the event fails and produces no winner. For a public event, the Bot posts a localized public explanation under the latest event notification and mentions the organizer. For a private event, the Bot directly sends the organizer a localized explanation. A notification-stream interruption is a recoverable ingestion failure: after reconnecting, the system first recovers missed events and does not interpret the interruption itself as event failure. If the randomness source or post publication fails temporarily, the system retains the frozen list and determined result and retries without changing the list, changing the locked randomness round, or redrawing.
 
-- 同一账号每小时最多触发 10 条不同目标嘟的 Bot 响应；超过时静默忽略并记录。
-- 全局 Bot 每自然日最多响应 50 条不同目标嘟；达到上限后停止发嘟、记录事件并通知管理员。
-- 同一目标嘟的重复 mention 不重复创建活动或重复计数。
+## Abuse Controls
 
-## 明确延期的能力
+- The Bot responds to at most 10 distinct target posts triggered by the same account per hour. Further triggers are silently ignored and recorded.
+- Across all accounts, the Bot responds to at most 50 distinct target posts per calendar day. After reaching the limit, it stops publishing posts, records the event, and notifies the administrator.
+- Repeated mentions in the same target post neither create duplicate events nor increment the count again.
 
-- 用户默认配置和“我参与过的抽奖”。
-- 用户级长期授权及授权管理。
-- 投票、加权、关注门槛和 muted 过滤。
-- 私密活动的公开验证页或参与者群发通知。
-- 管理员面板与完整争议仲裁流程。
+## Explicitly Deferred Capabilities
+
+- User defaults and a list of giveaways in which the user participated.
+- Persistent user-level authorization and authorization management.
+- Voting, weighting, follow requirements, and muted-account filtering.
+- A public verification page or participant-wide notifications for private events.
+- An administrator dashboard and a complete dispute arbitration process.
+- Locales other than the predefined MVP `zh-CN` locale.

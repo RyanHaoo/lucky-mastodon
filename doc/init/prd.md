@@ -1,112 +1,119 @@
-# 长毛象抽奖 Bot 产品需求文档
+# Mastodon Giveaway Bot Product Requirements Document
 
-## 文档定位
+## Document Purpose
 
-本文记录产品意图、已确认的设计决策与后续方向，供产品、设计和开发共同阅读。具体用户行为见 [spec.md](spec.md)，技术架构见 [tech.md](tech.md)。
+This document records the product intent, confirmed design decisions, and future directions for product, design, and engineering. See [spec.md](spec.md) for detailed user behavior and [tech.md](tech.md) for the technical architecture.
 
-## 背景与问题
+## Background and Problem
 
-Mastodon 社区中的抽奖通常依赖人工统计互动、筛选参与者、随机抽取和公布结果。这个过程耗时，而且不同客户端对互动与隐私状态的展示不同，容易让发起者和参与者对候选范围产生疑问。
+Giveaways in Mastodon communities usually require organizers to manually collect interactions, filter participants, draw winners, and publish results. This process is time-consuming, and different clients present interactions and privacy states differently, which can make organizers and participants uncertain about the candidate pool.
 
-本项目提供一个以嘟文为入口的抽奖 Bot：发起者在原嘟中直接提及 Bot，再通过网页完成配置和一次性授权。系统在截止后冻结互动快照，并在需要随机抽取时使用公开随机信标完成开奖。
+This project provides a giveaway Bot that uses a post as its entry point. The organizer mentions the Bot directly in the target post, then completes configuration and one-time authorization on the web. After the deadline, the system freezes an interaction snapshot and, when a random draw is required, uses a public randomness beacon to select winners.
 
-## 目标受众
+## Target Audience
 
-- 有轻量抽奖需求的 Mastodon 用户，例如社区组织者、创作者和活动发起者。
-- 希望规则清晰、结果可解释的公开活动参与者。
-- 以简体中文为主要服务对象，但产品结构应能较低成本地扩展其它语言。
+- Mastodon users with lightweight giveaway needs, such as community organizers, creators, and event hosts.
+- Participants in public events who want clear rules and explainable results.
+- Users primarily served in Simplified Chinese for the MVP, while the product structure should support additional languages at low cost.
 
-## 产品目标
+## Product Goals
 
-- 让发起者无需手动整理点星或转发列表，即可完成一次抽奖。
-- 让公开活动的参与范围和随机过程可被独立复核。
-- 在不要求长期托管用户高权限授权的前提下完成活动。
-- 同时覆盖公开活动与 `private` 嘟文中的小范围活动。
-- 以开源、可自部署和社区可维护为一等目标；标准部署不依赖特定云平台。
+- Allow organizers to complete a giveaway without manually compiling favorite or boost lists.
+- Allow the participant pool and random selection process of public events to be independently verified.
+- Complete events without requiring long-term storage of high-privilege user authorization.
+- Support both public events and small-group events based on `private` posts.
+- Treat open source, self-hosting, and community maintainability as first-class goals; a standard deployment must not depend on a specific cloud platform.
 
-## 非目标
+## Non-Goals
 
-- 不提供奖品发放、领奖、争议仲裁或交易担保。
-- 不支持付费、博彩或以金钱利益为核心的活动。
-- 不支持投票、加权、多次机会或按互动时间戳精确判定资格。
-- MVP 不做用户默认配置、参与历史、用户级长期授权或管理员操作面板。
-- 每个部署只服务一个固定 Mastodon 实例上的 Bot 账号；各个部署之间彼此独立。
+- The product does not provide prize fulfillment, prize claims, dispute arbitration, or transaction guarantees.
+- It does not support paid activities, gambling, or events centered on monetary gain.
+- It does not support voting, weighting, multiple entries, or eligibility determined precisely by interaction timestamps.
+- The MVP does not include user defaults, participation history, persistent user-level authorization, or an administrator dashboard.
+- Each deployment serves only one Bot account on a fixed Mastodon instance; deployments operate independently.
+- The MVP does not ship additional locales beyond the predefined `zh-CN` locale.
 
-## 核心体验
+## Core Experience
 
-### 从一条嘟文开始
+### Start from a Post
 
-用户直接 `@bot` 的嘟文即为目标嘟文。Bot 只响应这条嘟文，不猜测其父嘟或上下文。这样活动对象明确，创建权限也能直接绑定到原作者。
+The post in which a user directly mentions `@bot` is the target post. The Bot responds only to that post and does not infer its parent or surrounding context. This keeps the event target unambiguous and allows creation permissions to be bound directly to the original author.
 
-### 公开活动
+### Public Events
 
-`public` 与 `unlisted` 嘟文创建公开活动。Bot 在活动确认后发布创建或更新通知，提供公开详情页；截止后详情页公开完整候选人列表、随机源信息与结果。公开性用于建立信任，而不是提供实时参与人数。
+`public` and `unlisted` posts create public events. After an event is confirmed, the Bot publishes a creation or update notification that links to a public details page. After the deadline, the details page publishes the complete candidate list, randomness information, and result. Public visibility exists to establish trust, not to provide real-time participation counts.
 
-### 私密活动
+### Private Events
 
-`private` 嘟文创建私密活动，仅支持点星参与。Bot 的创建、更新和结果通知都只 direct 给发起者；开奖结果仅提及发起者和中奖者，不含公开链接。私密指的是 Fediverse 侧的参与可见性，不表示系统不保存活动记录。
+A `private` post creates a private event and supports participation by favorite only. Creation, update, and result notifications from the Bot are sent directly to the organizer. The result mentions only the organizer and winners and contains no public link. Here, private refers to participation visibility on the Fediverse; it does not mean the system stores no event record.
 
-`direct` 嘟文不支持创建活动。
+`direct` posts cannot create events.
 
-### 公平与可验证性
+### Fairness and Verifiability
 
-活动在截止后才抓取一次互动快照。若候选人数多于中奖人数，系统先冻结候选列表，再锁定其后产生的 drand 随机轮次。公开活动会展示候选列表、相关随机信息和可复算规则；候选不足时全员中奖或无人中奖，并清楚说明不需要随机源。
+The system fetches one interaction snapshot only after the deadline. If the number of candidates exceeds the number of winners, the system first freezes the candidate list and then locks a future drand round. Public events display the candidate list, relevant randomness information, and reproducible selection rules. If there are too few candidates, everyone wins or no one wins, and the product clearly states that no randomness source was required.
 
-## 产品原则与已确认决策
+### MVP Localization
 
-| 原则 | 已确认决策 |
+All user-visible frontend copy and Bot messages in the MVP use the predefined `zh-CN` locale. Copy must be resolved through localization resources or message catalogs and must never be hard-coded in application or Bot logic. Additional locales are explicitly deferred, but product flows and message definitions must remain locale-aware so they can be added without rewriting domain behavior.
+
+## Product Principles and Confirmed Decisions
+
+| Principle | Confirmed Decision |
 | --- | --- |
-| 规则可解释 | 互动条件只决定是否入选，不加权；公开活动仅支持点星、转发及其 AND/OR 组合。 |
-| 隐私优先 | 被发起者 blocked 的账号固定排除；不把 muted 状态作为抽奖过滤条件，避免泄露 mute。 |
-| 快照而非追溯 | 截止后只抓一次系统快照，不维护互动历史，也不按点星或转发发生时间过滤。 |
-| 最小授权 | MVP 每个活动单独授权，结束、取消或冻结失败后撤销并删除该活动授权。 |
-| 由原嘟决定可见性 | 活动模式跟随目标嘟的 visibility，发起者不能在页面中切换。 |
-| 人工确认优先 | 表单不设置业务默认值；LLM 解析只在用户主动点击后辅助填充，不能替代确认。 |
-| 有限自动化 | 创建、编辑、冻结、开奖和通知由系统推进；异常后的人工处理依赖运行文档和代码入口，不做管理员面板。 |
-| 自主部署 | 每个社区可独立部署、绑定自己的 Bot 并持有自己的数据；托管平台不是产品运行前提。 |
+| Explainable rules | Interaction requirements determine eligibility only and do not add weight. Public events support favorite, boost, and their AND/OR combinations. |
+| Privacy first | Accounts blocked by the organizer are always excluded. Muted status is not used as a giveaway filter, preventing disclosure of mutes. |
+| Snapshot, not reconstruction | The system captures one snapshot after the deadline, does not maintain interaction history, and does not filter by favorite or boost timestamps. |
+| Minimum authorization | In the MVP, each event has separate authorization, which is revoked and deleted after completion, cancellation, or freeze failure. |
+| Visibility determined by the original post | The event mode follows the target post's visibility and cannot be changed by the organizer on the page. |
+| Explicit confirmation first | The form has no business defaults. LLM parsing only assists with field completion after an explicit user action and cannot replace confirmation. |
+| Bounded automation | The system advances creation, editing, freezing, drawing, and notifications. Manual recovery after exceptional failures relies on operational documentation and code-level entry points, not an administrator dashboard. |
+| Autonomous deployment | Each community can deploy independently, bind its own Bot, and retain its own data. A hosted platform is not a runtime prerequisite. |
+| Locale-aware presentation | MVP frontend copy and Bot messages resolve from the predefined `zh-CN` localization resources; user-visible text is not embedded in application logic. |
 
-## MVP 能力范围
+## MVP Scope
 
-- 从直接 mention 触发、经私密创建链接确认的活动创建。
-- 单次 Mastodon OAuth 授权与发起者身份校验。
-- 公开/未列出活动的点星、转发、AND/OR 参与条件；私密活动的点星参与。
-- 截止前的有限编辑与取消。
-- 截止后的候选快照、候选人数不足处理、drand 随机开奖和结果通知。
-- 公开活动的详情页、变更历史与验证材料；私密活动的发起者管理视图。
-- 中文界面与中文 Bot 文案，并以 i18n 组织文案。
-- 对单账号和全局 Bot 响应设置滥用上限。
+- Event creation triggered by a direct mention and confirmed through a private creation link.
+- One-time Mastodon OAuth authorization and organizer identity verification.
+- Favorite, boost, AND, and OR eligibility conditions for public and unlisted events; favorite eligibility for private events.
+- Limited editing and cancellation before the deadline.
+- Candidate snapshotting after the deadline, insufficient-candidate handling, random selection through drand, and result notifications.
+- A details page, change history, and verification material for public events; an organizer management view for private events.
+- Frontend copy and Bot messages rendered with the predefined `zh-CN` locale through localization resources or catalogs, without hard-coded user-visible strings.
+- Abuse limits for both individual accounts and total Bot responses.
 
-## 重要取舍
+## Important Trade-offs
 
-### 可验证性优先于实时展示
+### Verifiability over Real-Time Display
 
-活动生效期间不显示实时人数。系统只公布冻结后的完整候选名单，避免用户把不断变化的互动状态误认为最终资格。
+The product does not display real-time participation counts while an event is active. It publishes the complete candidate list only after it is frozen, preventing users from mistaking changing interaction state for final eligibility.
 
-### 私密模式不是公开模式的降级版
+### Private Mode Is Not a Degraded Public Mode
 
-私密模式刻意减少能力：没有公开详情页、不支持转发、不公开候选名单和验证材料。这是为了尊重原嘟的可见性边界，而不是技术缺失。
+Private mode intentionally has fewer capabilities: no public details page, no boost-based participation, and no public candidate list or verification material. This respects the visibility boundary of the original post and is not a technical limitation.
 
-### LLM 是便利功能，不是裁决者
+### The LLM Is a Convenience, Not an Arbiter
 
-用户明确点击后才会把目标嘟正文发送给模型服务；模型只填入明确识别到的表单内容，不接触授权 token，也不参与候选、随机或开奖。
+The target post body is sent to the model service only after the user explicitly requests parsing. The model fills only form content it can identify clearly, never receives authorization tokens, and does not participate in candidate selection, randomness, or the draw.
 
-### 单部署单 Bot，而非应用层联邦网络
+### One Bot per Deployment, Not an Application-Layer Federated Network
 
-每个部署使用一个固定 Mastodon 实例承载 Bot。不同社区可以分别部署自己的 Lucky Mastodon，各自管理 Bot、数据和运行责任。系统仍按“平台适配层”和“活动领域逻辑”分离思考，为将来接入其它 Fediverse 平台保留空间；不同部署之间彼此独立，没有连接。
+Each deployment uses a single Bot hosted on a fixed Mastodon instance. Different communities may deploy their own Lucky Mastodon instances and independently manage their Bot, data, and operations. The system still separates the platform adapter from event domain logic to preserve a path for supporting other Fediverse platforms in the future. Deployments remain independent and are not connected to one another.
 
-## 成功标准
+## Success Criteria
 
-- 发起者能在一次网页确认中完成常见抽奖配置，并收到清晰的活动通知。
-- 公开活动在结果发布后能让第三方理解候选范围、是否使用随机源以及如何验证。
-- 私密活动不会意外暴露参与者、候选名单或管理链接。
-- 授权、目标嘟可访问性、外部 API 和发嘟失败时，系统不重抽、不伪造成功，并向发起者给出正确状态。
-- 单机 Docker Compose 部署可长期运行；进程或网络中断后能自动重连、补齐遗漏通知并继续任务。
+- An organizer can complete a common giveaway configuration in one web confirmation flow and receive a clear event notification.
+- After a public result is published, a third party can understand the candidate pool, whether a randomness source was used, and how to verify the result.
+- A private event does not accidentally expose participants, candidate lists, or management links.
+- When authorization, target-post access, an external API, or post publication fails, the system does not redraw or fabricate success and presents the correct status to the organizer.
+- A single-host Docker Compose deployment can run continuously and, after a process or network interruption, automatically reconnect, recover missed notifications, and resume work.
+- Every user-visible frontend string and Bot message is served from the predefined `zh-CN` localization resources rather than hard-coded in implementation logic.
 
-## 后续方向
+## Future Directions
 
-- 用户级长期授权，以及配套的授权查看和撤销入口。
-- 英文和更多语言的界面、Bot 文案与时区友好名称。
-- 更多 Fediverse 平台适配。
-- 私密活动中更完善的中奖通知策略。
-- 面向管理员的运行面板、争议处理与审计视图。
-- 在确认产品价值后，评估更低延迟的消息入口，但不以牺牲低运维为代价。
+- Persistent user-level authorization, with corresponding authorization review and revocation controls.
+- English and additional locales for the interface and Bot messages, together with timezone-friendly names.
+- Adapters for additional Fediverse platforms.
+- More complete winner notification strategies for private events.
+- An administrator operations dashboard, dispute handling, and audit views.
+- After product value is validated, evaluate lower-latency event ingestion without sacrificing low operational overhead.

@@ -12,19 +12,19 @@ export default function Home() {
         <div className="space-y-3">
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Sparkles aria-hidden="true" className="size-4" />
-            Next.js 起始应用
+            Next.js starter application
           </p>
           <h1 className="text-3xl font-semibold tracking-tight">
             Lucky Mastodon
           </h1>
           <p className="max-w-md leading-7 text-muted-foreground">
-            App Router、TypeScript、Biome 与 shadcn/ui
-            已完成配置，可以开始开发。
+            App Router, TypeScript, Biome, and shadcn/ui are configured and
+            ready for development.
           </p>
         </div>
         <Button asChild>
           <a href="https://nextjs.org/docs" rel="noreferrer" target="_blank">
-            查看 Next.js 文档
+            Read the Next.js documentation
             <ArrowRight aria-hidden="true" />
           </a>
         </Button>
