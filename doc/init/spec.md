@@ -100,7 +100,7 @@ A private event always uses favorite-based participation. It cannot be selected 
 
 ### Deadline and Freeze
 
-After the deadline, the system fetches interaction state once and calculates the candidate list from the state visible at fetch time. It does not track history or determine eligibility from interaction timestamps. For example, the MVP does not exclude an interaction created after the deadline if it is visible when the snapshot is fetched; an interaction removed before the fetch does not count.
+After the deadline, the system performs one paginated collection pass over the required interaction and exclusion data, then freezes the resulting candidate list. An account that satisfies the selected interaction requirement when the pass begins and retains every required interaction until the pass completes must be included unless a fixed exclusion applies. For accounts that add or remove a relevant interaction after the pass begins, the MVP does not guarantee either inclusion or exclusion; the observed result may depend on when the relevant API page is fetched. The system does not track interaction history or determine eligibility from interaction timestamps.
 
 A public event must not display the candidate list until after it is frozen. While the event is active, it displays neither a real-time count nor a real-time list.
 
@@ -150,9 +150,9 @@ An expired creation link, organizer cancellation, freeze failure, randomness-sou
 
 After the candidate list is frozen, deletion or renaming of a candidate account, or loss of connectivity to its instance, does not change the result. If the Bot cannot mention a winner, it does not redraw.
 
-### Verifiability
+### Draw Reproducibility
 
-A public event provides a closed verification loop: only after the candidate list is frozen does the system select a future drand round. The public details page displays the complete candidate list, candidate count, candidate snapshot digest, drand information, selection-rule version, and winner result. A private event does not publish this verification material.
+A public event provides a reproducible draw from its published frozen candidate list: only after the candidate list is frozen does the system select a future drand round. The public details page displays the complete candidate list, candidate count, candidate snapshot digest, drand information, selection-rule version, and winner result so that a third party can reproduce the selection result. Candidate-list construction remains a trust boundary: the public material does not independently prove the completeness of Mastodon API responses or the application of the organizer's private block data. A private event does not publish this verification material.
 
 ### Result Notifications
 
@@ -184,9 +184,13 @@ If authorization is revoked, the target post becomes inaccessible, an instance A
 
 ## Abuse Controls
 
-- The Bot responds to at most 10 distinct target posts triggered by the same account per hour. Further triggers are silently ignored and recorded.
-- Across all accounts, the Bot responds to at most 50 distinct target posts per calendar day. After reaching the limit, it stops publishing posts, records the event, and notifies the administrator.
-- Repeated mentions in the same target post neither create duplicate events nor increment the count again.
+- Every attempt to publish a Bot status is attributed to the account that initiated the event and is checked immediately before the Mastodon network request.
+- One initiating account may consume at most 10 publication attempts per UTC hour and 50 publication attempts per UTC calendar day.
+- The Bot as a whole may consume at most 50 publication attempts per UTC hour and 200 publication attempts per UTC calendar day.
+- The system does not maintain an event-level publication counter.
+- A permitted attempt consumes both applicable allowances before the request is sent, regardless of whether Mastodon ultimately accepts the request or returns an error. If either allowance is exhausted, the request is not sent and the publishing adapter reports an ordinary integration failure. The business flow applies its normal request-specific failure handling and does not create a special limit state or recovery path.
+- UTC window boundaries receive no special treatment.
+- Repeated mentions in the same target post do not create duplicate events or intentional duplicate publication work.
 
 ## Explicitly Deferred Capabilities
 

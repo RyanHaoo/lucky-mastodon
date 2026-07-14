@@ -8,7 +8,7 @@ This document records the product intent, confirmed design decisions, and future
 
 Giveaways in Mastodon communities usually require organizers to manually collect interactions, filter participants, draw winners, and publish results. This process is time-consuming, and different clients present interactions and privacy states differently, which can make organizers and participants uncertain about the candidate pool.
 
-This project provides a giveaway Bot that uses a post as its entry point. The organizer mentions the Bot directly in the target post, then completes configuration and one-time authorization on the web. After the deadline, the system freezes an interaction snapshot and, when a random draw is required, uses a public randomness beacon to select winners.
+This project provides a giveaway Bot that uses a post as its entry point. The organizer mentions the Bot directly in the target post, then completes configuration and one-time authorization on the web. After the deadline, the system performs one interaction collection pass and freezes the resulting candidate snapshot. When a random draw is required, it uses a public randomness beacon to select winners.
 
 ## Target Audience
 
@@ -19,7 +19,7 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 ## Product Goals
 
 - Allow organizers to complete a giveaway without manually compiling favorite or boost lists.
-- Allow the participant pool and random selection process of public events to be independently verified.
+- Make the frozen candidate list of public events publicly inspectable and allow the random selection result to be independently reproduced.
 - Complete events without requiring long-term storage of high-privilege user authorization.
 - Support both public events and small-group events based on `private` posts.
 - Treat open source, self-hosting, and community maintainability as first-class goals; a standard deployment must not depend on a specific cloud platform.
@@ -51,7 +51,7 @@ A `private` post creates a private event and supports participation by favorite 
 
 ### Fairness and Verifiability
 
-The system fetches one interaction snapshot only after the deadline. If the number of candidates exceeds the number of winners, the system first freezes the candidate list and then locks a future drand round. Public events display the candidate list, relevant randomness information, and reproducible selection rules. If there are too few candidates, everyone wins or no one wins, and the product clearly states that no randomness source was required.
+The system performs one interaction collection pass after the deadline and freezes the resulting candidate list. An account that already satisfies the selected interaction requirement when collection begins and retains the required interactions throughout the pass is included unless a fixed exclusion applies. Interaction changes made after collection begins have no guaranteed inclusion or exclusion behavior in the MVP. If the number of candidates exceeds the number of winners, the system locks a future drand round after freezing the list. Public events display the candidate list, relevant randomness information, and reproducible selection rules. This material makes the draw reproducible from the published frozen list; it does not independently prove that Mastodon returned a complete interaction set or that private organizer block data was applied correctly. If there are too few candidates, everyone wins or no one wins, and the product clearly states that no randomness source was required.
 
 ### MVP Localization
 
@@ -63,7 +63,7 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 | --- | --- |
 | Explainable rules | Interaction requirements determine eligibility only and do not add weight. Public events support favorite, boost, and their AND/OR combinations. |
 | Privacy first | Accounts blocked by the organizer are always excluded. Muted status is not used as a giveaway filter, preventing disclosure of mutes. |
-| Snapshot, not reconstruction | The system captures one snapshot after the deadline, does not maintain interaction history, and does not filter by favorite or boost timestamps. |
+| Collection pass, not reconstruction | The system performs one post-deadline collection pass and freezes its result. It does not maintain interaction history or filter by favorite or boost timestamps. Interaction changes made during the pass are outside the MVP's guaranteed behavior. |
 | Minimum authorization | In the MVP, each event has separate authorization, which is revoked and deleted after completion, cancellation, or freeze failure. |
 | Visibility determined by the original post | The event mode follows the target post's visibility and cannot be changed by the organizer on the page. |
 | Explicit confirmation first | The form has no business defaults. LLM parsing only assists with field completion after an explicit user action and cannot replace confirmation. |
@@ -80,11 +80,11 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 - Candidate snapshotting after the deadline, insufficient-candidate handling, random selection through drand, and result notifications.
 - A details page, change history, and verification material for public events; an organizer management view for private events.
 - Frontend copy and Bot messages rendered with the predefined `zh-CN` locale through localization resources or catalogs, without hard-coded user-visible strings.
-- Abuse limits for both individual accounts and total Bot responses.
+- Final outbound safety limits for both the initiating account and the Bot as a whole, enforced immediately before Mastodon status-publication requests.
 
 ## Important Trade-offs
 
-### Verifiability over Real-Time Display
+### Frozen Transparency over Real-Time Display
 
 The product does not display real-time participation counts while an event is active. It publishes the complete candidate list only after it is frozen, preventing users from mistaking changing interaction state for final eligibility.
 
@@ -103,7 +103,7 @@ Each deployment uses a single Bot hosted on a fixed Mastodon instance. Different
 ## Success Criteria
 
 - An organizer can complete a common giveaway configuration in one web confirmation flow and receive a clear event notification.
-- After a public result is published, a third party can understand the candidate pool, whether a randomness source was used, and how to verify the result.
+- After a public result is published, a third party can inspect the frozen candidate list, understand whether a randomness source was used, and independently reproduce the result from the published inputs and selection rules.
 - A private event does not accidentally expose participants, candidate lists, or management links.
 - When authorization, target-post access, an external API, or post publication fails, the system does not redraw or fabricate success and presents the correct status to the organizer.
 - A single-host Docker Compose deployment can run continuously and, after a process or network interruption, automatically reconnect, recover missed notifications, and resume work.

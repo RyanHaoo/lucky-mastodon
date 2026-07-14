@@ -5,7 +5,7 @@
 - Next.js 16, App Router, TypeScript, and Tailwind CSS 4.
 - Biome manages code quality; UI components use shadcn/ui and icons use lucide-react.
 - Spec Kit is initialized, with PowerShell workflows in `.specify/`.
-- Docker Compose is the self-hosting baseline. The target runtime consists of the Next.js web application, a separate worker process, and PostgreSQL.
+- Docker Compose is the self-hosting baseline. Each deployment supports exactly one Bot and consists of the Next.js web application, exactly one separate Worker process, and PostgreSQL.
 
 ## Common Commands
 

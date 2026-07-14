@@ -9,12 +9,12 @@ It intentionally does not define the database schema, API contracts, task payloa
 ## Technical Goals and Constraints
 
 - Treat open-source development, community contributions, and single-host self-deployment as first-class goals; no specific cloud platform is a runtime prerequisite.
-- Use Docker, Next.js 16 App Router, a standalone Node.js Worker, and PostgreSQL as the standard technology stack.
+- Use Docker, Next.js 16 App Router, exactly one standalone Node.js Worker, and PostgreSQL as the standard technology stack.
 - Use Masto.js for the persistent Mastodon connection. The project implements runtime supervision and data reliability boundaries around it, rather than implementing
   WebSocket protocol parsing, basic reconnection, or resubscription itself.
 - Run Next.js and the Worker from the same repository, share domain modules between them, and start separate processes from the same application image.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
-- Bind the Bot account to one Mastodon instance. Each deployment runs only one Bot, and the MVP does not implement federation between deployments.
+- Bind the Bot account to one Mastodon instance. Each deployment supports exactly one Bot and one Worker, and the MVP does not implement federation between deployments.
 - Keep domain logic separate from the Mastodon API adapter to preserve a boundary for future Fediverse platform integrations.
 - Define Simplified Chinese (`zh-CN`) as the predefined and default MVP locale. All user-facing frontend and Bot messages must be resolved from localization catalogs or
   equivalent resources and must never be hard-coded in application logic.
@@ -40,7 +40,7 @@ Worker
 The baseline Docker Compose deployment includes at least these services:
 
 - `web`: runs the Next.js standalone Node.js server.
-- `worker`: runs the notification stream supervisor and durable task executor, using the same application image as `web`.
+- `worker`: runs exactly one instance of the notification stream supervisor and durable task executor, using the same application image as `web`.
 - `postgres`: runs PostgreSQL and stores data in a persistent volume.
 
 A production deployment must also terminate TLS in front of `web`. Deployers may use an existing reverse proxy or add Caddy, nginx, or another proxy to Compose.
@@ -69,8 +69,8 @@ lifecycle of an HTTP request, and background tasks cannot depend on a Server Act
 
 ### Worker
 
-The Worker is a long-running Node.js process. It shares domain services, database access, and Mastodon adapters with `web`, but starts from a separate entry point.
-The MVP may run the notification stream supervisor and task execution loop concurrently in one process; module boundaries must allow them to scale independently later.
+The Worker is one long-running Node.js process. It shares domain services, database access, and Mastodon adapters with `web`, but starts from a separate entry point.
+The notification stream supervisor and task execution loop run concurrently inside this one process. Running multiple Worker processes in one deployment is unsupported.
 
 The Worker is responsible for:
 
@@ -79,8 +79,9 @@ The Worker is responsible for:
 - Claiming due tasks and advancing event lifecycles, candidate freezing, randomness-source waiting, and result notifications.
 - Performing retries, mutual exclusion, lease renewal, and failure recording.
 
-Only one active notification stream consumer should exist for a Bot at a time. Workers coordinate replicas through a PostgreSQL advisory lock or a leased leader record.
-Even if duplicate connections briefly exist, a unique constraint on the notification ID must preserve idempotency.
+At startup, the Worker acquires one deployment-wide, session-scoped PostgreSQL advisory lock through a dedicated connection and retains it for its lifetime. If the lock is
+already held, the additional Worker exits without opening a Mastodon connection or claiming tasks. If the dedicated connection is lost, the Worker shuts down rather than
+continuing without singleton enforcement. A unique constraint on the notification ID still preserves idempotency across stream recovery and duplicate delivery.
 
 ### Localization Boundary
 
@@ -133,7 +134,7 @@ Masto.js is responsible for:
 
 Domain logic must not depend directly on Masto.js types. At the boundary, the Mastodon adapter converts library events into the project's own inbound notification data
 structure, allowing the client to be tested, upgraded, or replaced. Masto.js does not access PostgreSQL and is not responsible for cursors, event replay, task creation,
-idempotency, or Worker leader election.
+idempotency, or Worker singleton enforcement.
 
 After receiving an event, the stream consumer only parses, validates, and persists it. It does not execute time-consuming business work inside the connection read loop:
 
@@ -189,6 +190,21 @@ The persistent connection replaces only periodic polling for Bot mention notific
 use paginated Mastodon REST API requests. Publishing posts, OAuth, and token revocation also continue to use their corresponding REST endpoints. A unified Mastodon adapter
 executes these requests with timeouts, rate limiting, retries, and idempotency protection.
 
+### Outbound Publication Safety Limits
+
+All Bot status publication requests pass through one guarded Mastodon publishing adapter and carry the stable identity of the account that initiated the event. Immediately
+before each network request, the adapter persistently claims allowance from exactly two counter scopes, each with hourly and daily UTC windows:
+
+- Initiating account: at most 10 attempts per UTC hour and 50 attempts per UTC calendar day.
+- Bot: at most 50 attempts per UTC hour and 200 attempts per UTC calendar day.
+
+There is no event-level counter. A claimed allowance remains consumed whether the subsequent Mastodon request succeeds, times out, or returns an error. When either limit is
+already exhausted, the adapter does not send the request and reports the same integration-failure interface used for other Mastodon request failures. The business layer
+does not create a dedicated limit state, monitoring path, or recovery flow. Request-specific retry and terminal-failure behavior is defined with the corresponding operation,
+not by this safety mechanism. UTC window boundaries receive no special handling.
+
+The counters are stored in PostgreSQL so a Worker restart cannot reset them. If the adapter cannot verify and claim allowance, it fails closed without contacting Mastodon.
+
 ## Persistence and Asynchronous Tasks
 
 PostgreSQL stores event domain data, identity associations, encrypted authorization data, audit information, inbound notifications, processing positions, and recoverable
@@ -200,25 +216,31 @@ task state. The task table is the source of truth for work and supports at least
 - Success, retryable failure, and terminal failure states.
 - The minimum necessary error summary and a manual retry entry point.
 
-The task executor uses transactions and row locks to claim tasks safely. After a process crash, another Worker can reclaim a task whose lease has expired.
+The task executor uses transactions and row locks to claim tasks safely. After a process crash, the restarted Worker can reclaim a task whose lease has expired.
 PostgreSQL `LISTEN/NOTIFY` may provide a low-latency wake-up signal for new tasks, but it does not replace the durable task table. The Worker must also scan due tasks
 periodically to recover from lost transient notifications.
 
 Time-consuming operations are decomposed into small, idempotent, durable tasks, such as paginated interaction collection, snapshot construction, randomness-source waiting,
 and notification publishing. Tasks resume from saved state rather than depending on process memory, a single timer, or one function invocation completing the entire operation.
 
+Candidate freezing uses one resumable collection pass. The system records the pass start and completion times, persists each completed page and its continuation cursor, and
+does not refresh completed pages during that pass. A failed page may be retried idempotently from its saved cursor. Accounts are deduplicated by stable Mastodon identity.
+An account that satisfies the selected interaction requirement at the start of the pass and retains every required interaction until completion must be present in the
+frozen candidate list unless a fixed exclusion applies. The implementation does not promise a specific outcome for interactions added or removed after the pass begins.
+If the pass cannot complete within its retry policy, the event enters freeze failure handling instead of silently starting a new collection pass.
+
 ## Lifecycle Scheduling
 
 The Worker advances events based on `run_at` in the task table and does not depend on an external platform Cron:
 
 - Creating or editing an event writes a closing task. Changing the closing time updates or replaces the previous task using a stable idempotency key.
-- After an event closes, tasks collect interactions and block information in segments and build a one-time candidate snapshot.
+- After an event closes, tasks perform one resumable, paginated collection pass over interactions and block information and build a candidate snapshot from its persisted observations.
 - After freezing the candidate snapshot, the system writes verifiable materials and locks a future drand round.
 - Waiting for the randomness source and sending result notifications both run as retryable tasks.
 - Once a result is determined, it cannot be drawn again; publication failure retries only the notification.
 
-Every state transition must be protected by database transactions, version numbers, or conditional updates to prevent multiple Workers from freezing candidates, drawing a
-result, or publishing a post concurrently.
+Every state transition must be protected by database transactions, version numbers, or conditional updates to prevent concurrent task execution or re-entry inside the
+Worker from freezing candidates, drawing a result, or publishing a post more than once.
 
 ## Identity, Authorization, and Access Control
 
@@ -249,8 +271,8 @@ to the subsequent technical plan.
 
 ## Technical Constraints for Verifiable Drawings
 
-A public event must store enough immutable snapshot material for independent verification and must lock the randomness round after completing the candidate snapshot.
-Selection follows versioned, deterministic, public rules so that the same candidate snapshot and the same drand value produce the same result.
+A public event must store enough immutable snapshot material for public inspection and independent recomputation of the selection result, and it must lock the randomness round after completing the candidate snapshot.
+Selection follows versioned, deterministic, public rules so that the same candidate snapshot and the same drand value produce the same result. The candidate list and digest make the selected input transparent and stable, but they do not independently attest that Mastodon returned a complete interaction set or that the organizer's private block data was applied correctly. Candidate-list construction is an explicit trust boundary of the deployment.
 
 A private event must still retain enough internal evidence for the organizer to inspect the result, but it does not expose the candidate list or random verification
 material publicly.
@@ -263,7 +285,7 @@ material publicly.
   task leases are stalled.
 - Record state transitions, connection lifecycles, recovery ranges, external request failures, retries, and administrator alert events, but do not record credentials or
   unnecessary complete candidate payloads.
-- Enforce server-side limits on per-user trigger frequency, global Bot posting volume, and candidate count.
+- Enforce the initiating-account and Bot-wide outbound publication limits at the Mastodon request boundary, and enforce the candidate-count limit during freezing.
 - Do not build an administrator dashboard. Provide clear command documentation for manually inspecting state, retrying failed tasks, handling freeze failures, and revoking
   one-time authorization.
 - The baseline self-deployment documentation must cover image upgrades, database migrations, backup, recovery, logs, TLS, and security updates.
@@ -278,8 +300,8 @@ material publicly.
   processes events twice.
 - Simulate a half-open connection with no pong, exhausted Masto.js retries, authentication failure, consecutive `5xx` responses, rate limiting, and streaming origin changes.
   Verify client reconstruction, supervision, backoff, and alerting.
-- Validate stream-consumer leader election, task leases, and idempotency under competing Workers, including duplicate notifications, duplicate tasks, external API timeouts,
-  and post-publication failures.
+- Confirm that a second Worker cannot acquire the deployment-wide advisory lock and exits before consuming the stream or claiming tasks. Validate task-lease recovery and
+  idempotency after Worker restarts, duplicate notifications, duplicate tasks, external API timeouts, and post-publication failures.
 - Run authorization tests against public detail and management endpoints. Confirm that the frontend and application APIs cannot read private events, authorization
   material, or internal task information without permission.
 - Confirm that the drand input, candidate snapshot digest, and selection rules allow an independent recomputation.
@@ -291,7 +313,7 @@ material publicly.
 - Exact configuration for the application image, Compose file, reverse proxy, and health checks.
 - Encryption algorithm and key-management approach for one-time tokens.
 - Application session issuance, rotation, invalidation policy, and cookie configuration.
-- Worker process model, pinned Masto.js version, client adapter, WebSocket health supervision, leader lease, and task-claiming SQL implementation.
+- Worker process model, pinned Masto.js version, client adapter, WebSocket health supervision, singleton advisory-lock key, and task-claiming SQL implementation.
 - Specific selection algorithm, candidate ordering rules, and verification page implementation.
 - LLM provider, model, quotas, content retention, and failure-degradation policy.
 - Additional locale support, translation-management automation, the complete localization build and release pipeline, monitoring services, and administrator alert channels.
