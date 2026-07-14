@@ -8,11 +8,11 @@ This document records the product intent, confirmed design decisions, and future
 
 Giveaways in Mastodon communities usually require organizers to manually collect interactions, filter participants, draw winners, and publish results. This process is time-consuming, and different clients present interactions and privacy states differently, which can make organizers and participants uncertain about the candidate pool.
 
-This project provides a giveaway Bot that uses a post as its entry point. The organizer mentions the Bot directly in the target post, then completes configuration and one-time authorization on the web. After the deadline, the system performs one interaction collection pass and freezes the resulting candidate snapshot. When a random draw is required, it uses a public randomness beacon to select winners.
+This project provides a giveaway Bot that uses a post as its entry point. The organizer mentions the Bot directly in the target post, then completes configuration and separate event-scoped authorization on the web. After the deadline, the system performs one interaction collection pass and freezes the resulting candidate snapshot. When a random draw is required, it uses a public randomness beacon to select winners.
 
 ## Target Audience
 
-- Mastodon users with lightweight giveaway needs, such as community organizers, creators, and event hosts.
+- Mastodon users with lightweight giveaway needs, including organizers whose accounts are hosted on an instance other than the Bot's instance.
 - Participants in public events who want clear rules and explainable results.
 - Users primarily served in Simplified Chinese for the MVP, while the product structure should support additional languages at low cost.
 
@@ -20,7 +20,7 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 
 - Allow organizers to complete a giveaway without manually compiling favorite or boost lists.
 - Make the frozen candidate list of public events publicly inspectable and allow the random selection result to be independently reproduced.
-- Complete events without requiring long-term storage of high-privilege user authorization.
+- Avoid persistent user-level authorization beyond the lifetime of an active event.
 - Support both public events and small-group events based on `private` posts.
 - Treat open source, self-hosting, and community maintainability as first-class goals; a standard deployment must not depend on a specific cloud platform.
 
@@ -30,7 +30,7 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 - It does not support paid activities, gambling, or events centered on monetary gain.
 - It does not support voting, weighting, multiple entries, or eligibility determined precisely by interaction timestamps.
 - The MVP does not include user defaults, participation history, persistent user-level authorization, or an administrator dashboard.
-- Each deployment serves only one Bot account on a fixed Mastodon instance; deployments operate independently.
+- Each deployment serves only one Bot account on a fixed Mastodon instance and supports organizers from remote Mastodon instances; Lucky Mastodon deployments still operate independently.
 - The MVP does not ship additional locales beyond the predefined `zh-CN` locale.
 
 ## Core Experience
@@ -51,7 +51,7 @@ A `private` post creates a private event and supports participation by favorite 
 
 ### Fairness and Verifiability
 
-The system performs one interaction collection pass after the deadline and freezes the resulting candidate list. An account that already satisfies the selected interaction requirement when collection begins and retains the required interactions throughout the pass is included unless a fixed exclusion applies. Interaction changes made after collection begins have no guaranteed inclusion or exclusion behavior in the MVP. If the number of candidates exceeds the number of winners, the system locks a future drand round after freezing the list. Public events display the candidate list, relevant randomness information, and reproducible selection rules. This material makes the draw reproducible from the published frozen list; it does not independently prove that Mastodon returned a complete interaction set or that private organizer block data was applied correctly. If there are too few candidates, everyone wins or no one wins, and the product clearly states that no randomness source was required.
+The system performs one interaction collection pass after the deadline and freezes the resulting candidate list. An account that already satisfies the selected interaction requirement when collection begins and retains the required interactions throughout the pass is included unless a fixed exclusion applies. Eligibility-relevant interaction or block-state changes made after collection begins have no guaranteed inclusion or exclusion behavior in the MVP. If the number of candidates exceeds the number of winners, the system locks a future drand round after freezing the list. Public events display the candidate list, relevant randomness information, and reproducible selection rules. This material makes the draw reproducible from the published frozen list; it does not independently prove that Mastodon returned a complete interaction set or that private organizer block data was applied correctly. If there are too few candidates, everyone wins or no one wins, and the product clearly states that no randomness source was required.
 
 ### MVP Localization
 
@@ -63,8 +63,8 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 | --- | --- |
 | Explainable rules | Interaction requirements determine eligibility only and do not add weight. Public events support favorite, boost, and their AND/OR combinations. |
 | Privacy first | Accounts blocked by the organizer are always excluded. Muted status is not used as a giveaway filter, preventing disclosure of mutes. |
-| Collection pass, not reconstruction | The system performs one post-deadline collection pass and freezes its result. It does not maintain interaction history or filter by favorite or boost timestamps. Interaction changes made during the pass are outside the MVP's guaranteed behavior. |
-| Minimum authorization | In the MVP, each event has separate authorization, which is revoked and deleted after completion, cancellation, or freeze failure. |
+| Collection pass, not reconstruction | The system performs one post-deadline collection pass and freezes its result. It does not maintain interaction history or filter by favorite or boost timestamps. Eligibility-relevant interaction and block-state changes made during the pass are outside the MVP's guaranteed behavior. |
+| Minimum authorization | In the MVP, each event has separate authorization retained only for that event's active lifetime. It is not shared across the organizer's events and is revoked and deleted after completion, cancellation, or freeze failure. |
 | Visibility determined by the original post | The event mode follows the target post's visibility and cannot be changed by the organizer on the page. |
 | Explicit confirmation first | The form has no business defaults. LLM parsing only assists with field completion after an explicit user action and cannot replace confirmation. |
 | Bounded automation | The system advances creation, editing, freezing, drawing, and notifications. Manual recovery after exceptional failures relies on operational documentation and code-level entry points, not an administrator dashboard. |
@@ -74,7 +74,7 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 ## MVP Scope
 
 - Event creation triggered by a direct mention and confirmed through a private creation link.
-- One-time Mastodon OAuth authorization and organizer identity verification.
+- Separate event-scoped Mastodon OAuth authorization and organizer identity verification for both local and remote-instance organizers.
 - Favorite, boost, AND, and OR eligibility conditions for public and unlisted events; favorite eligibility for private events.
 - Limited editing and cancellation before the deadline.
 - Candidate snapshotting after the deadline, insufficient-candidate handling, random selection through drand, and result notifications.
@@ -98,7 +98,7 @@ The target post body is sent to the model service only after the user explicitly
 
 ### One Bot per Deployment, Not an Application-Layer Federated Network
 
-Each deployment uses a single Bot hosted on a fixed Mastodon instance. Different communities may deploy their own Lucky Mastodon instances and independently manage their Bot, data, and operations. The system still separates the platform adapter from event domain logic to preserve a path for supporting other Fediverse platforms in the future. Deployments remain independent and are not connected to one another.
+Each deployment uses a single Bot hosted on a fixed Mastodon instance while accepting organizers from other Mastodon instances through normal federation. Different communities may deploy their own Lucky Mastodon instances and independently manage their Bot, data, and operations. The system still separates the platform adapter from event domain logic to preserve a path for supporting other Fediverse platforms in the future. Lucky Mastodon deployments remain independent and are not connected to one another.
 
 ## Success Criteria
 

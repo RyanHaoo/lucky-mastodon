@@ -10,7 +10,7 @@ This document defines the MVP's user-visible behavior and business rules and ser
 - **Creation notification B**: The Bot's direct reply to A. It mentions only the organizer and contains the creation link.
 - **Event notification C**: The Bot notification sent after successful creation. It replies to A for a public event and directly replies to A for a private event.
 - **Result notification D**: The Bot notification sent after a draw or failure.
-- **Organizer**: The author of target post A and the only user who can create, edit, or cancel the event.
+- **Organizer**: The author of target post A and the only user who can create, edit, or cancel the event. The organizer may belong to a Mastodon instance other than the Bot's instance.
 - **Public event**: An event whose target post A has `public` or `unlisted` visibility.
 - **Private event**: An event whose target post A has `private` visibility.
 
@@ -24,6 +24,8 @@ This document defines the MVP's user-visible behavior and business rules and ser
 | `direct` | No | The Bot sends a direct unsupported-message notice |
 
 At most one event may be created for the same target post. The target post may reply to another post, but the event still applies only to the target post itself.
+
+An organizer from a remote Mastodon instance has the same supported event capabilities as an organizer on the Bot's instance. If the organizer's home instance cannot complete the required identity verification or authorization flow, the system must present a clear failure rather than silently treating remote organizers as unsupported.
 
 A private event does not require the Bot and organizer to follow each other. Once A directly mentions the Bot, the Bot is an explicit recipient of that `private` post. B, C, and D are direct replies to the organizer and explicitly mention the organizer. Account-level or client-level notification filtering may affect whether the user sees a notification immediately, but it does not change the post's access scope.
 
@@ -47,7 +49,7 @@ The MVP has one predefined locale: `zh-CN`. Every user-visible string in the fro
 1. The user publishes target post A and directly mentions the Bot.
 2. After receiving and recognizing a supported A through the continuously running notification stream, the Bot sends direct creation notification B as a reply to A.
 3. B contains a high-entropy, one-time creation link bound to A and valid for 24 hours.
-4. After opening the link, the user signs in with a Mastodon account and authorizes the permissions required to create this event.
+4. After opening the link, the user signs in through the target post author's Mastodon instance and authorizes the permissions required to create this event.
 5. The system must verify that the authorized account is the author of A; otherwise, it refuses to continue.
 6. If the link is expired or already used, the user must publish a new post mentioning `@bot`. An old link cannot be renewed.
 
@@ -66,6 +68,8 @@ The organizer must explicitly confirm:
 - The timezone used to display the deadline externally.
 
 When the title is empty, the product uses the localized `zh-CN` default giveaway title from the message catalog. The deadline is displayed in the timezone selected during organizer confirmation and is handled internally in UTC.
+
+For both initial confirmation and later edits, the submitted deadline must be at least five minutes later than the current server time when the request is validated. Client-side validation may provide immediate feedback but is not authoritative.
 
 The page initially provides no business defaults. The user may explicitly select the LLM-assisted parsing action. The system then sends only the target post body to the model service, attempts to fill content that the model identifies clearly, and marks the automatically populated fields. It does not send authorization tokens and does not confirm or submit on the user's behalf. If parsing fails, the user can still complete creation manually.
 
@@ -100,7 +104,7 @@ A private event always uses favorite-based participation. It cannot be selected 
 
 ### Deadline and Freeze
 
-After the deadline, the system performs one paginated collection pass over the required interaction and exclusion data, then freezes the resulting candidate list. An account that satisfies the selected interaction requirement when the pass begins and retains every required interaction until the pass completes must be included unless a fixed exclusion applies. For accounts that add or remove a relevant interaction after the pass begins, the MVP does not guarantee either inclusion or exclusion; the observed result may depend on when the relevant API page is fetched. The system does not track interaction history or determine eligibility from interaction timestamps.
+After the deadline, the system performs one paginated collection pass over the required interaction and exclusion data, then freezes the resulting candidate list. An account that satisfies the selected interaction requirement when the pass begins and retains every required interaction until the pass completes must be included unless a fixed exclusion applies. When an eligibility-relevant interaction or the organizer's block state changes after the pass begins, the MVP does not guarantee either inclusion or exclusion; the observed result may depend on when the relevant API page is fetched. The system does not track interaction history or determine eligibility from interaction timestamps.
 
 A public event must not display the candidate list until after it is frozen. While the event is active, it displays neither a real-time count nor a real-time list.
 
@@ -117,7 +121,7 @@ While an event is active, the organizer may change:
 
 The favorite-only requirement of a private event is fixed and cannot be changed. The target post, organizer, event visibility, and event type cannot be changed. The system does not listen for or synchronize the target post's edit history.
 
-A new deadline must be at least five minutes later than the current time.
+Deadline edits use the same server-authoritative five-minute minimum defined for initial confirmation.
 
 ### Edit Notifications
 
@@ -178,7 +182,11 @@ These views require sign-in with minimum permissions. Organizers can view events
 
 ## Authorization and Failure Handling
 
-Each MVP event uses separate authorization and provides no persistent-storage toggle. After cancellation, draw completion, or freeze failure, the system revokes and deletes the event-specific authorization.
+Each MVP event uses separate authorization and provides no persistent-storage toggle. The credential is attached to that event and is not shared with other events created by the same organizer. After cancellation, draw completion, or freeze failure, the system revokes and deletes the event-specific authorization.
+
+When an event has at least 24 hours remaining, the system schedules one authorization-health check for 24 hours before its deadline. Creating or editing an event reschedules this check against the current deadline. If an event has less than 24 hours remaining after creation or editing, the system removes any pending pre-freeze check and does not perform a replacement check; authorization is validated during freezing instead.
+
+If the scheduled check finds that authorization is invalid, the Bot sends the organizer one localized direct notification containing an event-bound, one-time reauthorization link. Successful reauthorization replaces the event's stored credential. The freezing operation always validates authorization again. If authorization is invalid when freezing begins, the existing freeze-failure behavior applies and no winner is produced.
 
 If authorization is revoked, the target post becomes inaccessible, an instance API remains unhealthy, or the candidate limit is exceeded, the event fails and produces no winner. For a public event, the Bot posts a localized public explanation under the latest event notification and mentions the organizer. For a private event, the Bot directly sends the organizer a localized explanation. A notification-stream interruption is a recoverable ingestion failure: after reconnecting, the system first recovers missed events and does not interpret the interruption itself as event failure. If the randomness source or post publication fails temporarily, the system retains the frozen list and determined result and retries without changing the list, changing the locked randomness round, or redrawing.
 

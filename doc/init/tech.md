@@ -14,7 +14,7 @@ It intentionally does not define the database schema, API contracts, task payloa
   WebSocket protocol parsing, basic reconnection, or resubscription itself.
 - Run Next.js and the Worker from the same repository, share domain modules between them, and start separate processes from the same application image.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
-- Bind the Bot account to one Mastodon instance. Each deployment supports exactly one Bot and one Worker, and the MVP does not implement federation between deployments.
+- Bind the Bot account to one Mastodon instance while supporting organizers from remote Mastodon instances. Each deployment supports exactly one Bot and one Worker, and the MVP does not connect separate Lucky Mastodon deployments.
 - Keep domain logic separate from the Mastodon API adapter to preserve a boundary for future Fediverse platform integrations.
 - Define Simplified Chinese (`zh-CN`) as the predefined and default MVP locale. All user-facing frontend and Bot messages must be resolved from localization catalogs or
   equivalent resources and must never be hard-coded in application logic.
@@ -226,7 +226,8 @@ and notification publishing. Tasks resume from saved state rather than depending
 Candidate freezing uses one resumable collection pass. The system records the pass start and completion times, persists each completed page and its continuation cursor, and
 does not refresh completed pages during that pass. A failed page may be retried idempotently from its saved cursor. Accounts are deduplicated by stable Mastodon identity.
 An account that satisfies the selected interaction requirement at the start of the pass and retains every required interaction until completion must be present in the
-frozen candidate list unless a fixed exclusion applies. The implementation does not promise a specific outcome for interactions added or removed after the pass begins.
+frozen candidate list unless a fixed exclusion applies. The implementation does not promise a specific outcome for eligibility-relevant interactions or block state that
+changes after the pass begins.
 If the pass cannot complete within its retry policy, the event enters freeze failure handling instead of silently starting a new collection pass.
 
 ## Lifecycle Scheduling
@@ -234,9 +235,11 @@ If the pass cannot complete within its retry policy, the event enters freeze fai
 The Worker advances events based on `run_at` in the task table and does not depend on an external platform Cron:
 
 - Creating or editing an event writes a closing task. Changing the closing time updates or replaces the previous task using a stable idempotency key.
+- If the current deadline is at least 24 hours away, creation or editing schedules one authorization-health task for 24 hours before that deadline. If less than 24 hours remains, it removes any pending health task and relies on authorization validation during freezing.
 - After an event closes, tasks perform one resumable, paginated collection pass over interactions and block information and build a candidate snapshot from its persisted observations.
-- After freezing the candidate snapshot, the system writes verifiable materials and locks a future drand round.
-- Waiting for the randomness source and sending result notifications both run as retryable tasks.
+- After freezing the candidate snapshot, the system writes the corresponding snapshot material for every candidate-count outcome.
+- If the candidate count exceeds the requested winner count, the system locks a future drand round and waits for its value. Otherwise, it records that randomness was unnecessary and determines the zero-winner or everyone-wins result directly.
+- Waiting for the randomness source, when required, and sending result notifications run as retryable tasks.
 - Once a result is determined, it cannot be drawn again; publication failure retries only the notification.
 
 Every state transition must be protected by database transactions, version numbers, or conditional updates to prevent concurrent task execution or re-entry inside the
@@ -247,9 +250,18 @@ Worker from freezing candidates, drawing a result, or publishing a post more tha
 Application login state and event authorization are separate:
 
 - Ordinary login identifies the organizer and grants access to management pages through a server-side session and secure cookies.
-- Creating an event obtains one-time Mastodon authorization bound only to that event; it does not become a browser-held login credential.
+- Creating an event obtains separate Mastodon authorization bound by the application to that event; it is not shared with the organizer's other events and does not become a browser-held login credential.
 - Next.js performs authentication, authorization checks, and privileged Mastodon calls on the server.
 - After event cancellation, completed drawing, or freeze failure, revoke and delete that event authorization.
+
+The pre-freeze authorization-health task performs one check 24 hours before the deadline when scheduled. An invalid credential causes one localized direct reauthorization
+notification containing an event-bound, one-time link. Successful reauthorization replaces the encrypted credential for that event. Freezing independently validates the
+credential again and follows normal freeze-failure handling if it is invalid. The specific Mastodon request used for the health check and its request-level retry behavior
+are deferred to implementation planning.
+
+Remote-instance organizers are part of the MVP capability contract. The exact mechanisms for discovering and validating an organizer's home instance, establishing OAuth
+client credentials there, mapping the federated target post to its authoritative representation, and handling instance compatibility are deferred to implementation planning.
+Those deferred mechanisms must preserve the same authorization, token-isolation, and failure-handling boundaries defined here.
 
 The browser must not connect directly to PostgreSQL or receive database passwords, privileged Mastodon tokens, OAuth client secrets, session-signing keys, or internal task
 credentials. Public detail data and organizer management data must pass through separate application authorization boundaries.
@@ -271,8 +283,8 @@ to the subsequent technical plan.
 
 ## Technical Constraints for Verifiable Drawings
 
-A public event must store enough immutable snapshot material for public inspection and independent recomputation of the selection result, and it must lock the randomness round after completing the candidate snapshot.
-Selection follows versioned, deterministic, public rules so that the same candidate snapshot and the same drand value produce the same result. The candidate list and digest make the selected input transparent and stable, but they do not independently attest that Mastodon returned a complete interaction set or that the organizer's private block data was applied correctly. Candidate-list construction is an explicit trust boundary of the deployment.
+A public event must store enough immutable snapshot material for public inspection and independent recomputation of the selection result. When the candidate count exceeds the requested winner count, it must lock a future randomness round only after completing the candidate snapshot. When no random selection is required, it must instead record that the result was determined without drand.
+Random selection follows versioned, deterministic, public rules so that the same candidate snapshot and the same drand value produce the same result. The candidate list and digest make the selected input transparent and stable, but they do not independently attest that Mastodon returned a complete interaction set or that the organizer's private block data was applied correctly. Candidate-list construction is an explicit trust boundary of the deployment.
 
 A private event must still retain enough internal evidence for the organizer to inspect the result, but it does not expose the candidate list or random verification
 material publicly.
@@ -287,13 +299,14 @@ material publicly.
   unnecessary complete candidate payloads.
 - Enforce the initiating-account and Bot-wide outbound publication limits at the Mastodon request boundary, and enforce the candidate-count limit during freezing.
 - Do not build an administrator dashboard. Provide clear command documentation for manually inspecting state, retrying failed tasks, handling freeze failures, and revoking
-  one-time authorization.
+  event-scoped authorization.
 - The baseline self-deployment documentation must cover image upgrades, database migrations, backup, recovery, logs, TLS, and security updates.
 
 ## Pre-Launch Validation Priorities
 
-- On the target Mastodon instance, validate OAuth scopes, automatic OAuth application registration, streaming origin discovery, the Masto.js notification-only WebSocket,
+- On the target Mastodon instance, validate OAuth scopes, OAuth application setup, streaming origin discovery, the Masto.js notification-only WebSocket,
   subprotocol authentication, ping/pong, notification catch-up pagination, block reads, and reply behavior under every visibility level.
+- Validate event creation and identity verification for an organizer hosted on a remote Mastodon instance, including a clear failure when the remote instance is unavailable or incompatible.
 - Use a test account that the Bot does not follow and, preferably, that does not follow the Bot. Publish a `private` target post that directly mentions the Bot and verify
   that it enters the system through the persistent connection and completes the B/C/D notification chain.
 - Deliberately disconnect the network, restart the Worker, and publish multiple mentions during the disconnect window. Confirm that REST catch-up neither loses nor
@@ -313,6 +326,7 @@ material publicly.
 - Exact configuration for the application image, Compose file, reverse proxy, and health checks.
 - Encryption algorithm and key-management approach for one-time tokens.
 - Application session issuance, rotation, invalidation policy, and cookie configuration.
+- Remote organizer home-instance discovery and validation, OAuth application registration or configuration, authoritative target-post mapping, compatibility policy, and related security controls.
 - Worker process model, pinned Masto.js version, client adapter, WebSocket health supervision, singleton advisory-lock key, and task-claiming SQL implementation.
 - Specific selection algorithm, candidate ordering rules, and verification page implementation.
 - LLM provider, model, quotas, content retention, and failure-degradation policy.
