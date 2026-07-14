@@ -58,6 +58,15 @@ Next.js uses the App Router and the default Node.js runtime:
 The Next.js request process does not own the persistent Mastodon connection or advance event work in the background. A persistent connection cannot depend on the
 lifecycle of an HTTP request, and background tasks cannot depend on a Server Action, Route Handler, or in-process fire-and-forget work.
 
+### Component Usage Guidelines
+
+- Use Server Components by default for route composition and server-side reads.
+- Use Client Components for local interaction state, pending feedback, optimistic updates, and browser-only behavior; keep client boundaries close to the interaction.
+- Use Server Actions for Web UI mutations, but do not make them wait for Worker tasks or long-running external operations.
+- Components and Server Actions must use shared application services rather than embedding domain logic or calling an internal JSON API.
+- Use parallel reads and focused Suspense boundaries to prevent slow data from blocking an entire route.
+- Prefer shadcn/ui primitives and Lucide icons instead of recreating foundational components.
+
 ### Worker
 
 The Worker is a long-running Node.js process. It shares domain services, database access, and Mastodon adapters with `web`, but starts from a separate entry point.

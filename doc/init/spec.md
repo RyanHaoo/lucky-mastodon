@@ -31,6 +31,15 @@ A private event does not require the Bot and organizer to follow each other. Onc
 
 The MVP has one predefined locale: `zh-CN`. Every user-visible string in the frontend and every Bot message, including notices, statuses, validation feedback, default display labels, and failure explanations, must resolve through localization resources or message catalogs. User-visible text must not be hard-coded in frontend, server, worker, or Bot logic. Additional locales are deferred and are not part of the MVP.
 
+## User Experience Requirements
+
+- Every user action must provide immediate, visible feedback; network or server-rendering work must not make the interface appear unresponsive.
+- Pending feedback must remain scoped to the affected control or region, while unrelated parts of the page remain usable.
+- Navigation and slow content must expose clear loading states instead of waiting silently for a complete response.
+- Long-running work must be acknowledged quickly and continue asynchronously without holding the initiating request open.
+- Recoverable failures must preserve user input and provide a clear retry path.
+- Loading, success, and failure states must be communicated accessibly and not through color alone.
+
 ## Event Creation
 
 ### Trigger and Identity Verification
