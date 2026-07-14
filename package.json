@@ -6,10 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "line-endings:fix": "node scripts/normalize-line-endings.mjs",
     "lint": "biome lint --write .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",
-    "precommit": "npm run format && npm run lint && npm run typecheck",
+    "precommit": "npm run line-endings:fix && npm run format && npm run lint && npm run typecheck",
     "prepare": "husky"
   },
   "dependencies": {

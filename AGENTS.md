@@ -13,11 +13,20 @@
 npm run dev
 npm run format
 npm run lint
+npm run line-endings:fix
 npm run typecheck
 npm run precommit
 ```
 
-The Git pre-commit hook runs formatting, safe Biome lint fixes, and TypeScript checks in sequence. Do not run or address `npm audit`.
+The Git pre-commit hook normalizes line endings, runs formatting, applies safe Biome lint fixes, and performs TypeScript checks in sequence. Do not run or address `npm audit`.
+
+## Line Endings
+
+- Use UTF-8 and LF for source code, documentation, and configuration files.
+- Preserve CRLF only for Windows command scripts (`.bat` and `.cmd`).
+- `.gitattributes` is the canonical Git policy, and `.editorconfig` keeps compatible editors aligned with it.
+- `npm run line-endings:fix` normalizes tracked working-tree files according to `.gitattributes`; the pre-commit hook runs it automatically.
+- Treat binary files as binary and add explicit `.gitattributes` entries when introducing binary formats not already covered.
 
 ## Development Conventions
 
