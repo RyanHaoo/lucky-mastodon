@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "noEmit": false,
+    "outDir": "dist/worker",
+    "rootDir": "worker",
+    "target": "ES2022"
+  },
+  "include": ["worker/**/*.ts"],
+  "exclude": ["node_modules"]
+}
