@@ -75,8 +75,8 @@ the app even when it integrates with a shared external system.
 
 - `packages/domain` contains framework-neutral entities, value types, lifecycle rules, deterministic policies, use-case contracts, and structured result/error codes. It
   must not import Next.js, Express, database implementations, Masto.js types, or localization catalogs, and it must never produce user-facing localized text.
-- `packages/db` contains the selected PostgreSQL client integration, schema and migrations, repositories, transaction helpers, durable-task persistence, locking primitives,
-  and other persistence infrastructure used by both apps. It must not contain HTTP, UI, streaming-supervisor, or presentation behavior.
+- `packages/db` uses Drizzle ORM with node-postgres for PostgreSQL access and contains schema and migrations, repositories, transaction helpers, durable-task persistence,
+  locking primitives, and other persistence infrastructure used by both apps. It must not contain HTTP, UI, streaming-supervisor, or presentation behavior.
 - `packages/i18n` is the canonical source of locale catalogs, localization types, catalog validation, and framework-neutral message lookup or formatting used across the
   application. Catalogs are subdivided by owning workspace and feature so consumers can load only their required messages. Namespaces such as `common`, `web`, `bot`, or
   `validation` are illustrative rather than fixed; new namespaces must have clear ownership and all supported locales must preserve the required catalog shape. Next-specific
@@ -430,7 +430,7 @@ material publicly.
 
 ## Deferred Technical Decisions
 
-- Database schema, fields, indexes, task payloads, and the specific database access library.
+- Database schema, fields, indexes, and task payloads.
 - Exact Dockerfile stage implementation, image names and registry, Compose syntax, reverse proxy, and health-check mechanics. The two-image, same-commit, same-version release
   contract defined above is not deferred.
 - Encryption algorithm and key-management approach for one-time tokens.

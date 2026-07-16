@@ -17,6 +17,7 @@ relevant source-of-truth document.
 | [Product requirements](doc/init/prd.md) | Product intent, audience, goals, non-goals, and confirmed trade-offs. |
 | [Feature specification](doc/init/spec.md) | Authoritative user-visible behavior and business rules. |
 | [Technical design](doc/init/tech.md) | Architecture, runtime contracts, component boundaries, and deferred technical decisions. |
+| [Testing guide](doc/testing.md) | Test levels, tooling boundaries, isolation, coverage, system verification, and CI workflow. |
 | [Compose operations](doc/operations/compose.md) | Environment setup, container operations, health inspection, and data-safety procedures. |
 
 Keep these documents focused and non-duplicative. Update the relevant guide in
@@ -45,7 +46,7 @@ implemented behavior from the PRD or specification.
 │   ├── db/               # PostgreSQL persistence
 │   ├── i18n/             # Shared locale catalogs and types
 │   └── mastodon/         # Shared Mastodon contracts and adapters
-├── doc/                  # Product, specification, architecture, and operations
+├── doc/                  # Product, specification, architecture, testing, and operations
 ├── scripts/              # Repository validation and integration tooling
 ├── Dockerfile            # Web and Worker image targets
 ├── compose.yaml          # Web, Worker, and PostgreSQL stack
@@ -68,6 +69,7 @@ table below and the nearest component guide before making changes.
 | Repository tooling | `scripts/` and root config | Workspace checks, line endings, integration tests, formatting, and build orchestration. |
 | Deployment | `Dockerfile`, `compose.yaml` | Coupled web/Worker images and the baseline self-hosted stack. |
 | Product behavior | `doc/init/` | Product intent, user-visible rules, and technical architecture. |
+| Testing strategy | `doc/testing.md` | Test levels, statelessness, mocks, coverage, system verification, and CI policy. |
 
 ## Architecture Invariants
 
@@ -124,6 +126,9 @@ npm run test:compose
 Use the isolated Compose test for changes to Docker, Compose, app startup,
 healthchecks, environment wiring, or shutdown behavior. Follow the
 [operations guide](doc/operations/compose.md) for manual container work.
+The [testing guide](doc/testing.md) defines the target testing architecture and
+suite boundaries; planned runners and commands are not implemented merely
+because they are documented there.
 
 ## Global Code and File Requirements
 
