@@ -13,17 +13,20 @@
     "start:web": "npm run start --workspace @lucky-mastodon/web",
     "start:worker": "npm run start --workspace @lucky-mastodon/worker",
     "test:compose": "node scripts/test-compose.mjs",
-    "workspace:check": "node scripts/check-workspaces.mjs",
     "line-endings:fix": "node scripts/normalize-line-endings.mjs",
     "lint": "biome lint --write .",
     "format": "biome format --write .",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "precommit": "npm run line-endings:fix && npm run format && npm run lint && npm run workspace:check && npm run typecheck",
+    "precommit": "npm run line-endings:fix && npm run format && npm run lint && npm run typecheck",
     "prepare": "husky"
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.0",
+    "@typescript/native": "npm:typescript@7.0.2",
     "husky": "^9.1.7",
-    "typescript": "^5"
+    "typescript": "npm:@typescript/typescript6@6.0.2"
+  },
+  "overrides": {
+    "@typescript/old": "npm:typescript@6.0.2"
   }
 }

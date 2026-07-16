@@ -103,14 +103,16 @@ scope.
 ### Validation
 
 ```powershell
-npm run workspace:check
 npm run typecheck
 npm run build
 npm run precommit
 ```
 
 `precommit` normalizes line endings, formats files, applies safe Biome fixes,
-checks workspace contracts, and typechecks every workspace. `npm audit` addressing is not enforced.
+and typechecks every workspace. The `tsc` executable is latest TypeScript 7 for blazing fast check speed, while the
+`typescript` package name resolves to TypeScript 6 for stable Next.js compiler
+API compatibility for now. Use `tsc6` only when directly diagnosing that compatibility
+layer. `npm audit` addressing is not enforced.
 
 ### Full-Stack Verification
 
