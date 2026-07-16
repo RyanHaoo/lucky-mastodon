@@ -12,12 +12,118 @@ It intentionally does not define the database schema, API contracts, task payloa
 - Use Docker, Next.js 16 App Router, exactly one standalone Node.js Worker, and PostgreSQL as the standard technology stack.
 - Use Masto.js for the persistent Mastodon connection. The project implements runtime supervision and data reliability boundaries around it, rather than implementing
   WebSocket protocol parsing, basic reconnection, or resubscription itself.
-- Run Next.js and the Worker from the same repository, share domain modules between them, and start separate processes from the same application image.
+- Maintain Next.js, the Worker, and shared packages in one workspace-based repository with one lockfile, one application version, and one release lifecycle.
+- Build separate purpose-specific `web` and `worker` images from the same commit and application version, and deploy them only as one matched Compose release.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
 - Bind the Bot account to one Mastodon instance while supporting organizers from remote Mastodon instances. Each deployment supports exactly one Bot and one Worker, and the MVP does not connect separate Lucky Mastodon deployments.
 - Keep domain logic separate from the Mastodon API adapter to preserve a boundary for future Fediverse platform integrations.
 - Define Simplified Chinese (`zh-CN`) as the predefined and default MVP locale. All user-facing frontend and Bot messages must be resolved from localization catalogs or
   equivalent resources and must never be hard-coded in application logic.
+
+## Repository and Deployment Structure
+
+### Single-Application Workspace Contract
+
+Lucky Mastodon is one application organized as an npm-workspaces monorepo. Workspace separation exists to make dependency ownership, TypeScript configuration, testing,
+and development boundaries explicit; it does not create independently managed products or services. The repository has one source history, one root lockfile, one
+application version, and one release lifecycle.
+
+Apps and packages must not be moved into separate repositories, published or versioned independently, or offered as separately supported deployments. Mixed-version
+operation between application components is unsupported. These restrictions are permanent architecture constraints rather than MVP shortcuts.
+
+The canonical repository shape is:
+
+```txt
+lucky-mastodon/
+  apps/
+    web/                 # Next.js request/response application
+    worker/              # Long-running notification and task process
+  packages/
+    domain/              # Framework-neutral domain rules and contracts
+    db/                  # Shared PostgreSQL access and persistence infrastructure
+    i18n/                # Canonical locale catalogs and framework-neutral localization APIs
+    mastodon/            # Genuinely shared Mastodon contracts and adapter utilities
+  doc/                   # Product and technical documentation
+  .specify/              # Specifications, templates, and Spec Kit workflows
+  .husky/                # Repository-wide Git hooks
+  scripts/               # Repository, release, and integration-test automation
+  package.json           # Workspace orchestration and repository tooling
+  package-lock.json      # The only dependency lockfile
+  tsconfig.base.json     # Runtime-neutral TypeScript defaults
+  biome.json             # Repository-wide formatting and linting policy
+  Dockerfile             # Shared build graph with separate web and Worker targets
+  compose.yaml           # The coupled application deployment
+  .env.example           # Deployment configuration contract
+```
+
+Additional root configuration such as `.gitattributes`, `.editorconfig`, CI definitions, security policy, and release metadata remains repository-wide. The exact internal
+source folders and catalog namespace names may evolve, but the app/package responsibilities and the single-application contract do not.
+
+### Application Workspaces
+
+- `apps/web` owns the Next.js App Router application, pages and layouts, UI components, Server Actions, Route Handlers, sessions, browser-facing authorization, Mastodon
+  OAuth callbacks, web health endpoints, static assets, and Next-specific localization integration. It must not own persistent connections, background task execution, or
+  in-process fire-and-forget work.
+- `apps/worker` owns the one long-running Node.js Worker entry point, operational health server, Mastodon streaming connection, disconnect recovery, durable task execution,
+  scheduling, lease management, singleton enforcement, retries, and graceful shutdown. It must not expose the web application, browser session behavior, or OAuth callback
+  routes.
+
+Each app owns its package manifest, app-specific runtime dependencies, TypeScript configuration, build command, tests, and runtime entry point. App-specific code remains in
+the app even when it integrates with a shared external system.
+
+### Shared Package Boundaries
+
+- `packages/domain` contains framework-neutral entities, value types, lifecycle rules, deterministic policies, use-case contracts, and structured result/error codes. It
+  must not import Next.js, Express, database implementations, Masto.js types, or localization catalogs, and it must never produce user-facing localized text.
+- `packages/db` contains the selected PostgreSQL client integration, schema and migrations, repositories, transaction helpers, durable-task persistence, locking primitives,
+  and other persistence infrastructure used by both apps. It must not contain HTTP, UI, streaming-supervisor, or presentation behavior.
+- `packages/i18n` is the canonical source of locale catalogs, localization types, catalog validation, and framework-neutral message lookup or formatting used across the
+  application. Catalogs are subdivided by owning workspace and feature so consumers can load only their required messages. Namespaces such as `common`, `web`, `bot`, or
+  `validation` are illustrative rather than fixed; new namespaces must have clear ownership and all supported locales must preserve the required catalog shape. Next-specific
+  routing and `next-intl` request/navigation integration remain in `apps/web`, while the Worker uses framework-neutral APIs for Bot messages. Domain code returns stable codes
+  that an app maps to localization keys.
+- `packages/mastodon` contains only Mastodon logic that is genuinely shared by multiple workspaces, such as project-owned boundary types, identity and instance
+  normalization, common REST contracts, and shared error or compatibility classification. It must not become a container for app-specific workflows. Streaming subscriptions,
+  ping/pong supervision, catch-up recovery, and Worker retry state remain in `apps/worker`; OAuth Route Handlers, browser redirects, and web session behavior remain in
+  `apps/web`. Masto.js types must be converted at the adapter boundary and must not leak into `packages/domain`.
+
+Packages must not import from apps, and package dependencies must remain acyclic and explicit. A generic catch-all shared package is not allowed. New shared packages require
+a cohesive responsibility that cannot be placed in an existing package; code used by only one app stays in that app.
+
+### Dependency, Configuration, and Root Ownership
+
+The root package orchestrates workspace commands and owns shared development tooling, but it does not act as an undeclared provider of runtime dependencies. Every app or
+package declares each runtime dependency it imports, even when the package manager physically hoists that dependency. The repository uses one lockfile, and dependency
+updates are reviewed and released for the application as a whole.
+
+`tsconfig.base.json` contains only runtime-neutral language and strictness defaults. The web TypeScript configuration owns DOM, JSX, bundler resolution, and the Next.js
+plugin. The Worker configuration owns Node.js libraries, module/emit behavior, and its output directory. Library configurations must not inherit framework assumptions they
+do not use. Workspace imports go through declared package exports rather than path aliases that bypass package boundaries.
+
+The repository root owns cross-cutting material: documentation, specifications, Git hooks, formatting and linting policy, base TypeScript configuration, workspace and
+release scripts, CI configuration, environment templates, Docker build definitions, Compose configuration, and full-stack integration tests. Runtime business code and
+consumer-specific configuration do not live at the root.
+
+### Container and Release Contract
+
+The root Docker build produces two purpose-built application images from one build graph:
+
+- The `web` image contains the Next.js standalone server, web assets, required shared-package output, and only the production dependency closure needed by `apps/web`.
+- The `worker` image contains the compiled Worker entry point, required shared-package output, and only the production dependency closure needed by `apps/worker`.
+
+The two images are separate runtime artifacts but not independently managed products. Every official build must derive both from the same Git commit, root lockfile, and
+application version. Both images carry matching release and source-revision metadata, are published or distributed as one release, and are upgraded or rolled back together.
+Compose must expose one application-version selection rather than independent web and Worker version controls. A deployment that mixes commits or application versions is
+invalid and unsupported.
+
+The baseline Compose deployment runs one `web` container, exactly one `worker` container, and one PostgreSQL service with persistent storage. The app containers use their
+respective images and share only explicit network, environment, database, and package-level contracts; they do not share a filesystem or process lifecycle. PostgreSQL is not
+published to the host by default, the Worker cannot be scaled beyond one instance, and production TLS termination remains external to the application runtime contract.
+
+The full-stack Compose smoke test must build both image targets, start the matched release, wait for liveness-based Compose service health, verify the web and Worker
+liveness interfaces, verify that the two application images report the same application version and source revision, and tear down its isolated containers, network, and test
+volume. Product readiness is a separate application interface and must not replace process liveness as the Compose container-health signal. Failure to build, verify, publish,
+or identify either application image fails the entire application release.
 
 ## System Components
 
@@ -40,7 +146,8 @@ Worker
 The baseline Docker Compose deployment includes at least these services:
 
 - `web`: runs the Next.js standalone Node.js server.
-- `worker`: runs exactly one instance of the notification stream supervisor and durable task executor, using the same application image as `web`.
+- `worker`: runs exactly one instance of the notification stream supervisor and durable task executor from the Worker image in the same matched application release as
+  `web`.
 - `postgres`: runs PostgreSQL and stores data in a persistent volume.
 
 A production deployment must also terminate TLS in front of `web`. Deployers may use an existing reverse proxy or add Caddy, nginx, or another proxy to Compose.
@@ -69,7 +176,8 @@ lifecycle of an HTTP request, and background tasks cannot depend on a Server Act
 
 ### Worker
 
-The Worker is one long-running Node.js process. It shares domain services, database access, and Mastodon adapters with `web`, but starts from a separate entry point.
+The Worker is one long-running Node.js process. It consumes shared domain, database, localization, and Mastodon packages with `web`, but starts from its own app workspace and
+runtime image.
 The notification stream supervisor and task execution loop run concurrently inside this one process. Running multiple Worker processes in one deployment is unsupported.
 
 The Worker is responsible for:
@@ -92,7 +200,7 @@ The MVP has one predefined and default locale: Simplified Chinese (`zh-CN`). The
 - Domain logic, source-code identifiers, and localization resource keys use English.
 - Support for additional locales and a complete translation-management, build, and release pipeline is deferred. MVP implementation still requires a basic `zh-CN` catalog.
 
-This document defines the contract only. It does not require initializing localization files, directories, dependencies, or framework integration at this stage.
+The repository structure above defines catalog ownership and sharing. Exact catalog schemas, validation tooling, and translation workflow implementation remain deferred.
 
 ## Mastodon Data Flow
 
@@ -323,11 +431,13 @@ material publicly.
 ## Deferred Technical Decisions
 
 - Database schema, fields, indexes, task payloads, and the specific database access library.
-- Exact configuration for the application image, Compose file, reverse proxy, and health checks.
+- Exact Dockerfile stage implementation, image names and registry, Compose syntax, reverse proxy, and health-check mechanics. The two-image, same-commit, same-version release
+  contract defined above is not deferred.
 - Encryption algorithm and key-management approach for one-time tokens.
 - Application session issuance, rotation, invalidation policy, and cookie configuration.
 - Remote organizer home-instance discovery and validation, OAuth application registration or configuration, authoritative target-post mapping, compatibility policy, and related security controls.
-- Worker process model, pinned Masto.js version, client adapter, WebSocket health supervision, singleton advisory-lock key, and task-claiming SQL implementation.
+- Worker bootstrapping and internal concurrency implementation, pinned Masto.js version, client adapter, WebSocket health-supervision mechanics, singleton advisory-lock key,
+  and task-claiming SQL implementation. The single long-running Worker process and its ownership boundaries defined above are not deferred.
 - Specific selection algorithm, candidate ordering rules, and verification page implementation.
 - LLM provider, model, quotas, content retention, and failure-degradation policy.
 - Additional locale support, translation-management automation, the complete localization build and release pipeline, monitoring services, and administrator alert channels.
