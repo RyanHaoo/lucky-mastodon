@@ -1,49 +1,140 @@
-# Lucky Mastodon Development Guide
+# Lucky Mastodon Agent Guide
 
-## Technology Stack
+## Documentation Map and Maintenance Rules
 
-- Next.js 16, App Router, TypeScript, and Tailwind CSS 4.
-- `next-intl` provides locale-aware routing, message catalogs, and formatting.
-- Biome manages code quality; UI components use shadcn/ui and icons use lucide-react.
-- Spec Kit is initialized, with PowerShell workflows in `.specify/`.
-- Docker Compose is the self-hosting baseline. Each deployment supports exactly one Bot and consists of the Next.js web application, exactly one separate Worker process, and PostgreSQL.
+This file is the repository-wide entry point for coding agents. Read it before
+changing the project, then read the nearest component `AGENTS.md` and the
+relevant source-of-truth document.
 
-## Common Commands
+| Document | Audience and authority |
+| --- | --- |
+| [README.md](README.md) | Human-facing product introduction, project status, roadmap, and contribution entry point. Do not place development SOP here. |
+| `AGENTS.md` | Repository structure, global workflow, and project-wide engineering rules. |
+| [Web guide](apps/web/AGENTS.md) | Rules local to the Next.js application. |
+| [Worker guide](apps/worker/AGENTS.md) | Rules local to the long-running Worker. |
+| [Shared-package guide](packages/AGENTS.md) | Dependency and ownership rules for shared packages. |
+| [Localization guide](packages/i18n/AGENTS.md) | Catalog layout and framework boundary rules. |
+| [Product requirements](doc/init/prd.md) | Product intent, audience, goals, non-goals, and confirmed trade-offs. |
+| [Feature specification](doc/init/spec.md) | Authoritative user-visible behavior and business rules. |
+| [Technical design](doc/init/tech.md) | Architecture, runtime contracts, component boundaries, and deferred technical decisions. |
+| [Compose operations](doc/operations/compose.md) | Environment setup, container operations, health inspection, and data-safety procedures. |
 
-```powershell
+Keep these documents focused and non-duplicative. Update the relevant guide in
+the same change whenever behavior, repository structure, commands, boundaries,
+or operational procedures change. Update the README roadmap only after the full
+user-visible behavior and its required verification are implemented. Files in
+`doc/archive/` are historical context, not current authority.
+
+## Current State
+
+The repository is an infrastructure scaffold. It has a localized Next.js shell,
+a no-op Worker with liveness handling, PostgreSQL, and a verified Compose setup.
+Giveaway creation, Mastodon authorization and streaming, persistence, task
+execution, drawing, and result publication are not implemented. Do not infer
+implemented behavior from the PRD or specification.
+
+## Repository Shape
+
+```text
+.
+├── apps/
+│   ├── web/              # Next.js application
+│   └── worker/           # Long-running Node.js process
+├── packages/
+│   ├── domain/           # Product rules and contracts
+│   ├── db/               # PostgreSQL persistence
+│   ├── i18n/             # Shared locale catalogs and types
+│   └── mastodon/         # Shared Mastodon contracts and adapters
+├── doc/                  # Product, specification, architecture, and operations
+├── scripts/              # Repository validation and integration tooling
+├── Dockerfile            # Web and Worker image targets
+├── compose.yaml          # Web, Worker, and PostgreSQL stack
+└── package.json          # Workspace commands and shared application version
+```
+
+This tree is an orientation aid, not an exhaustive file index. Use the ownership
+table below and the nearest component guide before making changes.
+
+## Where to Work
+
+| Area | Location | Responsibility |
+| --- | --- | --- |
+| Web | `apps/web/` | Next.js pages, UI, browser-facing authorization, Route Handlers, Server Actions, and web health. |
+| Worker | `apps/worker/` | Persistent notification supervision, recovery, durable tasks, scheduling, and Worker health. |
+| Domain | `packages/domain/` | Framework-neutral entities, policies, contracts, and structured result codes. |
+| Database | `packages/db/` | PostgreSQL schema, migrations, repositories, transactions, tasks, and locks. |
+| Localization | `packages/i18n/` | Locale configuration, catalogs, catalog types, and framework-neutral accessors. |
+| Mastodon | `packages/mastodon/` | Mastodon contracts and adapters genuinely shared by more than one app. |
+| Repository tooling | `scripts/` and root config | Workspace checks, line endings, integration tests, formatting, and build orchestration. |
+| Deployment | `Dockerfile`, `compose.yaml` | Coupled web/Worker images and the baseline self-hosted stack. |
+| Product behavior | `doc/init/` | Product intent, user-visible rules, and technical architecture. |
+
+## Architecture Invariants
+
+- Treat the repository as one private npm-workspaces application with one
+  lockfile, version, history, and release. Workspaces are not independently
+  published, versioned, or deployed.
+- Apps may import shared packages. Shared packages must not import apps, and the
+  internal dependency graph must remain explicit and acyclic.
+- Code used by only one app stays in that app. Do not create a generic shared
+  utility package.
+- Keep domain behavior independent of Next.js, Express, PostgreSQL clients,
+  Masto.js types, and localization catalogs.
+- Keep app-specific Mastodon workflows in their owning app. Streaming and
+  recovery belong to the Worker; OAuth routes and browser sessions belong to web.
+- Run exactly one Worker process per deployment. Web and Worker use separate
+  images from the same application version and source revision.
+- Compose healthchecks represent process liveness. Do not add readiness or
+  business dependency checks until their application behavior exists.
+
+## Development Workflow
+
+### Development
+
+```sh
+npm install
 npm run dev
 npm run dev:worker
-npm run format
-npm run lint
-npm run line-endings:fix
+```
+
+`npm run dev` starts web only. Run the Worker separately when its behavior is in
+scope.
+
+### Validation
+
+```powershell
 npm run workspace:check
 npm run typecheck
+npm run build
 npm run precommit
 ```
 
-The Git pre-commit hook normalizes line endings, runs formatting, applies safe Biome lint fixes, and performs TypeScript checks in sequence. Do not run or address `npm audit`.
+`precommit` normalizes line endings, formats files, applies safe Biome fixes,
+checks workspace contracts, and typechecks every workspace. `npm audit` addressing is not enforced.
 
-## Line Endings
+### Full-Stack Verification
 
-- Use UTF-8 and LF for source code, documentation, and configuration files.
-- Preserve CRLF only for Windows command scripts (`.bat` and `.cmd`).
-- `.gitattributes` is the canonical Git policy, and `.editorconfig` keeps compatible editors aligned with it.
-- `npm run line-endings:fix` normalizes tracked working-tree files according to `.gitattributes`; the pre-commit hook runs it automatically.
-- Treat binary files as binary and add explicit `.gitattributes` entries when introducing binary formats not already covered.
+```powershell
+docker compose config --quiet
+npm run test:compose
+```
 
-## Development Conventions
+Use the isolated Compose test for changes to Docker, Compose, app startup,
+healthchecks, environment wiring, or shutdown behavior. Follow the
+[operations guide](doc/operations/compose.md) for manual container work.
 
-- Use the App Router; place pages and layouts in `apps/web/app/`.
-- Keep app-specific code in `apps/web` or `apps/worker`. Shared packages must not import from apps, and code used by only one app must remain in that app.
-- Treat all workspaces as private parts of one versioned application. Do not publish, version, or deploy a workspace independently.
-- Prefer shadcn/ui components and Lucide icons instead of recreating foundational UI components.
-- Write all source code, comments, documentation, configuration guidance, and developer-facing text in English.
-- When external documentation is needed, check local skills first, use Context7 if local guidance is unavailable, and search the web only if neither source is sufficient. Record any Context7 library ID used for a common library in this file. No Context7 library IDs are currently recorded.
+## Global Code and File Requirements
 
-## Internationalization
-
-- Use the `next-intl` App Router integration. Next-specific routing and request configuration live in `apps/web/i18n/`, central locale configuration and catalogs live in `packages/i18n/`, and `apps/web/proxy.ts` applies locale routing to application pages while excluding APIs and static assets.
-- The current default locale is `zh-CN`, configured centrally in `packages/i18n/src/index.ts`. Treat the locale list as extensible configuration; do not embed single-locale assumptions in components, services, domain behavior, or persistence models.
-- Resolve all user-visible frontend copy, localized metadata, validation feedback, statuses, failure explanations, and Bot messages through locale resources. Keep message keys and source-code identifiers in English.
-- Use `getTranslations` in Server Components and server-side code, `useTranslations` in Client Components, and the wrappers from `apps/web/i18n/navigation.ts` for internal navigation.
-- Keep localized routes under `apps/web/app/[locale]/`. Validate locale parameters with the shared routing configuration and call `setRequestLocale` before translation APIs in statically rendered pages and layouts.
+- Write source code, comments, identifiers, developer documentation, and
+  configuration guidance in English.
+- Resolve user-visible frontend text and Bot messages through localization
+  resources. Keep localization keys and source identifiers in English.
+- Use UTF-8 and LF for source, Markdown, JSON, YAML, and configuration. Preserve
+  CRLF only for `.bat` and `.cmd`. `.gitattributes` is authoritative.
+- Keep runtime dependencies in the workspace that imports them. Root dependencies
+  are repository tooling only.
+- When external documentation is required, use available local skills first,
+  Context7 second, and web search only as fallback. Record reusable Context7
+  library IDs in this file.
+- Never commit secrets, `.env`, generated build output, dependency directories,
+  or local verification artifacts.

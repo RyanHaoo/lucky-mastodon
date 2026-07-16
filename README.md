@@ -1,108 +1,119 @@
 # Lucky Mastodon
 
-A private npm-workspaces application containing a Next.js App Router web app, a
-standalone Node.js Worker, and shared domain, database, localization, and
-Mastodon package boundaries.
+Lucky Mastodon is a community-oriented giveaway Bot for Mastodon. It is designed
+to help organizers create transparent giveaways from ordinary Mastodon posts
+without manually collecting favorites, boosts, or eligible accounts.
 
-## Getting Started
+> [!WARNING]
+> Lucky Mastodon is in early development. The repository currently provides the
+> application and self-hosting foundation, but real giveaway workflows are not
+> implemented and must not be used for live events yet.
 
-```powershell
-npm install
-npm run dev
-```
+## How It Is Intended to Work
 
-Open `http://localhost:3000`.
+An organizer starts with a Mastodon post that directly mentions the Bot. The Bot
+returns a private setup link, and the organizer reviews the event rules and
+grants authorization limited to that event.
 
-Run the no-op Worker scaffold separately when working on Worker behavior:
+After the deadline, Lucky Mastodon collects the required interactions once and
+freezes the resulting candidate list, so later likes or boosts cannot rewrite
+the draw. When random selection is needed, it uses a future value from drand, a
+public randomness beacon that the organizer cannot choose after seeing the
+candidates. Public events publish the frozen list, selection rules, and drand
+information so other people can reproduce the result. Private events keep their
+candidates and management views private and support favorite-based participation
+only.
 
-```powershell
-npm run dev:worker
-```
+Each deployment belongs to one community and one Bot account. It is intended to
+be self-hostable without depending on a particular cloud platform, while still
+supporting organizers from other Mastodon instances.
 
-## Workspace Structure
+## Product Principles
 
-- `apps/web` contains the Next.js application and all browser-facing behavior.
-- `apps/worker` contains the long-running Worker process and its health server.
-- `packages/i18n` owns central locale configuration and catalogs split by locale
-  and consumer.
-- `packages/domain`, `packages/db`, and `packages/mastodon` establish shared
-  boundaries without implementing application logic yet.
+- **Explainable results:** eligibility rules do not add weight, and completed
+  public draws are reproducible from their frozen inputs.
+- **Privacy-aware behavior:** private events never expose public candidate lists,
+  and organizer authorization is scoped to one active event.
+- **Explicit decisions:** organizers confirm the rules; AI assistance may help
+  fill a form but never decides eligibility or winners.
+- **No monetary use:** the project does not support paid activities, gambling,
+  prize fulfillment, dispute arbitration, weighted voting, or multiple entries.
 
-All workspaces are private, use one lockfile and application version, and are
-released together. Run `npm run workspace:check` to validate those invariants.
+## Progress
 
-## Docker Compose
+Checked items are implemented and verified. An item is checked only when its
+complete user-visible behavior and required verification are available.
 
-The baseline self-hosted scaffold runs the Next.js application, one standalone
-Worker process, and PostgreSQL in separate containers. Web and Worker use
-purpose-built images produced from the same source revision and application
-version; they are not independently versioned or deployed.
+### Foundation
 
-Create the local environment file before starting the stack:
+- [x] One versioned application with web, Worker, PostgreSQL, and Docker Compose
+      scaffolding.
+- [x] Separate web and Worker images with liveness checks and graceful Worker
+      shutdown and restart.
+- [x] A locale-aware web shell with central Simplified Chinese catalog support.
 
-```powershell
-Copy-Item .env.example .env
-```
+### MVP
 
-The example PostgreSQL password is only suitable for a local smoke test. Change
-it before deployment. For this scaffold, use a URL-safe password because Compose
-uses the value to construct `DATABASE_URL` for the application containers.
-`IMAGE_PREFIX` selects the common image repository prefix, while `APP_VERSION`
-and `SOURCE_REVISION` are applied to both application images.
+- [ ] Start event creation from a post that directly mentions the Bot and issue
+      a private, expiring creation link.
+- [ ] Verify local and remote-instance organizers through event-scoped Mastodon
+      authorization, warn when it needs renewal, and remove it when the event
+      ends.
+- [ ] Provide an explicit confirmation flow for title, deadline, winners,
+      timezone, and interaction rules, with optional user-requested AI form help.
+- [ ] Support public and unlisted events using favorite, boost, AND, or OR
+      eligibility requirements.
+- [ ] Support private events using favorite-only participation without exposing
+      public event or candidate information.
+- [ ] Allow organizers to edit supported fields or cancel before freezing begins,
+      with visibility-appropriate Bot notifications.
+- [ ] Freeze one post-deadline candidate snapshot with fixed exclusions, limits,
+      and clear failure behavior.
+- [ ] Handle insufficient candidates and use a future drand round when random
+      selection is required, without redrawing determined results.
+- [ ] Publish public event details, change history, candidate data, randomness,
+      and reproducible verification material.
+- [ ] Provide private organizer management and result delivery without a public
+      details page.
+- [ ] Let organizers find their events and manage every event that remains
+      actionable.
+- [ ] Deliver visibility-appropriate winner, no-winner, and failure notifications
+      without redrawing after a result is determined.
+- [ ] Recover missed notifications and durable work after disconnects or restarts
+      without duplicate events or Bot posts.
+- [ ] Enforce organizer and Bot-wide outbound publication safety limits.
+- [ ] Provide responsive, accessible pending, success, failure, loading, and
+      retry states without losing recoverable user input.
+- [ ] Serve all frontend copy, validation, statuses, failure explanations, and
+      Bot messages from the Simplified Chinese localization catalogs.
 
-Build and start the services:
+### Future Directions
 
-```powershell
-docker compose up --build --detach
-docker compose ps
-```
+- [ ] User defaults and personal participation history.
+- [ ] Persistent user-level authorization with review and revocation controls.
+- [ ] Additional eligibility options such as voting, weighting, follow
+      requirements, or muted-account filtering.
+- [ ] English and additional interface and Bot-message locales.
+- [ ] Adapters for other Fediverse platforms.
+- [ ] More complete private-event winner notification options.
+- [ ] Administrator operations, dispute, and audit views.
+- [ ] Lower-latency event ingestion after the product has been validated.
 
-After startup, `web`, `worker`, and `postgres` should all report `healthy`. Open
-`http://localhost:3000`, or inspect the liveness endpoints directly:
+## Contributing
 
-```powershell
-Invoke-RestMethod http://localhost:3000/api/health/live
-docker compose exec worker node -e "fetch('http://127.0.0.1:3001/health/live').then(async response => console.log(response.status, await response.text()))"
-```
+Technical and non-technical contributions are welcome. Useful contributions
+include product feedback, confusing-flow reports, privacy concerns, copy and
+translation improvements, accessibility reviews, documentation, testing, and
+code.
 
-The Worker health port is available only inside the Compose network. PostgreSQL
-is also not published to the host.
+AI-assisted work is welcome. The person submitting a contribution remains
+responsible for understanding the change, verifying it, and confirming that it
+does not expose private data or credentials.
 
-Inspect logs or stop the stack without deleting database data:
+Start with the [project agent and documentation guide](AGENTS.md). It directs
+contributors and coding agents to the relevant product documents, component
+instructions, and operational references.
 
-```powershell
-docker compose logs --follow web worker postgres
-docker compose down
-```
+## License
 
-The named PostgreSQL volume survives `docker compose down`. Running
-`docker compose down --volumes` deletes that data and should be treated as a
-destructive operation.
-
-The current Worker is a no-op scaffold. Its health endpoint reports process
-liveness only; database, Mastodon streaming, recovery, task execution, and
-readiness behavior are not implemented. Production deployments must terminate
-TLS in a reverse proxy in front of `web`.
-
-Run the isolated Compose smoke test with:
-
-```powershell
-npm run test:compose
-```
-
-The test uses a unique Compose project, an ephemeral host port, and dedicated
-test credentials. It builds both application images, verifies their matching
-version and revision metadata, waits for all three services to become healthy,
-checks both liveness endpoints and the localized page, exercises graceful Worker
-restart, and removes its containers, network, volume, and tagged images.
-
-## Quality Checks
-
-```powershell
-npm run workspace:check
-npm run typecheck
-npm run build
-npm run precommit
-```
-
-The pre-commit hook automatically formats the code, applies safe Biome fixes, and runs TypeScript checks.
+Lucky Mastodon is available under the [MIT License](LICENSE).

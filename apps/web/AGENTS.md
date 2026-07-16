@@ -1,0 +1,37 @@
+# Web Application Guide
+
+This guide applies to `apps/web`. Read the repository-level [agent guide](../../AGENTS.md) first.
+
+## Responsibility
+
+The web application owns browser-facing behavior: the Next.js App Router, pages, layouts, components, public assets, web request handlers, and web-specific internationalization integration. It currently provides a localized scaffold and a liveness endpoint; giveaway workflows are not implemented.
+
+## Local Map
+
+| Path | Purpose |
+| --- | --- |
+| `app/` | App Router pages, layouts, metadata, and route handlers |
+| `components/` | Web-only React and shadcn/ui components |
+| `i18n/` | `next-intl` routing, navigation, and request configuration |
+| `public/` | Static web assets |
+| `next.config.ts` | Next.js build and workspace transpilation configuration |
+
+## Implementation Rules
+
+- Use the App Router. Prefer Server Components; add `"use client"` only where browser state, effects, or event handlers require it.
+- Keep persistent processing, streaming connections, recovery loops, and scheduled work out of the web process.
+- Use Server Actions for form mutations when appropriate. Use Route Handlers for stable HTTP interfaces such as OAuth callbacks, webhooks, and health checks.
+- Build on the existing shadcn/ui components and Lucide icons instead of recreating foundational controls or iconography.
+- Treat `@/*` as a web-local alias. Import shared behavior through declared workspace package exports.
+- Keep `next-intl` routing, navigation, request setup, and module augmentation here. Read catalogs and locale definitions from `@lucky-mastodon/i18n`.
+- Keep `GET /api/health/live` cheap and side-effect free. It reports process liveness only and must not query PostgreSQL or external services.
+
+## Commands
+
+Run from the repository root:
+
+```powershell
+npm run dev
+npm run typecheck --workspace @lucky-mastodon/web
+npm run build --workspace @lucky-mastodon/web
+```

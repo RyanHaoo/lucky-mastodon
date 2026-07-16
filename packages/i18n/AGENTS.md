@@ -1,0 +1,33 @@
+# Internationalization Package Guide
+
+This guide applies to `packages/i18n` after the repository-level and shared-package guides.
+
+## Catalog Layout
+
+Catalogs are locale-first and then split by consumer:
+
+```text
+messages/<locale>/common.json
+messages/<locale>/web.json
+messages/<locale>/worker.json
+```
+
+- `common.json` contains messages genuinely shared across consumers.
+- `web.json` contains browser and web-request copy.
+- `worker.json` contains Worker-originated user-visible messages. It may remain empty until that behavior exists.
+
+## Package Rules
+
+- Export framework-neutral locale configuration, catalog accessors, and message types.
+- Keep message keys and namespaces stable, descriptive, and in English. Store translated user-visible values in the catalogs.
+- Every supported locale must provide the same catalog shape for each consumer. Update message types and shape validation when the structure changes.
+- When adding a locale, register it in the locale configuration and add all required `common`, `web`, and `worker` catalogs.
+- Keep `next-intl` integration, routing, navigation wrappers, request configuration, and module augmentation in `apps/web`.
+- Do not add dependencies on Next.js, React, Express, or other application frameworks.
+- Domain code should return structured codes and data; applications select and render localized messages at their boundaries.
+
+Run the package check from the repository root:
+
+```powershell
+npm run typecheck --workspace @lucky-mastodon/i18n
+```
