@@ -12,9 +12,11 @@
 
 ```powershell
 npm run dev
+npm run dev:worker
 npm run format
 npm run lint
 npm run line-endings:fix
+npm run workspace:check
 npm run typecheck
 npm run precommit
 ```
@@ -31,15 +33,17 @@ The Git pre-commit hook normalizes line endings, runs formatting, applies safe B
 
 ## Development Conventions
 
-- Use the App Router; place pages and layouts in `app/`.
+- Use the App Router; place pages and layouts in `apps/web/app/`.
+- Keep app-specific code in `apps/web` or `apps/worker`. Shared packages must not import from apps, and code used by only one app must remain in that app.
+- Treat all workspaces as private parts of one versioned application. Do not publish, version, or deploy a workspace independently.
 - Prefer shadcn/ui components and Lucide icons instead of recreating foundational UI components.
 - Write all source code, comments, documentation, configuration guidance, and developer-facing text in English.
 - When external documentation is needed, check local skills first, use Context7 if local guidance is unavailable, and search the web only if neither source is sufficient. Record any Context7 library ID used for a common library in this file. No Context7 library IDs are currently recorded.
 
 ## Internationalization
 
-- Use the `next-intl` App Router integration. Routing and request configuration live in `i18n/`, locale catalogs live in `messages/`, and `proxy.ts` applies locale routing to application pages while excluding APIs and static assets.
-- The current default locale is `zh-CN`, configured centrally in `i18n/routing.ts`. Treat the locale list as extensible configuration; do not embed single-locale assumptions in components, services, domain behavior, or persistence models.
+- Use the `next-intl` App Router integration. Next-specific routing and request configuration live in `apps/web/i18n/`, central locale configuration and catalogs live in `packages/i18n/`, and `apps/web/proxy.ts` applies locale routing to application pages while excluding APIs and static assets.
+- The current default locale is `zh-CN`, configured centrally in `packages/i18n/src/index.ts`. Treat the locale list as extensible configuration; do not embed single-locale assumptions in components, services, domain behavior, or persistence models.
 - Resolve all user-visible frontend copy, localized metadata, validation feedback, statuses, failure explanations, and Bot messages through locale resources. Keep message keys and source-code identifiers in English.
-- Use `getTranslations` in Server Components and server-side code, `useTranslations` in Client Components, and the wrappers from `i18n/navigation.ts` for internal navigation.
-- Keep localized routes under `app/[locale]/`. Validate locale parameters with the shared routing configuration and call `setRequestLocale` before translation APIs in statically rendered pages and layouts.
+- Use `getTranslations` in Server Components and server-side code, `useTranslations` in Client Components, and the wrappers from `apps/web/i18n/navigation.ts` for internal navigation.
+- Keep localized routes under `apps/web/app/[locale]/`. Validate locale parameters with the shared routing configuration and call `setRequestLocale` before translation APIs in statically rendered pages and layouts.

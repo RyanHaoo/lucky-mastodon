@@ -1,16 +1,16 @@
+import { defaultLocale, locales, type Locale } from "@lucky-mastodon/i18n";
+import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { hasLocale } from "next-intl";
 import { getRequestConfig } from "next-intl/server";
 
-import { routing } from "./routing";
-
 export default getRequestConfig(async ({ requestLocale }) => {
   const requestedLocale = await requestLocale;
-  const locale = hasLocale(routing.locales, requestedLocale)
+  const locale: Locale = hasLocale(locales, requestedLocale)
     ? requestedLocale
-    : routing.defaultLocale;
+    : defaultLocale;
 
   return {
     locale,
-    messages: (await import(`../messages/${locale}.json`)).default,
+    messages: getWebMessages(locale),
   };
 });

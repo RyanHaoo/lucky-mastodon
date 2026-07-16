@@ -5,14 +5,19 @@ import { fileURLToPath } from "node:url";
 const projectDirectory = fileURLToPath(new URL("..", import.meta.url));
 const composeFile = fileURLToPath(new URL("../compose.yaml", import.meta.url));
 const projectName = `lucky-mastodon-test-${process.pid}-${randomUUID().slice(0, 8)}`;
-const applicationImage = `${projectName}:local`;
+const applicationVersion = `test-${randomUUID().slice(0, 8)}`;
+const sourceRevision = randomUUID().replaceAll("-", "");
+const webImage = `${projectName}-web:${applicationVersion}`;
+const workerImage = `${projectName}-worker:${applicationVersion}`;
 const expectedServices = ["postgres", "web", "worker"];
 const commandEnvironment = {
   ...process.env,
-  APP_IMAGE: applicationImage,
+  APP_VERSION: applicationVersion,
+  IMAGE_PREFIX: projectName,
   POSTGRES_DB: "lucky_mastodon_test",
   POSTGRES_PASSWORD: "compose-test-password",
   POSTGRES_USER: "lucky_mastodon_test",
+  SOURCE_REVISION: sourceRevision,
   WEB_PORT: "0",
 };
 delete commandEnvironment.COMPOSE_FILE;
@@ -128,6 +133,45 @@ async function inspect(containerId, format) {
   return stdout;
 }
 
+async function waitForHealthy(service, timeoutMilliseconds = 60_000) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMilliseconds) {
+    const containerId = await getContainerId(service);
+    const health = await inspect(containerId, "{{.State.Health.Status}}");
+    if (health === "healthy") {
+      return;
+    }
+    if (health === "unhealthy") {
+      throw new Error(`${service} became unhealthy.`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+
+  throw new Error(`${service} did not become healthy within 60 seconds.`);
+}
+
+async function verifySingleNodeProcess(containerId, service) {
+  const { stdout } = await runDocker(
+    ["top", containerId, "-eo", "pid,comm,args"],
+    { capture: true },
+  );
+  const entrypointPattern =
+    service === "web" ? /(?:server\.js|next-server)/ : /index\.js/;
+  const applicationProcesses = stdout
+    .split(/\r?\n/)
+    .slice(1)
+    .filter(
+      (line) => !line.includes("docker-init") && entrypointPattern.test(line),
+    );
+
+  if (applicationProcesses.length !== 1) {
+    throw new Error(
+      `${service} has ${applicationProcesses.length} application entrypoint processes, expected one.`,
+    );
+  }
+}
+
 async function verifyStack() {
   const containerIds = new Map();
 
@@ -141,10 +185,29 @@ async function verifyStack() {
     }
   }
 
-  const webImage = await inspect(containerIds.get("web"), "{{.Image}}");
-  const workerImage = await inspect(containerIds.get("worker"), "{{.Image}}");
-  if (webImage !== workerImage) {
-    throw new Error("Web and Worker containers do not use the same image.");
+  const webImageId = await inspect(containerIds.get("web"), "{{.Image}}");
+  const workerImageId = await inspect(containerIds.get("worker"), "{{.Image}}");
+  if (webImageId === workerImageId) {
+    throw new Error("Web and Worker containers unexpectedly use one image.");
+  }
+
+  for (const service of ["web", "worker"]) {
+    const containerId = containerIds.get(service);
+    const version = await inspect(
+      containerId,
+      '{{index .Config.Labels "org.opencontainers.image.version"}}',
+    );
+    const revision = await inspect(
+      containerId,
+      '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+    );
+    if (version !== applicationVersion || revision !== sourceRevision) {
+      throw new Error(
+        `${service} image metadata is ${version}/${revision}, expected ${applicationVersion}/${sourceRevision}.`,
+      );
+    }
+
+    await verifySingleNodeProcess(containerId, service);
   }
 
   const workerPorts = JSON.parse(
@@ -197,13 +260,29 @@ async function verifyStack() {
     throw new Error("Worker liveness returned an unexpected payload.");
   }
 
+  await runCompose(["stop", "worker"]);
+  const { stdout: workerLogs } = await runCompose(
+    ["logs", "--no-color", "worker"],
+    { capture: true },
+  );
+  if (
+    !workerLogs.includes("Worker received SIGTERM; shutting down.") ||
+    !workerLogs.includes("Worker stopped.")
+  ) {
+    throw new Error("Worker logs do not confirm graceful shutdown.");
+  }
+
+  await runCompose(["start", "worker"]);
+  await waitForHealthy("worker");
+  await verifySingleNodeProcess(await getContainerId("worker"), "worker");
+
   console.info("Compose verification passed for postgres, web, and worker.");
 }
 
 let failure;
 
 try {
-  await runCompose(["build", "web"]);
+  await runCompose(["build", "web", "worker"]);
   await runCompose([
     "up",
     "--detach",
@@ -235,14 +314,16 @@ try {
     console.error("Compose teardown failed.", error);
   }
 
-  const imageRemoval = await runDocker(["image", "remove", applicationImage], {
-    allowFailure: true,
-    capture: true,
-    ignoreSignal: true,
-  });
-  if (imageRemoval.code !== 0) {
-    failure ??= new Error(`Could not remove test image ${applicationImage}.`);
-    console.error(`Could not remove test image ${applicationImage}.`);
+  for (const image of [webImage, workerImage]) {
+    const imageRemoval = await runDocker(["image", "remove", image], {
+      allowFailure: true,
+      capture: true,
+      ignoreSignal: true,
+    });
+    if (imageRemoval.code !== 0) {
+      failure ??= new Error(`Could not remove test image ${image}.`);
+      console.error(`Could not remove test image ${image}.`);
+    }
   }
 }
 

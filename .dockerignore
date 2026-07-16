@@ -1,12 +1,12 @@
 .git
 .github
 .husky
-.next
+**/.next
 .specify
 artifacts
 build
 coverage
-dist
+**/dist
 doc
 node_modules
 

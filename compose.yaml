@@ -1,8 +1,4 @@
 x-application: &application
-  image: ${APP_IMAGE:-lucky-mastodon:local}
-  build:
-    context: .
-    dockerfile: Dockerfile
   depends_on:
     postgres:
       condition: service_healthy
@@ -12,9 +8,19 @@ x-application: &application
   restart: unless-stopped
   stop_grace_period: 10s
 
+x-build-args: &build-args
+  APP_VERSION: ${APP_VERSION:-local}
+  SOURCE_REVISION: ${SOURCE_REVISION:-local}
+
 services:
   web:
     <<: *application
+    image: ${IMAGE_PREFIX:-lucky-mastodon}-web:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web-runner
+      args: *build-args
     ports:
       - "${WEB_PORT:-3000}:3000"
     healthcheck:
@@ -32,7 +38,12 @@ services:
 
   worker:
     <<: *application
-    command: ["node", "dist/worker/index.js"]
+    image: ${IMAGE_PREFIX:-lucky-mastodon}-worker:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker-runner
+      args: *build-args
     healthcheck:
       test:
         [
