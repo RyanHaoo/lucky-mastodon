@@ -40,7 +40,23 @@
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-[Gates determined based on constitution file]
+Answer each gate with PASS, FAIL, or N/A. Any FAIL requires an entry in
+Complexity Tracking before the plan can proceed.
+
+- **Community self-hosting**: Does the plan preserve forkable, single-community
+  self-hosting without adding cloud lock-in or private operational knowledge?
+- **Fediverse transparency and privacy**: Does the plan preserve reproducible
+  public-event behavior, private-event boundaries, authorization isolation, and
+  localized user-visible text?
+- **Automated verification**: Does the plan identify the lowest sufficient test
+  layer for every behavior change and avoid real Mastodon, drand, LLM,
+  developer database, or persistent Compose dependencies in automation?
+- **Architecture boundaries**: Does the plan keep app/package ownership,
+  dependency declarations, PostgreSQL semantics, and the exactly-one-Worker
+  deployment contract intact?
+- **Contributor and agent maintainability**: Does the plan update the relevant
+  docs, operations guidance, localization catalogs, diagnostics, and failure
+  procedures needed for future maintainers?
 
 ## Project Structure
 

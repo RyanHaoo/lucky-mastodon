@@ -98,6 +98,29 @@
 - **FR-006**: System MUST authenticate users via [NEEDS CLARIFICATION: auth method not specified - email/password, SSO, OAuth?]
 - **FR-007**: System MUST retain user data for [NEEDS CLARIFICATION: retention period not specified]
 
+### Privacy, Federation, and Localization Requirements *(mandatory where applicable)*
+
+- **PFL-001**: [Describe what user, organizer, private-event, token, or internal
+  task data must remain hidden]
+- **PFL-002**: [Describe Mastodon/Fediverse visibility, remote-instance, or Bot
+  account assumptions affected by this feature]
+- **PFL-003**: [Describe required localization catalog additions or state why no
+  user-visible frontend or Bot message text changes]
+
+### Reliability and Recovery Requirements *(mandatory where applicable)*
+
+- **RR-001**: [Describe idempotency, retry, no-redraw, no-duplicate, reconnect,
+  task recovery, or failure-state requirements]
+- **RR-002**: [Describe external-service failure behavior for Mastodon, drand,
+  LLM, PostgreSQL, or deployment infrastructure]
+
+### Verification and Maintainability Requirements *(mandatory)*
+
+- **VM-001**: [Describe the lowest automated test layer that proves each
+  behavior change, or justify why automated tests are not required]
+- **VM-002**: [Describe documentation, operations, diagnostics, or agent guidance
+  updates required by this feature]
+
 ### Key Entities *(include if feature involves data)*
 
 - **[Entity 1]**: [What it represents, key attributes without implementation]
