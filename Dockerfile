@@ -1,4 +1,6 @@
-FROM node:24-alpine AS base
+# syntax=docker/dockerfile:1
+
+FROM node:24-alpine3.23 AS base
 
 WORKDIR /app
 
@@ -13,7 +15,9 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/domain/package.json ./packages/domain/package.json
 COPY packages/i18n/package.json ./packages/i18n/package.json
 COPY packages/mastodon/package.json ./packages/mastodon/package.json
-RUN HUSKY=0 npm ci --no-audit
+COPY tests/fakes/external/package.json ./tests/fakes/external/package.json
+RUN --mount=type=cache,id=lucky-mastodon-npm,target=/root/.npm,sharing=locked \
+  HUSKY=0 npm ci --no-audit
 
 FROM dependencies AS source
 
@@ -21,7 +25,8 @@ COPY . .
 
 FROM source AS web-builder
 
-RUN npm run build --workspace @lucky-mastodon/web
+RUN --mount=type=cache,id=lucky-mastodon-next,target=/app/apps/web/.next/cache \
+  npm run build --workspace @lucky-mastodon/web
 
 FROM source AS worker-builder
 
@@ -68,9 +73,11 @@ LABEL org.opencontainers.image.title="Lucky Mastodon Worker" \
   org.opencontainers.image.revision="${SOURCE_REVISION}"
 
 ENV WORKER_HEALTH_PORT=3001
+ENV DATABASE_MIGRATIONS_PATH=/app/migrations
 
 COPY --from=worker-builder --chown=lucky:nodejs /app/apps/worker/dist/index.js /app/index.js
-COPY --from=worker-builder --chown=lucky:nodejs /app/apps/worker/dist/index.js.map /app/index.js.map
+COPY --from=worker-builder --chown=lucky:nodejs /app/apps/worker/dist/migrate.cjs /app/migrate.cjs
+COPY --from=worker-builder --chown=lucky:nodejs /app/packages/db/drizzle /app/migrations
 
 USER lucky
 

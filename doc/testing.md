@@ -8,11 +8,11 @@ It is authoritative for test design and for future testing-infrastructure
 changes. Component guides continue to define application and package ownership,
 while product behavior remains authoritative in `doc/init/`.
 
-The repository currently has only scaffold-level Compose verification. The
-Vitest, PostgreSQL integration, Mastodon transport, Playwright, coverage, and
-accessibility workflows described here are confirmed target architecture until
-their implementation is complete. Do not infer that a planned command or suite
-already exists from this document.
+The repository implements the scaffold-level Vitest, PostgreSQL integration,
+external-service liveness placeholder, Playwright, coverage, accessibility, and
+isolated Compose workflows described here. These suites initially prove the
+application foundation; product test matrices replace the documented scaffold
+cases as their corresponding behavior is implemented.
 
 ## Testing Principles
 
@@ -41,7 +41,7 @@ compatibility remains a manual pre-launch and release activity.
 | Level | Internal stages | Primary responsibility |
 | --- | --- | --- |
 | Unit | Node unit and React component unit, run in parallel | Isolated project-owned behavior with in-memory dependencies |
-| Integration | PostgreSQL and Mastodon transport, run in parallel | Real database semantics and project-owned network adapter behavior |
+| Integration | PostgreSQL currently; project-owned transports when their adapters exist | Real infrastructure semantics and project-owned network adapter behavior |
 | Compose system | Operational gate, Playwright E2E, then destructive lifecycle checks | Production images, deployment contracts, and selected complete user flows |
 
 Static verification covers formatting, linting, TypeScript, builds, migration
@@ -53,6 +53,13 @@ system testing when a basic repository contract is invalid.
 Vitest is the unit-test runner. Root orchestration owns shared reporting and
 coverage, while workspace configurations own their environment, aliases, and
 local setup.
+
+Every test imports the Vitest APIs it uses. All Vitest projects explicitly keep
+global APIs disabled, and TypeScript configurations must not include
+`vitest/globals`. Colocated tests are typechecked by their workspace's standard
+`tsconfig.json`; the root standard config owns repository tooling and
+environment-specific integration files that cannot safely share a production
+package's ambient types.
 
 ### Node Unit Tests
 
@@ -121,50 +128,64 @@ transactions, idempotency, PostgreSQL-specific queries, locks, and leases.
 Drizzle record types remain within `packages/db`; repository contracts expose
 domain or application data.
 
+The initial scaffold migration intentionally creates no business tables. It
+establishes and exercises the production migration runner and Drizzle migration
+history so subsequent schema work starts from a tested, idempotent contract.
+
 ### Mastodon Transport Integration
 
-Mastodon transport integration runs project-owned adapters against a local fake
-HTTP and WebSocket service. The adapter implementation, request construction,
-authentication, serialization, pagination, response normalization, error
-classification, streaming handshake, closure, and relevant recovery behavior
-remain real.
+Mastodon transport integration is deferred until a project-owned adapter exists.
+At that point it runs the real adapter against an independent local fake HTTP
+and WebSocket service, keeping request construction, authentication,
+serialization, pagination, response normalization, error classification,
+streaming handshake, closure, and relevant recovery behavior real.
 
 The fake service replaces the remote Mastodon process, not the project adapter.
-It uses random local ports and deterministic scenarios. Its implementation may
-also back the test-only Compose service when practical.
+It uses random local ports and deterministic scenarios. Its ownership and
+location are decided with the adapter and its actual application consumers; no
+Mastodon-specific package boundary is selected before those contracts exist.
+The current external-fake host is a private repository test workspace. It uses
+Express for HTTP composition and preserves the underlying Node HTTP server as
+the future WebSocket upgrade boundary. Protocol implementations must live in
+independently owned modules imported by its composition entry point.
 
-drand and LLM integrations remain covered through unit-level adapter fakes and
-deterministic Compose endpoints until their project-owned transport behavior
-becomes complex enough to justify dedicated integration suites.
+drand and LLM transport integrations are likewise deferred until project-owned
+adapters exist. A fake-only integration project must not be added merely to test
+the placeholder against itself.
 
 ## Compose System Tests
 
 Playwright runs on the host against production web and Worker images in one
-isolated Compose stack. A plain Node.js parent harness invokes the Docker
-Compose CLI and owns environment creation, image building, startup, dynamic port
-discovery, runner coordination, diagnostics, signal handling, and final
-teardown.
+isolated Compose stack. A TypeScript parent harness executed through `tsx`
+invokes the Docker Compose CLI and owns environment creation, image building,
+startup, dynamic port discovery, runner coordination, diagnostics, signal
+handling, and final teardown.
 
 The system workflow is ordered:
 
-1. Start the isolated stack and complete migrations.
-2. Run non-destructive operational deployment assertions.
-3. Run selected Playwright product E2E flows only when the operational gate
+1. Build the production application images and isolated external-fake image.
+2. Start PostgreSQL and wait for health.
+3. Run the declarative one-shot migration service and verify its history.
+4. Start the application and external-fake processes.
+5. Run non-destructive operational deployment assertions.
+6. Run selected Playwright product E2E flows only when the operational gate
    succeeds.
-4. Run destructive lifecycle and recovery assertions after Playwright.
-5. Capture diagnostics and remove containers, networks, volumes, and unique
+7. Run destructive lifecycle and recovery assertions after Playwright.
+8. Capture diagnostics and remove containers, networks, volumes, and unique
    image tags.
 
 Non-destructive assertions include image identity, release metadata, expected
-services, health, process count, migration completion, and port exposure.
+services, health, process count, migration completion, network isolation,
+runtime hardening, and port exposure.
 Destructive assertions include signal handling, graceful shutdown, restart, and
 other lifecycle behavior that would alter the environment used by product
 flows.
 
-The system stack uses real PostgreSQL and production application code.
-Mastodon, drand, and LLM services are deterministic external fakes configured
-through the test-only Compose environment. Playwright never mocks application
-modules.
+The system stack uses real PostgreSQL and production application code. The
+test-only external-service process currently implements liveness only and does
+not inject placeholder Mastodon, drand, or LLM configuration into application
+containers. Future endpoint modules are composed into that process rather than
+implemented in its entry point. Playwright never mocks application modules.
 
 Automated system tests must never use the normal developer Compose project,
 developer `.env`, or persistent PostgreSQL volume. Every run receives a unique
@@ -199,6 +220,9 @@ review.
 GitHub Actions does not enable, retain, or upload screenshot generation. The
 test suite does not maintain image baselines, compare pixels, or snapshot DOM
 trees.
+
+Set `TEST_SCREENSHOTS=1` for explicitly selected local checkpoints. Screenshots
+and all Playwright output remain under the Git-ignored `artifacts/` directory.
 
 ## Mock and Fake Boundaries
 
@@ -243,9 +267,9 @@ accessibility scans are not relied upon for layout-dependent behavior.
 ## Coverage Policy
 
 Vitest uses V8 coverage and enforces one globally aggregated threshold of 80%
-for lines, statements, functions, and branches. Node unit, React component,
-PostgreSQL integration, and Mastodon transport integration projects all
-contribute to the result.
+for lines, statements, functions, and branches. Node unit, React component, and
+PostgreSQL integration projects currently contribute to the result. Future
+transport integration projects contribute when their production adapters exist.
 
 There are no per-file or per-workspace coverage gates. File-level reports remain
 visible for review. Compose operational assertions and Playwright E2E do not
@@ -263,11 +287,14 @@ Test location follows code ownership:
 - Node unit tests are colocated with their source and use `*.unit.test.ts`.
 - React component unit tests are colocated with components and use
   `*.component.test.tsx`.
-- PostgreSQL and Mastodon integration tests use `*.integration.test.ts` under
-  the owning workspace's test directory.
+- PostgreSQL integration tests use `*.integration.test.ts` under the database
+  workspace's test directory. Future transport-test ownership is decided with
+  the corresponding adapter and its consumers.
 - Compose operational tests live under the repository-level Compose test area.
 - Playwright tests live under the repository-level E2E area and use `*.spec.ts`.
-- Test-only external services live under repository-level test fakes.
+- Test-only external services live under repository-level test fakes. A fake
+  with runtime dependencies owns them in its private workspace and participates
+  in the standard workspace typecheck and Vitest project discovery.
 
 Workspace-specific fixtures and helpers remain with their owning workspace.
 Repository-level support is limited to cross-application and deployment
@@ -280,15 +307,31 @@ The default local loop runs unit tests without Docker. Integration and Compose
 system tests remain explicit because they require infrastructure. Watch mode is
 separate from one-shot test execution so CI and automation cannot hang.
 
-CI runs check-only formatting and linting, typechecking, builds, all
+Future CI must run check-only formatting and linting, typechecking, builds, all
 coverage-producing Vitest projects, and the Compose system workflow. Node and
 React unit projects run concurrently within one Vitest invocation so coverage
-is aggregated before threshold enforcement. PostgreSQL and Mastodon integration
-stages may also run concurrently when their resources remain isolated.
+is aggregated before threshold enforcement. Future transport integrations may
+run alongside PostgreSQL when their resources remain isolated.
 
 On failure, infrastructure diagnostics are captured before teardown. Local
 artifacts remain Git-ignored. CI artifacts must not expose secrets,
 authorization material, private-event content, or reusable tokens.
+
+The implemented local commands are:
+
+```powershell
+npm test                    # Unit and component projects; no Docker
+npm run test:watch          # Unit and component watch mode
+npm run test:integration    # PostgreSQL integration project
+npm run test:coverage       # All Vitest projects with the global threshold
+npm run test:browser:install
+npm run test:system         # Isolated Compose, Playwright, and lifecycle gate
+npm run test:static         # Check-only repository verification
+npm run test:all            # Static, coverage, then system verification
+```
+
+GitHub Actions configuration remains deferred. The future workflow must invoke
+the same check-only commands rather than introducing a separate test contract.
 
 ## Live Compatibility Validation
 
@@ -300,10 +343,11 @@ and relevant instance compatibility.
 Live validation uses dedicated test accounts and protected credentials. It does
 not replace deterministic unit, integration, or Compose system coverage.
 
-## Transitional Scaffold Verification
+## Scaffold Verification Status
 
-The existing monolithic Compose verification script is transitional. The test
-framework implementation must replace it atomically with the Node harness,
-operational assertions, and Playwright workflow described here. Do not extend
-the current script as the long-term test architecture, and do not remove it
-before its required scaffold assertions have equivalent coverage.
+The modular TypeScript system harness owns Compose environment isolation,
+migrations, operational assertions, Playwright, destructive lifecycle checks,
+diagnostics, and teardown. The initial E2E flow verifies the localized scaffold
+page. The test-only external-service composition entry point currently exposes
+liveness only from its own minimal Docker build context; protocol modules are
+added when runtime adapters consume them.

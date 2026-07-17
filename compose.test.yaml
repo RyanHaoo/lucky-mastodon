@@ -1,0 +1,30 @@
+services:
+  external-fakes:
+    image: ${IMAGE_PREFIX:-lucky-mastodon}-external-fakes:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: tests/fakes/external/Dockerfile
+      target: external-fake-runtime
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health/live').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    init: true
+    networks:
+      - application
+    read_only: true
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp

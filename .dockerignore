@@ -1,6 +1,8 @@
 .git
 .github
 .husky
+.agents
+.vscode
 **/.next
 .specify
 artifacts
@@ -9,10 +11,34 @@ coverage
 **/dist
 doc
 node_modules
+tests/*
+!tests/fakes
+tests/fakes/*
+!tests/fakes/external
+tests/fakes/external/*
+!tests/fakes/external/package.json
+
+**/__mocks__
+**/test
+**/*.component.test.*
+**/*.integration.test.*
+**/*.unit.test.*
+**/vitest*.config.*
 
 .env
 .env.*
 !.env.example
 
 *.log
+*.md
 *.tsbuildinfo
+
+.editorconfig
+.gitattributes
+.gitignore
+biome.json
+compose*.yaml
+Dockerfile
+playwright.config.*
+skills-lock.json
+vitest.config.*

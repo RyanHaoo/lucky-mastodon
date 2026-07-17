@@ -1,16 +1,37 @@
+x-database-environment: &database-environment
+  DATABASE_URL: postgresql://${POSTGRES_USER:-lucky_mastodon}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-lucky_mastodon}
+
 x-application: &application
+  cap_drop:
+    - ALL
   depends_on:
-    postgres:
-      condition: service_healthy
-  environment:
-    DATABASE_URL: postgresql://${POSTGRES_USER:-lucky_mastodon}:${POSTGRES_PASSWORD:-change-me-before-deployment}@postgres:5432/${POSTGRES_DB:-lucky_mastodon}
+    migrate:
+      condition: service_completed_successfully
+  environment: *database-environment
   init: true
+  networks:
+    application:
+      gw_priority: 1
+    database:
+  read_only: true
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
   stop_grace_period: 10s
+  tmpfs:
+    - /tmp
 
 x-build-args: &build-args
   APP_VERSION: ${APP_VERSION:-local}
   SOURCE_REVISION: ${SOURCE_REVISION:-local}
+
+x-worker-image: &worker-image
+  image: ${IMAGE_PREFIX:-lucky-mastodon}-worker:${APP_VERSION:-local}
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: worker-runner
+    args: *build-args
 
 services:
   web:
@@ -37,13 +58,7 @@ services:
       start_period: 10s
 
   worker:
-    <<: *application
-    image: ${IMAGE_PREFIX:-lucky-mastodon}-worker:${APP_VERSION:-local}
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: worker-runner
-      args: *build-args
+    <<: [*application, *worker-image]
     healthcheck:
       test:
         [
@@ -57,11 +72,31 @@ services:
       retries: 5
       start_period: 10s
 
+  migrate:
+    <<: *worker-image
+    cap_drop:
+      - ALL
+    command: ["node", "/app/migrate.cjs"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *database-environment
+    init: true
+    networks:
+      - database
+    read_only: true
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    tmpfs:
+      - /tmp
+
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine3.23
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-lucky_mastodon}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-before-deployment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_USER: ${POSTGRES_USER:-lucky_mastodon}
     healthcheck:
       test:
@@ -74,8 +109,15 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
+    networks:
+      - database
     volumes:
       - postgres-data:/var/lib/postgresql
+
+networks:
+  application:
+  database:
+    internal: true
 
 volumes:
   postgres-data:

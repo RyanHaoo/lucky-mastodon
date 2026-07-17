@@ -4,7 +4,8 @@
   "private": true,
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "tests/fakes/*"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @lucky-mastodon/web",
@@ -12,19 +13,35 @@
     "build": "npm run build --workspace @lucky-mastodon/web && npm run build --workspace @lucky-mastodon/worker",
     "start:web": "npm run start --workspace @lucky-mastodon/web",
     "start:worker": "npm run start --workspace @lucky-mastodon/worker",
-    "test:compose": "node scripts/test-compose.mjs",
-    "line-endings:fix": "node scripts/normalize-line-endings.mjs",
+    "test": "vitest run --project \"*-unit\"",
+    "test:watch": "vitest --project \"*-unit\"",
+    "test:integration": "vitest run --project \"*-integration\"",
+    "test:coverage": "vitest run --coverage",
+    "test:browser:install": "playwright install chromium",
+    "test:system": "tsx tests/compose/run.ts",
+    "test:compose": "npm run test:system",
+    "test:static": "npm run check && npm run typecheck && npm run build && npm run db:migrations:check && docker compose --env-file tests/compose/validation.env config --quiet && docker compose --env-file tests/compose/validation.env --file compose.yaml --file compose.test.yaml config --quiet",
+    "test:all": "npm run test:static && npm run test:coverage && npm run test:system",
+    "check": "biome check .",
+    "db:migrations:check": "npm run migrations:check --workspace @lucky-mastodon/db",
+    "db:migrate": "npm run migrate --workspace @lucky-mastodon/worker",
     "lint": "biome lint --write .",
     "format": "biome format --write .",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "precommit": "npm run line-endings:fix && npm run format && npm run lint && npm run typecheck",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc --noEmit",
+    "precommit": "npm run check && npm run typecheck",
     "prepare": "husky"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.12.1",
     "@biomejs/biome": "2.2.0",
+    "@playwright/test": "^1.61.1",
+    "@types/node": "^24.13.3",
     "@typescript/native": "npm:typescript@7.0.2",
+    "@vitest/coverage-v8": "^4.1.10",
     "husky": "^9.1.7",
-    "typescript": "npm:@typescript/typescript6@6.0.2"
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "tsx": "^4.23.1",
+    "vitest": "^4.1.10"
   },
   "overrides": {
     "@typescript/old": "npm:typescript@6.0.2"

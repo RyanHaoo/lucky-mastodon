@@ -1,6 +1,6 @@
-import type { Locale } from "./index";
 import commonZhCN from "../messages/zh-CN/common.json";
 import workerZhCN from "../messages/zh-CN/worker.json";
+import type { Locale } from "./index";
 
 const catalogs = {
   "zh-CN": {

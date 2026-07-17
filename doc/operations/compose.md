@@ -24,18 +24,37 @@ Review the values before starting the stack:
 - `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` configure PostgreSQL.
 - Compose constructs the matching `DATABASE_URL` and supplies it to both application containers.
 
-Use a strong deployment password. If it contains URL-reserved characters, percent-encode it in `DATABASE_URL`.
+`POSTGRES_PASSWORD` is required and has no default. Generate a URL-safe random
+value, such as 24 random bytes represented as 48 hexadecimal characters, and
+paste it into `.env`:
+
+```powershell
+$bytes = [byte[]]::new(24)
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+[Convert]::ToHexString($bytes).ToLowerInvariant()
+```
+
+Compose embeds the same value into `DATABASE_URL`, so do not use characters
+that require URL percent-encoding. Validate the resolved configuration before
+starting containers:
+
+```powershell
+docker compose config --quiet
+```
 
 ## Start and Inspect
 
-Build the two application images and start the stack:
+Build the application images and start the stack:
 
 ```powershell
 docker compose up --build --detach
-docker compose ps
+docker compose ps --all
 ```
 
-Wait until `web`, `worker`, and `postgres` all report `healthy`.
+Compose waits for PostgreSQL health, runs the one-shot `migrate` service, and
+starts web and Worker only after migration succeeds. Confirm that `migrate`
+exited with status `0` and that `web`, `worker`, and `postgres` report
+`healthy`.
 
 The web service publishes the configured `WEB_PORT`. With the example settings, inspect the page and liveness interface at:
 
@@ -55,7 +74,7 @@ These application checks represent process liveness only. PostgreSQL uses `pg_is
 Follow service logs:
 
 ```powershell
-docker compose logs --follow web worker postgres
+docker compose logs --follow migrate web worker postgres
 ```
 
 Stop containers while preserving PostgreSQL data:
@@ -66,24 +85,66 @@ docker compose down
 
 The named PostgreSQL volume survives ordinary shutdown. `docker compose down --volumes` deletes it and is destructive.
 
-## Automated Smoke Test
+## Automated System Test
+
+Install the pinned Chromium revision once after installing dependencies:
+
+```powershell
+npm run test:browser:install
+```
 
 Run the isolated end-to-end scaffold check from the repository root:
 
 ```powershell
-npm run test:compose
+npm run test:system
 ```
 
-The script builds uniquely tagged web and Worker images, starts an isolated project, waits for health, probes the interfaces, verifies image metadata and port isolation, checks Worker restart behavior, and removes its containers, network, volume, and test images even after failure.
+`npm run test:compose` remains an alias for compatibility. The harness builds
+uniquely tagged production web and Worker images plus a test-only external-fake
+image from its own multi-stage Dockerfile. The fake is a private npm workspace
+that consumes the repository lockfile, bundles its TypeScript and Express server,
+and copies only the resulting JavaScript artifact into its runtime image. The
+harness starts isolated PostgreSQL storage, runs the declarative migration
+service, verifies network isolation and runtime hardening, runs Playwright and
+accessibility checks, then performs destructive Worker shutdown and restart
+checks.
+
+The external-fake image currently exposes only `/health/live`. Express owns its
+HTTP composition while the underlying Node server remains available for future
+WebSocket upgrade handlers. Future Mastodon, drand, or LLM protocol endpoints
+must be implemented in independently owned modules and imported by the entry
+point. No placeholder protocol URLs are injected into application containers.
+
+Every run uses generated credentials, a random web port, disposable storage,
+and a unique Compose project. Failure diagnostics are written to
+`artifacts/compose/` with generated secrets redacted. The harness removes its
+containers, networks, volume, environment file, and images from a finally path,
+including after interruption.
+
+Set `TEST_SCREENSHOTS=1` before invoking the system test to capture explicitly
+selected local screenshots under `artifacts/screenshots/`. Screenshots are
+inspection artifacts only and are not compared or uploaded.
 
 ## Image and Release Coupling
 
 Compose builds separate web and Worker images because their runtime artifacts differ. Both image names derive from one `IMAGE_PREFIX`, and both receive the same `APP_VERSION` and `SOURCE_REVISION`. Treat them as inseparable artifacts of one application release and upgrade them together.
 
+The production Dockerfile uses BuildKit cache mounts for npm downloads and the
+Next.js build cache. The system harness deliberately does not prune the shared
+machine-wide builder cache. Inspect it with `docker buildx du` and prune it only
+as an explicit local maintenance action.
+
 ## Deployment Boundaries
 
-- PostgreSQL and the Worker health port remain internal to the Compose network.
+- PostgreSQL is attached only to an internal database network. Web and Worker
+  join both the application and database networks; test-only external services
+  cannot reach PostgreSQL.
+- Application containers use read-only root filesystems, drop all Linux
+  capabilities, and prevent privilege escalation.
+- The Worker health port remains internal to the Compose network.
 - Terminate TLS in an external reverse proxy or ingress before exposing the web application.
 - The Worker currently performs no domain or Mastodon work.
-- Database migrations, backups, restore testing, production upgrades, and disaster recovery procedures are not defined by this scaffold.
+- Database migrations run through the declarative one-shot Compose service.
+  Backups, restore testing, production upgrades, and disaster recovery
+  procedures are not defined by this scaffold.
 - Readiness tied to PostgreSQL, singleton ownership, Mastodon streaming, recovery, and task leases must be designed with the corresponding product logic.

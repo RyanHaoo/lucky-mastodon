@@ -25,4 +25,13 @@ Run an individual package check from the repository root, for example:
 
 ```powershell
 npm run typecheck --workspace @lucky-mastodon/domain
+npm test
+npm run test:integration
 ```
+
+Unit tests remain colocated with source and are typechecked by the owning
+workspace's standard `tsconfig.json`. PostgreSQL integration tests stay in the
+database package test directory and use its Node-specific standard config.
+Transport integration ownership is decided when the corresponding adapter and
+its real application consumers exist; do not select a package boundary by
+testing a placeholder fake in isolation.

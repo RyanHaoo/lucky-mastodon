@@ -46,8 +46,9 @@ implemented behavior from the PRD or specification.
 │   ├── db/               # PostgreSQL persistence
 │   ├── i18n/             # Shared locale catalogs and types
 │   └── mastodon/         # Shared Mastodon contracts and adapters
+├── tests/
+│   └── fakes/external/   # Private workspace for external protocol fakes
 ├── doc/                  # Product, specification, architecture, testing, and operations
-├── scripts/              # Repository validation and integration tooling
 ├── Dockerfile            # Web and Worker image targets
 ├── compose.yaml          # Web, Worker, and PostgreSQL stack
 └── package.json          # Workspace commands and shared application version
@@ -66,7 +67,7 @@ table below and the nearest component guide before making changes.
 | Database | `packages/db/` | PostgreSQL schema, migrations, repositories, transactions, tasks, and locks. |
 | Localization | `packages/i18n/` | Locale configuration, catalogs, catalog types, and framework-neutral accessors. |
 | Mastodon | `packages/mastodon/` | Mastodon contracts and adapters genuinely shared by more than one app. |
-| Repository tooling | `scripts/` and root config | Workspace checks, line endings, integration tests, formatting, and build orchestration. |
+| Repository tooling | `tests/` and root config | Workspace checks, integration and system tests, external fakes, formatting, and build orchestration. |
 | Deployment | `Dockerfile`, `compose.yaml` | Coupled web/Worker images and the baseline self-hosted stack. |
 | Product behavior | `doc/init/` | Product intent, user-visible rules, and technical architecture. |
 | Testing strategy | `doc/testing.md` | Test levels, statelessness, mocks, coverage, system verification, and CI policy. |
@@ -108,10 +109,15 @@ scope.
 npm run typecheck
 npm run build
 npm run precommit
+npm test
+npm run test:integration
+npm run test:coverage
+npm run test:static
 ```
 
-`precommit` normalizes line endings, formats files, applies safe Biome fixes,
-and typechecks every workspace. The `tsc` executable is latest TypeScript 7 for blazing fast check speed, while the
+`precommit` runs check-only Biome verification and typechecks every workspace.
+Use `format` and `lint` explicitly when applying fixes. The `tsc` executable is
+latest TypeScript 7 for blazing fast check speed, while the
 `typescript` package name resolves to TypeScript 6 for stable Next.js compiler
 API compatibility for now. Use `tsc6` only when directly diagnosing that compatibility
 layer. `npm audit` addressing is not enforced.
@@ -119,16 +125,18 @@ layer. `npm audit` addressing is not enforced.
 ### Full-Stack Verification
 
 ```powershell
-docker compose config --quiet
+docker compose --env-file tests/compose/validation.env config --quiet
 npm run test:compose
 ```
 
 Use the isolated Compose test for changes to Docker, Compose, app startup,
 healthchecks, environment wiring, or shutdown behavior. Follow the
 [operations guide](doc/operations/compose.md) for manual container work.
-The [testing guide](doc/testing.md) defines the target testing architecture and
-suite boundaries; planned runners and commands are not implemented merely
-because they are documented there.
+The [testing guide](doc/testing.md) defines the implemented suite boundaries,
+local commands, isolation rules, coverage policy, and deferred test categories.
+Install the pinned Chromium revision once with
+`npm run test:browser:install`; use `npm run test:all` for the complete local
+verification workflow.
 
 ## Global Code and File Requirements
 
@@ -143,5 +151,10 @@ because they are documented there.
 - When external documentation is required, use available local skills first,
   Context7 second, and web search only as fallback. Record reusable Context7
   library IDs in this file.
+- Import Vitest APIs explicitly in every test. Ambient `vitest/globals` types
+  and Vitest's global API mode are prohibited. Colocated unit tests are checked
+  by their workspace `tsconfig.json`; the root `tsconfig.json` owns repository
+  test tooling and environment-specific integration files that must not alter a
+  production package's ambient types.
 - Never commit secrets, `.env`, generated build output, dependency directories,
   or local verification artifacts.

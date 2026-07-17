@@ -34,4 +34,10 @@ Run from the repository root:
 npm run dev
 npm run typecheck --workspace @lucky-mastodon/web
 npm run build --workspace @lucky-mastodon/web
+npm test
+npm run test:system
 ```
+
+Web unit and component tests are colocated with their subjects. Complete pages,
+App Router behavior, and accessibility scans run through the repository-level
+Playwright system workflow.

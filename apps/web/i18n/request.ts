@@ -1,4 +1,4 @@
-import { defaultLocale, locales, type Locale } from "@lucky-mastodon/i18n";
+import { defaultLocale, type Locale, locales } from "@lucky-mastodon/i18n";
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { hasLocale } from "next-intl";
 import { getRequestConfig } from "next-intl/server";

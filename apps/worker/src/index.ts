@@ -1,14 +1,8 @@
 import express from "express";
+import { parseWorkerHealthPort } from "./health-port.js";
 
 const host = "0.0.0.0";
-const healthPort = Number.parseInt(
-  process.env.WORKER_HEALTH_PORT ?? "3001",
-  10,
-);
-
-if (!Number.isInteger(healthPort) || healthPort < 1 || healthPort > 65_535) {
-  throw new Error("WORKER_HEALTH_PORT must be a valid TCP port.");
-}
+const healthPort = parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT);
 
 const app = express();
 

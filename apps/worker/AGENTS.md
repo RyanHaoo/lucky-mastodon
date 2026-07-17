@@ -25,4 +25,15 @@ npm run dev:worker
 npm run typecheck --workspace @lucky-mastodon/worker
 npm run build --workspace @lucky-mastodon/worker
 npm run start --workspace @lucky-mastodon/worker
+npm run db:migrate
+npm test
 ```
+
+The Worker image also contains the one-shot database migration entry point.
+Production Compose runs it through the `migrate` service after PostgreSQL is
+healthy and before starting the long-lived application processes.
+The local `npm run db:migrate` command requires `DATABASE_URL` and
+`DATABASE_MIGRATIONS_PATH`; the container image sets the migration path to
+`/app/migrations`.
+Process liveness, signal handling, graceful shutdown, and restart remain owned
+by the repository-level Compose system workflow.

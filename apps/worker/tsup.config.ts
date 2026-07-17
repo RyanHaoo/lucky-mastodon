@@ -1,16 +1,28 @@
 import { defineConfig } from "tsup";
 
-export default defineConfig({
+const shared = {
   bundle: true,
-  clean: true,
   dts: false,
-  entry: ["src/index.ts"],
-  format: ["esm"],
   minify: false,
   noExternal: [/.*/],
   outDir: "dist",
-  platform: "node",
+  platform: "node" as const,
   sourcemap: true,
   splitting: false,
   target: "node24",
-});
+};
+
+export default defineConfig([
+  {
+    ...shared,
+    clean: true,
+    entry: ["src/index.ts"],
+    format: ["esm"],
+  },
+  {
+    ...shared,
+    clean: false,
+    entry: ["src/migrate.ts"],
+    format: ["cjs"],
+  },
+]);

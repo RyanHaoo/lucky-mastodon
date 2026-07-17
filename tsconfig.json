@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": [
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "tests/**/*.ts",
+    "apps/worker/vitest.config.ts",
+    "packages/domain/vitest.config.ts",
+    "packages/i18n/vitest.config.ts",
+    "packages/mastodon/vitest*.config.ts"
+  ],
+  "exclude": ["tests/fakes/external"]
+}
