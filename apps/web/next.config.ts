@@ -18,6 +18,8 @@ const nextConfig: NextConfig = {
         "../../packages/mastodon/src/public-giveaway-core.ts",
       "./public-giveaway-repositories.js":
         "../../packages/db/src/public-giveaway-repositories.ts",
+      "./public-giveaway-read-model.js":
+        "../../packages/db/src/public-giveaway-read-model.ts",
       "./public-giveaway-security.js":
         "../../packages/db/src/public-giveaway-security.ts",
       "./schema.js": "../../packages/db/src/schema.ts",

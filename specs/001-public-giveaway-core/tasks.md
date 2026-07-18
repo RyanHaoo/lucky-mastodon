@@ -111,25 +111,25 @@
 
 ## Phase 5: Block 4 - User Story 2 Public Details and Reproducibility Page
 
-**Goal**: Anyone can inspect the public details page while active without live candidates, and after drawing with full reproducibility material.
+**Goal**: Anyone can inspect a mobile-first, foldable public event timeline while active without live candidates, and after drawing with stage-owned reproducibility material.
 
 **Boundary**: May touch public web routes, read-only query services, details components, localization, and accessibility tests. Must not expose authorization material, creation-link secrets, task internals, or private organizer data.
 
-**Independent Test**: Page tests prove active-state privacy and drawn-state transparency using persisted fixtures without requiring live external services.
+**Independent Test**: Page tests prove timeline ordering, disclosure accessibility, active/drawing privacy, completed-stage ownership, and failure redaction using persisted fixtures without requiring live external services.
 
 ### Tests for User Story 2
 
-- [ ] T037 [P] [US2] Add web node tests for public details data loading, missing public IDs, active-state candidate hiding, drawn-state reproducibility material, and failure-state redaction in `apps/web/app/[locale]/giveaways/[publicId]/public-details.unit.test.ts`
-- [ ] T038 [P] [US2] Add component tests for public details accessibility, active-state status, no-live-count display, ordered candidate list rendering, digest/randomness/application-version rule label rendering, and winner rendering in `apps/web/components/public-giveaway/public-details.component.test.tsx`
-- [ ] T039 [P] [US2] Add repository read-model tests for public details projections and redaction boundaries in `packages/db/src/public-giveaway-read-model.unit.test.ts`
+- [X] T037 [P] [US2] Add web node tests for public timeline loading, missing public IDs, `ongoing`/`drawing` candidate hiding, completed stage ownership, future entry compatibility, and failure-state redaction in `apps/web/app/[locale]/giveaways/[publicId]/public-details.unit.test.ts`
+- [X] T038 [P] [US2] Add component tests for mobile timeline accessibility, independently foldable default-expanded disclosures, minimal header, full `event-start`, frozen-only ordered candidates, result-only randomness/winners, published-toot link, and no verification footer in `apps/web/components/public-giveaway/public-details.component.test.tsx`
+- [X] T039 [P] [US2] Add unit and PostgreSQL integration tests for chronological public timeline projections and queries, exactly one current/terminal stage, completed-stage ordering, stage-owned data, future entry compatibility, visibility filtering, and redaction boundaries in `packages/db/src/public-giveaway-read-model.unit.test.ts` and `packages/db/test/public-giveaway-core.integration.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T040 [US2] Implement public details read-model queries for active, processing, drawn, result-published, and failed states in `packages/db/src/public-giveaway-read-model.ts` and `packages/db/src/index.ts`
-- [ ] T041 [US2] Implement public details route, metadata, loading/error states, and server-side read composition in `apps/web/app/[locale]/giveaways/[publicId]/page.tsx` and `apps/web/app/[locale]/giveaways/[publicId]/loading.tsx`
-- [ ] T042 [US2] Implement public details UI components for rules, target post, active privacy, ordered frozen candidates, digest, randomness, application-version draw rule label, winners, and redacted failures in `apps/web/components/public-giveaway/public-details.tsx`
-- [ ] T043 [US2] Add localized public details page messages in `packages/i18n/messages/zh-CN/web.json`
-- [ ] T044 [US2] Run Block 4 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 4 files
+- [X] T040 [US2] Implement public timeline read-model queries for `event-start`, `ongoing`, `drawing`, `frozen`, `result`, `published`, and `failed`, with reserved `event-update`/`canceled` contracts and stage-owned redaction in `packages/db/src/public-giveaway-read-model.ts` and `packages/db/src/index.ts`
+- [X] T041 [US2] Implement public details route, metadata, loading/error states, and server-side read composition in `apps/web/app/[locale]/giveaways/[publicId]/page.tsx` and `apps/web/app/[locale]/giveaways/[publicId]/loading.tsx`
+- [X] T042 [US2] Implement the mobile-first public timeline with minimal brand/target header and independently foldable default-expanded disclosures: full event start, frozen-only ordered candidates/digest, result-only randomness/rule/winners, published-toot completion, ongoing/drawing privacy, and redacted terminal failure in `apps/web/components/public-giveaway/public-details.tsx`
+- [X] T043 [US2] Add localized public details page messages in `packages/i18n/messages/zh-CN/web.json`
+- [X] T044 [US2] Run the one-time disposable Compose/integrated-browser page gate at 1440x1000 and 390x844, then run `npm test`, `npm run test:integration`, and `npm run test:static` from `C:/Users/meow/Documents/lucky-mastodon`; fix failures, clean up test resources, inspect `git status`, and commit only Block 4 files
 
 ---
 

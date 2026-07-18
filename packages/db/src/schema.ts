@@ -341,6 +341,7 @@ export const candidates = pgTable(
       .references(() => accounts.accountId),
     canonicalPosition: integer("canonical_position").notNull(),
     canonicalMaterial: text("canonical_material").notNull(),
+    displayAcct: text("display_acct").notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.snapshotId, table.accountId] }),
@@ -424,6 +425,7 @@ export const botPublications = pgTable(
     messageKey: text("message_key").notNull(),
     idempotencyKey: text("idempotency_key").notNull().unique(),
     mastodonStatusId: text("mastodon_status_id"),
+    mastodonStatusUrl: text("mastodon_status_url"),
     state: publicationState("state").default("pending").notNull(),
     attemptCount: integer("attempt_count").default(0).notNull(),
     lastErrorCode: text("last_error_code"),

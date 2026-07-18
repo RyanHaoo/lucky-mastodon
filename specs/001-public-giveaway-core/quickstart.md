@@ -99,6 +99,14 @@ Expected coverage:
 - The public details page shows no live candidates before freeze and shows full
   reproducibility material after drawing, including candidates in draw order
   and the application-version draw rule label.
+- The public details page uses the lifecycle timeline defined in `spec.md`:
+  disclosures are expanded by default and independently foldable, incomplete
+  states expose exactly one final current stage, candidates appear only in the
+  frozen stage, randomness and winners only in the result stage, and the
+  published stage links to the result toot.
+- The page has no duplicative verification footer. The PNG beside this spec is
+  visual reference only; validation follows the written specification as the
+  sole authority.
 - The system flow uses only disposable generated state and local fakes.
 
 ## Full Local Gate

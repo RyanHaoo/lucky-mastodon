@@ -29,6 +29,7 @@ export type WorkerMastodonNotification = NormalizedMastodonMentionNotification;
 
 export interface MastodonPublicationResult {
   readonly statusId: string;
+  readonly url: string | null;
 }
 
 interface AccountReference {
@@ -114,6 +115,7 @@ export interface PublicGiveawayCreationRepository {
   markPublicationPublished(input: {
     publicationId: string;
     mastodonStatusId: string;
+    mastodonStatusUrl: string | null;
   }): Promise<unknown>;
   markPublicationFailed(input: {
     publicationId: string;
@@ -332,6 +334,7 @@ export function createPublishCreationLinkHandler(
       await dependencies.repository.markPublicationPublished({
         publicationId: publication.publicationId,
         mastodonStatusId: result.statusId,
+        mastodonStatusUrl: result.url,
       });
       await dependencies.repository.markCreationLinkDelivered(
         creationLinkId,
@@ -418,6 +421,7 @@ export function createPublishEventNotificationHandler(
       await dependencies.repository.markPublicationPublished({
         publicationId: publication.publicationId,
         mastodonStatusId: result.statusId,
+        mastodonStatusUrl: result.url,
       });
       await dependencies.repository.markEventPublication(
         eventId,

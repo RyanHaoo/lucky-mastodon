@@ -201,7 +201,10 @@ describe("publish_creation_link", () => {
       publicationId: "publication-1",
       state: "pending",
     });
-    const publish = vi.fn().mockResolvedValue({ statusId: "bot-status-1" });
+    const publish = vi.fn().mockResolvedValue({
+      statusId: "bot-status-1",
+      url: "https://mastodon.example/@lucky/bot-status-1",
+    });
     const decryptCreationToken = vi.fn().mockReturnValue("plaintext-token");
 
     const handler = createPublishCreationLinkHandler({
@@ -234,6 +237,7 @@ describe("publish_creation_link", () => {
     expect(repository.markPublicationPublished).toHaveBeenCalledWith({
       publicationId: "publication-1",
       mastodonStatusId: "bot-status-1",
+      mastodonStatusUrl: "https://mastodon.example/@lucky/bot-status-1",
     });
     expect(repository.markCreationLinkDelivered).toHaveBeenCalledWith(
       "link-1",
@@ -305,7 +309,10 @@ describe("publish_event_notification", () => {
       publicationId: "publication-event-1",
       state: "pending",
     });
-    const publish = vi.fn().mockResolvedValue({ statusId: "bot-event-1" });
+    const publish = vi.fn().mockResolvedValue({
+      statusId: "bot-event-1",
+      url: "https://mastodon.example/@lucky/bot-event-1",
+    });
 
     const handler = createPublishEventNotificationHandler({
       repository,
@@ -331,6 +338,7 @@ describe("publish_event_notification", () => {
     expect(repository.markPublicationPublished).toHaveBeenCalledWith({
       publicationId: "publication-event-1",
       mastodonStatusId: "bot-event-1",
+      mastodonStatusUrl: "https://mastodon.example/@lucky/bot-event-1",
     });
     expect(repository.markEventPublication).toHaveBeenCalledWith(
       "event-1",

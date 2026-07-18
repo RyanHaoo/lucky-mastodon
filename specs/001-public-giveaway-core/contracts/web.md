@@ -126,32 +126,59 @@ GET /{locale}/giveaways/{publicId}
 
 **Purpose**: Public inspection page for a public/unlisted giveaway.
 
-**Active state content**
+**Presentation contract**
 
-- Target post link.
-- Giveaway title.
-- Deadline and display timezone.
-- Winner count.
-- Favorite-only eligibility rule.
-- Current event status.
+- Mobile-first chronological timeline with independently foldable disclosure
+  entries, expanded by default.
+- Compact header containing only the Lucky Mastodon brand and target-toot link.
+- Each folded entry still exposes its stage name and timestamp.
+- No unrelated navigation, organizer controls, or separate verification footer.
 
-**Active state restrictions**
+**Timeline entry contract**
 
-- No live candidate names.
-- No live candidate count.
+- `event-start`: Full creation information, target-post attribution/link and
+  snapshot, start time, deadline/timezone, winner count, favorite-only rule,
+  and visibility.
+- `event-update`: Future-compatible edition entry containing timestamp, actor,
+  and changed values. This MVP does not create update entries.
+- `ongoing`: Sole final current stage before freeze; no candidate names or
+  count.
+- `drawing`: Sole final current stage from freeze start through result
+  generation; may show public-safe progress timestamps but no incomplete
+  candidate names or count.
+- `frozen`: Freeze timestamps, complete ordered candidate list, candidate
+  count, and snapshot digest. No winner marking.
+- `result`: Result timestamp, outcome, winners, application-version rule label,
+  and randomness round/value or explicit not-required status. No repeated
+  candidate list.
+- `published`: Publication timestamp, result-toot link, and explicit completed
+  state.
+- `failed`: Public-safe localized failure terminal after previously completed
+  entries.
+- `canceled`: Reserved future terminal entry; this MVP does not create it.
 
-**Drawn/result content**
+**Ordering contract**
 
-- Frozen candidate list in the exact order used for drawing.
-- Candidate count.
-- Candidate snapshot digest.
-- Application-version draw rule label from root `package.json`.
-- Randomness round and value when randomness was used.
-- Explicit statement when randomness was not required.
-- Winner list and final outcome.
+- A normally completed event shows only `event-start`, zero or more
+  `event-update`, `frozen`, `result`, and `published`.
+- Before a result exists, an incomplete event ends with exactly one of
+  `ongoing`, `drawing`, `failed`, or future `canceled`; no stage after that
+  current/terminal entry is rendered.
+- After a result is durable but its toot is still pending, the timeline ends at
+  `result` without a synthetic publishing stage or completion statement.
 
-**Failure content**
+**Privacy contract**
 
-- Localized status and reason sufficient for user understanding.
+- Active and drawing states expose no live or incomplete candidate names or
+  counts.
+- Failure content exposes a localized status and public-safe reason sufficient
+  for user understanding.
 - No authorization material, creation-link secrets, task internals, or private
   organizer state.
+
+**Design authority**
+
+- The neighboring mobile timeline PNG is a non-authoritative visual reference
+  only and is not a pixel-exact target.
+- `spec.md` is the sole authority for content, behavior, state ordering,
+  disclosure interaction, accessibility, and responsive implementation.

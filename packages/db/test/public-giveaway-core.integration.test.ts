@@ -4,6 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { migrateDatabase } from "../src/migrate.js";
+import { loadPublicGiveawayTimeline } from "../src/public-giveaway-read-model.js";
 import {
   createPublicGiveawayDatabase,
   PublicGiveawayRepository,
@@ -14,6 +15,7 @@ import {
   eventAuthorizations,
   publicGiveaways,
   randomnessRecords,
+  targetPosts,
   winnerResults,
   winners,
 } from "../src/schema.js";
@@ -78,10 +80,10 @@ async function createEvent(suffix = randomUUID()) {
 }
 
 describe("public giveaway product migration", () => {
-  it("uses one real baseline migration containing all core tables", async () => {
+  it("uses the baseline and additive persistence migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(1);
+    ).resolves.toBe(2);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -172,6 +174,38 @@ describe("event creation transaction", () => {
   });
 });
 
+describe("publication persistence", () => {
+  it("stores the canonical Mastodon status URL with a successful publication", async () => {
+    const suffix = randomUUID();
+    const { event, targetPost } = await createEvent(suffix);
+    const publication = await repository.createPublication({
+      eventId: event.eventId,
+      kind: "event_notification",
+      visibility: "public",
+      replyToStatusId: targetPost.mastodonStatusId,
+      messageKey: "PublicGiveaway.eventNotification",
+      idempotencyKey: `publication-${suffix}`,
+    });
+
+    const published = await repository.markPublicationPublished({
+      publicationId: publication.publicationId,
+      mastodonStatusId: `published-${suffix}`,
+      mastodonStatusUrl: `https://social.test/@lucky/published-${suffix}`,
+    });
+
+    expect(published).toMatchObject({
+      mastodonStatusId: `published-${suffix}`,
+      mastodonStatusUrl: `https://social.test/@lucky/published-${suffix}`,
+      state: "published",
+    });
+    await expect(
+      repository.findPublication(publication.publicationId),
+    ).resolves.toMatchObject({
+      mastodonStatusUrl: `https://social.test/@lucky/published-${suffix}`,
+    });
+  });
+});
+
 describe("durable task leases", () => {
   it("deduplicates logical tasks and reclaims an expired lease", async () => {
     const suffix = randomUUID();
@@ -246,6 +280,7 @@ describe("draw persistence", () => {
           accountId: candidateAccount.accountId,
           canonicalPosition: 1,
           canonicalMaterial: candidateAccount.mastodonAccountId,
+          displayAcct: candidateAccount.acct,
         },
       ]),
     ).toBe(1);
@@ -256,6 +291,7 @@ describe("draw persistence", () => {
           accountId: candidateAccount.accountId,
           canonicalPosition: 1,
           canonicalMaterial: candidateAccount.mastodonAccountId,
+          displayAcct: candidateAccount.acct,
         },
       ]),
     ).toBe(0);
@@ -281,7 +317,9 @@ describe("draw persistence", () => {
         .select()
         .from(candidates)
         .where(eq(candidates.snapshotId, snapshot.snapshotId)),
-    ).resolves.toHaveLength(1);
+    ).resolves.toEqual([
+      expect.objectContaining({ displayAcct: candidateAccount.acct }),
+    ]);
     await expect(
       database
         .select()
@@ -306,5 +344,102 @@ describe("draw persistence", () => {
         .from(candidateSnapshots)
         .where(eq(candidateSnapshots.eventId, event.eventId)),
     ).resolves.toEqual([{ count: 1 }]);
+  });
+
+  it("queries public timelines with persisted privacy and publication boundaries", async () => {
+    const suffix = randomUUID();
+    const { event, targetPost } = await createEvent(suffix);
+    const candidateAccount = await repository.upsertAccount({
+      instanceOrigin: "https://social.test",
+      mastodonAccountId: `candidate-read-${suffix}`,
+      acct: `candidate-read-${suffix}@social.test`,
+    });
+    const snapshot = await repository.createCandidateSnapshot({
+      eventId: event.eventId,
+      drawRuleVersion: "0.1.0",
+      status: "complete",
+      collectionCompletedAt: new Date("2030-01-01T01:00:01.000Z"),
+      candidateCount: 1,
+      snapshotDigest: `snapshot-read-${suffix}`,
+    });
+    await repository.addCandidates([
+      {
+        snapshotId: snapshot.snapshotId,
+        accountId: candidateAccount.accountId,
+        canonicalPosition: 1,
+        canonicalMaterial: candidateAccount.mastodonAccountId,
+        displayAcct: candidateAccount.acct,
+      },
+    ]);
+
+    const active = await loadPublicGiveawayTimeline(database, event.publicId);
+    expect(active?.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "ongoing",
+    ]);
+    expect(JSON.stringify(active)).not.toContain(candidateAccount.acct);
+
+    const randomness = await repository.createRandomnessRecord({
+      eventId: event.eventId,
+      required: false,
+      status: "not_required",
+    });
+    await repository.createWinnerResult({
+      result: {
+        eventId: event.eventId,
+        snapshotId: snapshot.snapshotId,
+        randomnessId: randomness.randomnessId,
+        outcome: "everyone_wins",
+        winnerCount: 1,
+      },
+      winners: [{ accountId: candidateAccount.accountId, winnerPosition: 1 }],
+    });
+    await database
+      .update(publicGiveaways)
+      .set({ state: "drawn" })
+      .where(eq(publicGiveaways.eventId, event.eventId));
+
+    const drawn = await loadPublicGiveawayTimeline(database, event.publicId);
+    expect(drawn?.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "frozen",
+      "result",
+    ]);
+    expect(JSON.stringify(drawn)).toContain(candidateAccount.acct);
+
+    const publication = await repository.createPublication({
+      eventId: event.eventId,
+      kind: "result_notification",
+      visibility: "public",
+      replyToStatusId: targetPost.mastodonStatusId,
+      messageKey: "PublicGiveaway.resultEveryoneWins",
+      idempotencyKey: `read-model-result-${suffix}`,
+    });
+    await repository.markPublicationPublished({
+      publicationId: publication.publicationId,
+      mastodonStatusId: `result-status-${suffix}`,
+      mastodonStatusUrl: `https://social.test/@bot/result-${suffix}`,
+    });
+    await repository.markResultPublication(
+      event.eventId,
+      publication.publicationId,
+    );
+
+    const published = await loadPublicGiveawayTimeline(
+      database,
+      event.publicId,
+    );
+    expect(published?.entries.at(-1)).toMatchObject({
+      kind: "published",
+      resultTootUrl: `https://social.test/@bot/result-${suffix}`,
+    });
+
+    await database
+      .update(targetPosts)
+      .set({ visibility: "private" })
+      .where(eq(targetPosts.targetPostId, targetPost.targetPostId));
+    await expect(
+      loadPublicGiveawayTimeline(database, event.publicId),
+    ).resolves.toBeNull();
   });
 });

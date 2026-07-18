@@ -72,6 +72,7 @@ interface PublicationReference {
   readonly publicationId: string;
   readonly state: string;
   readonly mastodonStatusId?: string | null;
+  readonly mastodonStatusUrl?: string | null;
 }
 
 export interface PublicGiveawayResultRepository {
@@ -100,6 +101,7 @@ export interface PublicGiveawayResultRepository {
     {
       accountId: string;
       canonicalMaterial: string;
+      displayAcct: string;
     }[]
   >;
   completeCandidateSnapshot(input: {
@@ -110,6 +112,7 @@ export interface PublicGiveawayResultRepository {
       accountId: string;
       canonicalPosition: number;
       canonicalMaterial: string;
+      displayAcct: string;
     }[];
     snapshotDigest: string;
     completedAt: Date;
@@ -166,6 +169,7 @@ export interface PublicGiveawayResultRepository {
   markPublicationPublished(input: {
     publicationId: string;
     mastodonStatusId: string;
+    mastodonStatusUrl: string | null;
   }): Promise<unknown>;
   markPublicationFailed(input: {
     publicationId: string;
@@ -390,11 +394,23 @@ export function createFinalizePublicGiveawaySnapshotHandler(dependencies: {
       return;
     }
     const snapshot = snapshotResult.value;
+    const displayAcctByAccountId = new Map(
+      candidateInputs.map((candidate) => [
+        candidate.accountId,
+        candidate.displayAcct,
+      ]),
+    );
     await dependencies.repository.completeCandidateSnapshot({
       eventId,
       snapshotId,
       expectedCursor: "ready",
-      candidates: snapshot.candidates.map((candidate) => ({ ...candidate })),
+      candidates: snapshot.candidates.map((candidate) => {
+        const displayAcct = displayAcctByAccountId.get(candidate.accountId);
+        if (displayAcct === undefined) {
+          throw new Error("Candidate display account snapshot is missing.");
+        }
+        return { ...candidate, displayAcct };
+      }),
       snapshotDigest: snapshot.snapshotDigest,
       completedAt: now,
     });
@@ -596,6 +612,7 @@ export function createPublishResultNotificationHandler(dependencies: {
       idempotencyKey: request.idempotencyKey,
     });
     if (publication.state === "published") {
+      requireCanonicalPublishedStatusUrl(publication.mastodonStatusUrl);
       await dependencies.repository.markResultPublication(
         eventId,
         publication.publicationId,
@@ -605,9 +622,13 @@ export function createPublishResultNotificationHandler(dependencies: {
 
     try {
       const published = await dependencies.publish(request);
+      const mastodonStatusUrl = requireCanonicalPublishedStatusUrl(
+        published.url,
+      );
       await dependencies.repository.markPublicationPublished({
         publicationId: publication.publicationId,
         mastodonStatusId: published.statusId,
+        mastodonStatusUrl,
       });
       await dependencies.repository.markResultPublication(
         eventId,
@@ -625,6 +646,17 @@ export function createPublishResultNotificationHandler(dependencies: {
       throw error;
     }
   };
+}
+
+function requireCanonicalPublishedStatusUrl(value: string | null | undefined) {
+  if (!value) {
+    throw new Error("Published Mastodon status URL is missing.");
+  }
+  const url = new URL(value);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Published Mastodon status URL must use HTTP or HTTPS.");
+  }
+  return url.toString();
 }
 
 function encodeCollectionCursor(

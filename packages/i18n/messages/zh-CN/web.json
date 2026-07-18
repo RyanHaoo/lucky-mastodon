@@ -48,6 +48,66 @@
         "unsupportedInput": "提交内容包含暂不支持的设置。",
         "submissionFailed": "暂时无法创建抽奖，请稍后重试。"
       }
+    },
+    "details": {
+      "targetPost": "查看目标嘟文",
+      "timelineDescription": "以下是该抽奖活动按时间记录的公开事件。每个阶段均可独立展开或收起。",
+      "complete": "状态",
+      "missingTitle": "未找到抽奖活动",
+      "missingDescription": "该公开链接不存在或已失效。",
+      "loading": "正在加载抽奖活动…",
+      "errorTitle": "暂时无法显示抽奖活动",
+      "errorDescription": "请稍后重新打开此页面。",
+      "retry": "重试",
+      "fields": {
+        "title": "活动标题",
+        "targetAuthor": "目标嘟文作者",
+        "targetPost": "目标嘟文链接",
+        "startedAt": "开始时间",
+        "deadline": "截止时间",
+        "timezone": "显示时区",
+        "winnerCount": "请求获奖者数量",
+        "eligibility": "参与资格规则",
+        "visibility": "目标嘟文可见性",
+        "targetSnapshot": "目标嘟文摘要",
+        "freezeStartedAt": "冻结开始时间",
+        "freezeCompletedAt": "冻结完成时间",
+        "candidateCount": "候选者数量",
+        "candidates": "候选者名单（按抽签顺序）",
+        "snapshotDigest": "候选者快照摘要",
+        "outcome": "抽奖结果",
+        "winners": "获奖者",
+        "drawRuleVersion": "抽奖规则版本",
+        "randomnessRound": "公开随机数轮次",
+        "randomnessValue": "随机数值",
+        "publishedAt": "发布时间",
+        "resultPost": "结果嘟文链接"
+      },
+      "values": {
+        "favoriteOnly": "仅收藏目标嘟文",
+        "public": "公开",
+        "unlisted": "不公开列出",
+        "noWinner": "没有符合条件的候选者",
+        "everyoneWins": "所有候选者均获奖",
+        "selectedWinners": "已使用公开随机数选出获奖者",
+        "randomnessNotRequired": "本次抽奖不需要公开随机数",
+        "failure": "活动未能完成。内部错误信息和私密数据不会公开。",
+        "canceled": "活动已取消。"
+      },
+      "stages": {
+        "eventStart": "活动已开始",
+        "eventUpdate": "活动设置已更新",
+        "ongoing": "活动进行中",
+        "drawing": "正在冻结名单并生成结果",
+        "frozen": "候选者名单已冻结",
+        "result": "结果已生成",
+        "published": "结果已发布",
+        "failed": "活动失败",
+        "canceled": "活动已取消"
+      },
+      "ongoingDescription": "活动尚未到达冻结时间。为避免影响参与行为，候选者身份和数量暂不公开。",
+      "drawingDescription": "系统正在冻结候选者名单并生成结果。未完成的名单和数量不会提前公开。",
+      "publishedDescription": "活动生命周期已结束，不会再发生后续变更。"
     }
   }
 }

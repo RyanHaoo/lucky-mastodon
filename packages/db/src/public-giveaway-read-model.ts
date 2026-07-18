@@ -1,0 +1,550 @@
+import { and, asc, eq, inArray } from "drizzle-orm";
+import type { PublicGiveawayDatabase } from "./public-giveaway-repositories.js";
+import * as schema from "./schema.js";
+
+export interface PublicGiveawayTimelineCandidate {
+  position: number;
+  acct: string;
+}
+
+export interface PublicGiveawayTimelineWinner {
+  position: number;
+  acct: string;
+}
+
+export interface PublicGiveawayTimelineRandomness {
+  round: string;
+  value: string;
+}
+
+export interface PublicGiveawayEventStartTimelineEntry {
+  kind: "event-start";
+  occurredAt: Date;
+  title: string | null;
+  targetAuthorAcct: string;
+  targetPostUrl: string;
+  targetPostContentHtml: string;
+  deadlineAt: Date;
+  displayTimezone: string;
+  winnerCount: number;
+  eligibilityRule: "favorite_only";
+  visibility: "public" | "unlisted";
+}
+
+export interface PublicGiveawayEventUpdateTimelineEntry {
+  kind: "event-update";
+  occurredAt: Date;
+  actorAcct: string;
+  changes: Readonly<
+    Record<string, { previousValue: string | null; value: string | null }>
+  >;
+}
+
+export interface PublicGiveawayOngoingTimelineEntry {
+  kind: "ongoing";
+  occurredAt: Date;
+}
+
+export interface PublicGiveawayDrawingTimelineEntry {
+  kind: "drawing";
+  occurredAt: Date;
+  collectionStartedAt: Date;
+}
+
+export interface PublicGiveawayFrozenTimelineEntry {
+  kind: "frozen";
+  occurredAt: Date;
+  collectionStartedAt: Date;
+  collectionCompletedAt: Date;
+  candidateCount: number;
+  snapshotDigest: string;
+  candidates: readonly PublicGiveawayTimelineCandidate[];
+}
+
+export interface PublicGiveawayResultTimelineEntry {
+  kind: "result";
+  occurredAt: Date;
+  outcome: "no_winner" | "everyone_wins" | "selected_winners";
+  winners: readonly PublicGiveawayTimelineWinner[];
+  drawRuleVersion: string;
+  randomness: PublicGiveawayTimelineRandomness | null;
+}
+
+export interface PublicGiveawayPublishedTimelineEntry {
+  kind: "published";
+  occurredAt: Date;
+  resultTootUrl: string;
+}
+
+export interface PublicGiveawayFailedTimelineEntry {
+  kind: "failed";
+  occurredAt: Date;
+  reason: "event_processing_failed";
+}
+
+export interface PublicGiveawayCanceledTimelineEntry {
+  kind: "canceled";
+  occurredAt: Date;
+}
+
+export type PublicGiveawayTimelineEntry =
+  | PublicGiveawayEventStartTimelineEntry
+  | PublicGiveawayEventUpdateTimelineEntry
+  | PublicGiveawayOngoingTimelineEntry
+  | PublicGiveawayDrawingTimelineEntry
+  | PublicGiveawayFrozenTimelineEntry
+  | PublicGiveawayResultTimelineEntry
+  | PublicGiveawayPublishedTimelineEntry
+  | PublicGiveawayFailedTimelineEntry
+  | PublicGiveawayCanceledTimelineEntry;
+
+export interface PublicGiveawayTimeline {
+  publicId: string;
+  title: string | null;
+  targetPostUrl: string;
+  entries: readonly PublicGiveawayTimelineEntry[];
+}
+
+type PublicGiveawayState =
+  | "active"
+  | "freezing"
+  | "awaiting_randomness"
+  | "drawn"
+  | "result_published"
+  | "failed";
+
+export interface PublicGiveawayTimelineProjectionInput {
+  event: {
+    publicId: string;
+    title: string | null;
+    targetAuthorAcct: string;
+    targetPostUrl: string;
+    targetPostContentHtml: string;
+    deadlineAt: Date;
+    displayTimezone: string;
+    winnerCount: number;
+    eligibilityRule: "favorite_only";
+    visibility: "public" | "unlisted";
+    state: PublicGiveawayState;
+    createdAt: Date;
+    updatedAt: Date;
+  };
+  snapshot: {
+    snapshotId: string;
+    status: "collecting" | "complete" | "failed";
+    collectionStartedAt: Date;
+    collectionCompletedAt: Date | null;
+    candidateCount: number | null;
+    snapshotDigest: string | null;
+    drawRuleVersion: string;
+  } | null;
+  candidates: readonly {
+    accountId: string;
+    canonicalPosition: number;
+    displayAcct: string;
+  }[];
+  result: {
+    resultId: string;
+    snapshotId: string;
+    outcome: "no_winner" | "everyone_wins" | "selected_winners";
+    determinedAt: Date;
+  } | null;
+  winners: readonly {
+    accountId: string;
+    winnerPosition: number;
+  }[];
+  randomness: {
+    required: boolean;
+    round: string | null;
+    value: string | null;
+  } | null;
+  resultPublication: {
+    kind:
+      | "creation_link"
+      | "event_notification"
+      | "result_notification"
+      | "unsupported_feedback"
+      | "failure_feedback";
+    state: "pending" | "published" | "retry_pending" | "failed";
+    mastodonStatusUrl: string | null;
+    updatedAt: Date;
+  } | null;
+}
+
+export function projectPublicGiveawayTimeline(
+  input: PublicGiveawayTimelineProjectionInput,
+): PublicGiveawayTimeline {
+  const entries: PublicGiveawayTimelineEntry[] = [
+    {
+      kind: "event-start",
+      occurredAt: input.event.createdAt,
+      title: input.event.title,
+      targetAuthorAcct: input.event.targetAuthorAcct,
+      targetPostUrl: input.event.targetPostUrl,
+      targetPostContentHtml: input.event.targetPostContentHtml,
+      deadlineAt: input.event.deadlineAt,
+      displayTimezone: input.event.displayTimezone,
+      winnerCount: input.event.winnerCount,
+      eligibilityRule: input.event.eligibilityRule,
+      visibility: input.event.visibility,
+    },
+  ];
+
+  if (input.event.state === "active") {
+    entries.push({ kind: "ongoing", occurredAt: input.event.createdAt });
+    return timeline(input.event, entries);
+  }
+
+  if (
+    input.event.state === "freezing" ||
+    input.event.state === "awaiting_randomness"
+  ) {
+    const collectionStartedAt =
+      input.snapshot?.collectionStartedAt ?? input.event.updatedAt;
+    entries.push({
+      kind: "drawing",
+      occurredAt: collectionStartedAt,
+      collectionStartedAt,
+    });
+    return timeline(input.event, entries);
+  }
+
+  const frozen = projectFrozenEntry(input);
+  const result = frozen ? projectResultEntry(input) : null;
+  const published = result ? projectPublishedEntry(input) : null;
+
+  if (input.event.state === "failed") {
+    if (frozen) {
+      entries.push(frozen);
+    }
+    if (result) {
+      entries.push(result);
+    }
+    if (published) {
+      entries.push(published);
+    }
+    entries.push({
+      kind: "failed",
+      occurredAt: input.event.updatedAt,
+      reason: "event_processing_failed",
+    });
+    return timeline(input.event, entries);
+  }
+
+  if (frozen && result) {
+    entries.push(frozen, result);
+    if (published) {
+      entries.push(published);
+    }
+  } else {
+    const collectionStartedAt =
+      input.snapshot?.collectionStartedAt ?? input.event.updatedAt;
+    entries.push({
+      kind: "drawing",
+      occurredAt: collectionStartedAt,
+      collectionStartedAt,
+    });
+  }
+
+  return timeline(input.event, entries);
+}
+
+export async function loadPublicGiveawayTimeline(
+  database: PublicGiveawayDatabase,
+  publicId: string,
+): Promise<PublicGiveawayTimeline | null> {
+  const event = await loadEvent(database, publicId);
+  if (
+    !event ||
+    (event.visibility !== "public" && event.visibility !== "unlisted")
+  ) {
+    return null;
+  }
+
+  const snapshot = await loadSnapshot(database, event.eventId);
+  const canExposeCompletedRecords =
+    event.state === "drawn" ||
+    event.state === "result_published" ||
+    event.state === "failed";
+  const candidates =
+    canExposeCompletedRecords && snapshot?.status === "complete"
+      ? await loadCandidates(database, snapshot.snapshotId)
+      : [];
+  const result = canExposeCompletedRecords
+    ? await loadResult(database, event.eventId)
+    : null;
+  const winners = result ? await loadWinners(database, result.resultId) : [];
+  const randomness = result
+    ? await loadRandomness(database, event.eventId)
+    : null;
+  const resultPublication = event.resultPublicationId
+    ? await loadResultPublication(
+        database,
+        event.eventId,
+        event.resultPublicationId,
+      )
+    : null;
+
+  return projectPublicGiveawayTimeline({
+    event: {
+      publicId: event.publicId,
+      title: event.title,
+      targetAuthorAcct: event.targetAuthorAcct,
+      targetPostUrl: event.targetPostUrl,
+      targetPostContentHtml: event.targetPostContentHtml,
+      deadlineAt: event.deadlineAt,
+      displayTimezone: event.displayTimezone,
+      winnerCount: event.winnerCount,
+      eligibilityRule: "favorite_only",
+      visibility: event.visibility,
+      state: event.state,
+      createdAt: event.createdAt,
+      updatedAt: event.updatedAt,
+    },
+    snapshot,
+    candidates,
+    result,
+    winners,
+    randomness,
+    resultPublication,
+  });
+}
+
+function timeline(
+  event: PublicGiveawayTimelineProjectionInput["event"],
+  entries: readonly PublicGiveawayTimelineEntry[],
+): PublicGiveawayTimeline {
+  return {
+    publicId: event.publicId,
+    title: event.title,
+    targetPostUrl: event.targetPostUrl,
+    entries,
+  };
+}
+
+function projectFrozenEntry(
+  input: PublicGiveawayTimelineProjectionInput,
+): PublicGiveawayFrozenTimelineEntry | null {
+  const snapshot = input.snapshot;
+  if (
+    !snapshot ||
+    snapshot.status !== "complete" ||
+    !snapshot.collectionCompletedAt ||
+    snapshot.candidateCount === null ||
+    snapshot.snapshotDigest === null
+  ) {
+    return null;
+  }
+
+  return {
+    kind: "frozen",
+    occurredAt: snapshot.collectionCompletedAt,
+    collectionStartedAt: snapshot.collectionStartedAt,
+    collectionCompletedAt: snapshot.collectionCompletedAt,
+    candidateCount: snapshot.candidateCount,
+    snapshotDigest: snapshot.snapshotDigest,
+    candidates: [...input.candidates]
+      .sort((left, right) => left.canonicalPosition - right.canonicalPosition)
+      .map((candidate) => ({
+        position: candidate.canonicalPosition,
+        acct: candidate.displayAcct,
+      })),
+  };
+}
+
+function projectResultEntry(
+  input: PublicGiveawayTimelineProjectionInput,
+): PublicGiveawayResultTimelineEntry | null {
+  const { result, snapshot } = input;
+  if (!result || !snapshot || result.snapshotId !== snapshot.snapshotId) {
+    return null;
+  }
+
+  const candidateAccts = new Map(
+    input.candidates.map((candidate) => [
+      candidate.accountId,
+      candidate.displayAcct,
+    ]),
+  );
+  const winners = [...input.winners]
+    .sort((left, right) => left.winnerPosition - right.winnerPosition)
+    .map((winner) => {
+      const acct = candidateAccts.get(winner.accountId);
+      if (!acct) {
+        throw new Error(
+          "Winner is not present in the frozen candidate snapshot.",
+        );
+      }
+      return { position: winner.winnerPosition, acct };
+    });
+
+  return {
+    kind: "result",
+    occurredAt: result.determinedAt,
+    outcome: result.outcome,
+    winners,
+    drawRuleVersion: snapshot.drawRuleVersion,
+    randomness: projectRandomness(input.randomness),
+  };
+}
+
+function projectRandomness(
+  randomness: PublicGiveawayTimelineProjectionInput["randomness"],
+): PublicGiveawayTimelineRandomness | null {
+  if (!randomness?.required) {
+    return null;
+  }
+  if (!randomness.round || !randomness.value) {
+    throw new Error("Required public randomness is incomplete.");
+  }
+  return { round: randomness.round, value: randomness.value };
+}
+
+function projectPublishedEntry(
+  input: PublicGiveawayTimelineProjectionInput,
+): PublicGiveawayPublishedTimelineEntry | null {
+  const publication = input.resultPublication;
+  if (
+    !publication ||
+    publication.kind !== "result_notification" ||
+    publication.state !== "published" ||
+    !publication.mastodonStatusUrl
+  ) {
+    return null;
+  }
+  return {
+    kind: "published",
+    occurredAt: publication.updatedAt,
+    resultTootUrl: publication.mastodonStatusUrl,
+  };
+}
+
+async function loadEvent(database: PublicGiveawayDatabase, publicId: string) {
+  const [event] = await database
+    .select({
+      eventId: schema.publicGiveaways.eventId,
+      publicId: schema.publicGiveaways.publicId,
+      title: schema.publicGiveaways.title,
+      deadlineAt: schema.publicGiveaways.deadlineAt,
+      displayTimezone: schema.publicGiveaways.displayTimezone,
+      winnerCount: schema.publicGiveaways.winnerCount,
+      state: schema.publicGiveaways.state,
+      resultPublicationId: schema.publicGiveaways.resultPublicationId,
+      createdAt: schema.publicGiveaways.createdAt,
+      updatedAt: schema.publicGiveaways.updatedAt,
+      targetAuthorAcct: schema.accounts.acct,
+      targetPostUrl: schema.targetPosts.url,
+      targetPostContentHtml: schema.targetPosts.contentSnapshot,
+      visibility: schema.targetPosts.visibility,
+    })
+    .from(schema.publicGiveaways)
+    .innerJoin(
+      schema.targetPosts,
+      eq(schema.publicGiveaways.targetPostId, schema.targetPosts.targetPostId),
+    )
+    .innerJoin(
+      schema.accounts,
+      eq(schema.targetPosts.authorAccountId, schema.accounts.accountId),
+    )
+    .where(
+      and(
+        eq(schema.publicGiveaways.publicId, publicId),
+        inArray(schema.targetPosts.visibility, ["public", "unlisted"]),
+      ),
+    )
+    .limit(1);
+  return event ?? null;
+}
+
+async function loadSnapshot(database: PublicGiveawayDatabase, eventId: string) {
+  const [snapshot] = await database
+    .select({
+      snapshotId: schema.candidateSnapshots.snapshotId,
+      status: schema.candidateSnapshots.status,
+      collectionStartedAt: schema.candidateSnapshots.collectionStartedAt,
+      collectionCompletedAt: schema.candidateSnapshots.collectionCompletedAt,
+      candidateCount: schema.candidateSnapshots.candidateCount,
+      snapshotDigest: schema.candidateSnapshots.snapshotDigest,
+      drawRuleVersion: schema.candidateSnapshots.drawRuleVersion,
+    })
+    .from(schema.candidateSnapshots)
+    .where(eq(schema.candidateSnapshots.eventId, eventId))
+    .limit(1);
+  return snapshot ?? null;
+}
+
+function loadCandidates(database: PublicGiveawayDatabase, snapshotId: string) {
+  return database
+    .select({
+      accountId: schema.candidates.accountId,
+      canonicalPosition: schema.candidates.canonicalPosition,
+      displayAcct: schema.candidates.displayAcct,
+    })
+    .from(schema.candidates)
+    .where(eq(schema.candidates.snapshotId, snapshotId))
+    .orderBy(asc(schema.candidates.canonicalPosition));
+}
+
+async function loadResult(database: PublicGiveawayDatabase, eventId: string) {
+  const [result] = await database
+    .select({
+      resultId: schema.winnerResults.resultId,
+      snapshotId: schema.winnerResults.snapshotId,
+      outcome: schema.winnerResults.outcome,
+      determinedAt: schema.winnerResults.determinedAt,
+    })
+    .from(schema.winnerResults)
+    .where(eq(schema.winnerResults.eventId, eventId))
+    .limit(1);
+  return result ?? null;
+}
+
+function loadWinners(database: PublicGiveawayDatabase, resultId: string) {
+  return database
+    .select({
+      accountId: schema.winners.accountId,
+      winnerPosition: schema.winners.winnerPosition,
+    })
+    .from(schema.winners)
+    .where(eq(schema.winners.resultId, resultId))
+    .orderBy(asc(schema.winners.winnerPosition));
+}
+
+async function loadRandomness(
+  database: PublicGiveawayDatabase,
+  eventId: string,
+) {
+  const [randomness] = await database
+    .select({
+      required: schema.randomnessRecords.required,
+      round: schema.randomnessRecords.round,
+      value: schema.randomnessRecords.value,
+    })
+    .from(schema.randomnessRecords)
+    .where(eq(schema.randomnessRecords.eventId, eventId))
+    .limit(1);
+  return randomness ?? null;
+}
+
+async function loadResultPublication(
+  database: PublicGiveawayDatabase,
+  eventId: string,
+  publicationId: string,
+) {
+  const [publication] = await database
+    .select({
+      kind: schema.botPublications.kind,
+      state: schema.botPublications.state,
+      mastodonStatusUrl: schema.botPublications.mastodonStatusUrl,
+      updatedAt: schema.botPublications.updatedAt,
+    })
+    .from(schema.botPublications)
+    .where(
+      and(
+        eq(schema.botPublications.publicationId, publicationId),
+        eq(schema.botPublications.eventId, eventId),
+      ),
+    )
+    .limit(1);
+  return publication ?? null;
+}

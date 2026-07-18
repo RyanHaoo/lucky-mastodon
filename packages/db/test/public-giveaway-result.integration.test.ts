@@ -131,6 +131,7 @@ describe("resumable candidate freezing", () => {
       {
         accountId: eligible.accountId,
         canonicalMaterial: "https://social.test\neligible-account",
+        displayAcct: "eligible",
       },
     ]);
 
@@ -143,12 +144,19 @@ describe("resumable candidate freezing", () => {
           accountId: eligible.accountId,
           canonicalPosition: 1,
           canonicalMaterial: "https://social.test\neligible-account",
+          displayAcct: "eligible",
         },
       ],
       snapshotDigest: "digest-one",
       completedAt: now,
     });
     expect(completed.status).toBe("complete");
+
+    await repository.upsertAccount({
+      instanceOrigin: "https://social.test",
+      mastodonAccountId: "eligible-account",
+      acct: "renamed-after-freeze",
+    });
 
     await repository.completeCandidateSnapshot({
       eventId: event.eventId,
@@ -175,7 +183,7 @@ describe("resumable candidate freezing", () => {
         .select()
         .from(candidates)
         .where(eq(candidates.snapshotId, snapshot.snapshotId)),
-    ).resolves.toHaveLength(1);
+    ).resolves.toEqual([expect.objectContaining({ displayAcct: "eligible" })]);
   });
 });
 
@@ -203,6 +211,7 @@ describe("immutable randomness and result persistence", () => {
           accountId: candidate.accountId,
           canonicalPosition: 1,
           canonicalMaterial: `https://social.test\ncandidate-${event.eventId}`,
+          displayAcct: "candidate",
         },
       ],
       snapshotDigest: "snapshot-digest",

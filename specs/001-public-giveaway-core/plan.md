@@ -154,6 +154,28 @@ Design artifacts are recorded in:
 - [contracts/external-services.md](contracts/external-services.md)
 - [quickstart.md](quickstart.md)
 
+### Public Details Design Direction
+
+The public details page uses a mobile-first chronological timeline. Each
+lifecycle record is an independently foldable disclosure section expanded by
+default. The read model supplies entry kinds and stage-owned data; the web
+component owns responsive composition and disclosure interaction without
+reinterpreting event state.
+
+For this MVP, persisted data can produce `event-start`, `ongoing`, `drawing`,
+`frozen`, `result`, `published`, and `failed`. The projection and component
+contract reserve `event-update` and `canceled` for later features, but the MVP
+does not create those records. Candidate rows belong only to `frozen`;
+randomness and winners belong only to `result`; the result-toot link and final
+completion statement belong only to `published`. There is no separate
+verification footer.
+
+[public-details-mobile-timeline-reference.png](public-details-mobile-timeline-reference.png)
+is a non-authoritative visual reference for hierarchy and mobile composition.
+It is not a pixel-exact target and must not override behavior, content,
+accessibility, responsive rules, or states in [spec.md](spec.md). The written
+feature specification is the sole authority.
+
 ## Post-Design Constitution Check
 
 - **Community self-hosting**: PASS. Contracts use the existing Compose system

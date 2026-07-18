@@ -1,4 +1,5 @@
 import {
+  loadPublicGiveawayTimeline,
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
 } from "@lucky-mastodon/db";
@@ -11,6 +12,7 @@ import { createMastodonOAuthClient } from "@/lib/mastodon-oauth-client";
 
 const globalRuntime = globalThis as typeof globalThis & {
   luckyMastodonWebRuntime?: ReturnType<typeof createRuntime>;
+  luckyMastodonReadRuntime?: ReturnType<typeof createReadRuntime>;
 };
 
 function requiredEnvironment(name: string): string {
@@ -19,18 +21,30 @@ function requiredEnvironment(name: string): string {
   return value;
 }
 
-function createRuntime() {
-  const appOrigin = new URL(requiredEnvironment("APP_ORIGIN")).origin;
-  const mastodonOrigin = new URL(requiredEnvironment("MASTODON_ORIGIN")).origin;
+function createReadRuntime() {
   const connection = openPublicGiveawayDatabase(
     requiredEnvironment("DATABASE_URL"),
   );
+  return {
+    connection,
+    repository: new PublicGiveawayRepository(connection.database),
+    source: {
+      findByPublicId: (publicId: string) =>
+        loadPublicGiveawayTimeline(connection.database, publicId),
+    },
+  };
+}
+
+function createRuntime() {
+  const appOrigin = new URL(requiredEnvironment("APP_ORIGIN")).origin;
+  const mastodonOrigin = new URL(requiredEnvironment("MASTODON_ORIGIN")).origin;
+  const readRuntime = getPublicGiveawayReadRuntime();
 
   return {
     appOrigin,
     mastodonOrigin,
     credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
-    repository: new PublicGiveawayRepository(connection.database),
+    repository: readRuntime.repository,
     attempts: createMemoryOAuthAttemptStore(),
     pendingGrants: createMemoryPendingGrantStore(),
     oauthClient: createMastodonOAuthClient({
@@ -45,4 +59,9 @@ function createRuntime() {
 export function getPublicGiveawayWebRuntime() {
   globalRuntime.luckyMastodonWebRuntime ??= createRuntime();
   return globalRuntime.luckyMastodonWebRuntime;
+}
+
+export function getPublicGiveawayReadRuntime() {
+  globalRuntime.luckyMastodonReadRuntime ??= createReadRuntime();
+  return globalRuntime.luckyMastodonReadRuntime;
 }

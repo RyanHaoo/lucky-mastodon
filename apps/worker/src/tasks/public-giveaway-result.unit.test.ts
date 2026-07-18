@@ -208,8 +208,16 @@ describe("snapshot finalization and randomness", () => {
       drawRuleVersion: "0.1.0",
     });
     vi.mocked(repository.listEligibleCandidateInputs).mockResolvedValue([
-      { accountId: "candidate-2", canonicalMaterial: "origin\n2" },
-      { accountId: "candidate-1", canonicalMaterial: "origin\n1" },
+      {
+        accountId: "candidate-2",
+        canonicalMaterial: "origin\n2",
+        displayAcct: "second@example.test",
+      },
+      {
+        accountId: "candidate-1",
+        canonicalMaterial: "origin\n1",
+        displayAcct: "first@example.test",
+      },
     ]);
     vi.mocked(repository.completeCandidateSnapshot).mockResolvedValue({
       snapshotId: "snapshot-1",
@@ -238,10 +246,12 @@ describe("snapshot finalization and randomness", () => {
           expect.objectContaining({
             accountId: "candidate-1",
             canonicalPosition: 1,
+            displayAcct: "first@example.test",
           }),
           expect.objectContaining({
             accountId: "candidate-2",
             canonicalPosition: 2,
+            displayAcct: "second@example.test",
           }),
         ],
       }),
@@ -355,7 +365,10 @@ describe("publish_result_notification", () => {
       publicationId: "result-publication-1",
       state: "pending",
     });
-    const publish = vi.fn().mockResolvedValue({ statusId: "result-status-1" });
+    const publish = vi.fn().mockResolvedValue({
+      statusId: "result-status-1",
+      url: "https://social.test/@lucky/result-status-1",
+    });
     const handler = createPublishResultNotificationHandler({
       repository,
       publish,
@@ -373,9 +386,76 @@ describe("publish_result_notification", () => {
       }),
     );
     expect(repository.recordWinnerResult).not.toHaveBeenCalled();
+    expect(repository.markPublicationPublished).toHaveBeenCalledWith({
+      publicationId: "result-publication-1",
+      mastodonStatusId: "result-status-1",
+      mastodonStatusUrl: "https://social.test/@lucky/result-status-1",
+    });
     expect(repository.markResultPublication).toHaveBeenCalledWith(
       "event-1",
       "result-publication-1",
+    );
+  });
+
+  it("fails the event when Mastodon omits the canonical result URL", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "drawn",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      latestEventPublicationId: "event-publication-1",
+      publicId: "public-1",
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      mastodonStatusId: "status-1",
+      authorAccountId: "organizer-1",
+      visibility: "public",
+    });
+    vi.mocked(repository.findWinnerResult).mockResolvedValue({
+      resultId: "result-1",
+      outcome: "selected_winners",
+      winnerCount: 1,
+    });
+    vi.mocked(repository.listWinners).mockResolvedValue([
+      { accountId: "winner-1", winnerPosition: 1 },
+    ]);
+    vi.mocked(repository.findAccount)
+      .mockResolvedValueOnce({ accountId: "organizer-1", acct: "organizer" })
+      .mockResolvedValueOnce({ accountId: "winner-1", acct: "winner" });
+    vi.mocked(repository.findPublication).mockResolvedValue({
+      publicationId: "event-publication-1",
+      mastodonStatusId: "event-status-1",
+      state: "published",
+    });
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "result-publication-1",
+      state: "pending",
+    });
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish: vi.fn().mockResolvedValue({
+        statusId: "result-status-1",
+        url: null,
+      }),
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await expect(handler({ eventId: "event-1" })).rejects.toThrow(
+      "Published Mastodon status URL is missing.",
+    );
+    expect(repository.markPublicationPublished).not.toHaveBeenCalled();
+    expect(repository.markResultPublication).not.toHaveBeenCalled();
+    expect(repository.markPublicationFailed).toHaveBeenCalledWith({
+      publicationId: "result-publication-1",
+      errorCode: "mastodon_publication_failed",
+    });
+    expect(repository.failEvent).toHaveBeenCalledWith(
+      "event-1",
+      "result_notification_publication_failed",
     );
   });
 });

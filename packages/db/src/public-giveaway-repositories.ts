@@ -544,11 +544,13 @@ export class PublicGiveawayRepository {
     {
       accountId: string;
       canonicalMaterial: string;
+      displayAcct: string;
     }[]
   > {
     const rows = await this.database
       .select({
         accountId: schema.accounts.accountId,
+        displayAcct: schema.accounts.acct,
         instanceOrigin: schema.accounts.instanceOrigin,
         mastodonAccountId: schema.accounts.mastodonAccountId,
       })
@@ -583,6 +585,7 @@ export class PublicGiveawayRepository {
     return rows.map((row) => ({
       accountId: row.accountId,
       canonicalMaterial: `${row.instanceOrigin}\n${row.mastodonAccountId}`,
+      displayAcct: row.displayAcct,
     }));
   }
 
@@ -594,6 +597,7 @@ export class PublicGiveawayRepository {
       accountId: string;
       canonicalPosition: number;
       canonicalMaterial: string;
+      displayAcct: string;
     }[];
     snapshotDigest: string;
     completedAt: Date;
@@ -1040,6 +1044,7 @@ export class PublicGiveawayRepository {
   async markPublicationPublished(input: {
     publicationId: string;
     mastodonStatusId: string;
+    mastodonStatusUrl: string | null;
     now?: Date;
   }): Promise<BotPublicationRecord | null> {
     const [publication] = await this.database
@@ -1047,6 +1052,7 @@ export class PublicGiveawayRepository {
       .set({
         state: "published",
         mastodonStatusId: input.mastodonStatusId,
+        mastodonStatusUrl: input.mastodonStatusUrl,
         attemptCount: 1,
         updatedAt: input.now ?? new Date(),
       })

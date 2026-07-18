@@ -206,6 +206,8 @@ Represents one eligible account in a completed snapshot.
 - `canonicalPosition`: Deterministic position in the snapshot and public
   result-page order used for drawing.
 - `canonicalMaterial`: Stable account material included in the ordered digest.
+- `displayAcct`: Immutable account handle captured with the candidate for
+  public display after later account renames.
 
 **Rules**
 
@@ -285,6 +287,8 @@ Represents one attempted or completed Mastodon status publication.
 - `messageKey`: Localization key used to render the message.
 - `idempotencyKey`: Stable publication key.
 - `mastodonStatusId`: Published status identifier when successful.
+- `mastodonStatusUrl`: Canonical published status URL when successful; public
+  result links use this stored URL and never synthesize one from an ID.
 - `state`: `pending`, `published`, `retry_pending`, `failed`.
 - `attemptCount`: Number of attempts.
 - `lastErrorCode`: Structured last error.
@@ -317,3 +321,42 @@ Represents asynchronous work owned by the Worker.
 - Expired leases may be reclaimed.
 - Duplicate tasks with the same idempotency key must collapse to one logical
   task.
+
+## Read Projection: Public Event Timeline
+
+Represents the public, read-only chronology composed from persisted event,
+snapshot, result, publication, target-post, and account records. It is a query
+projection, not a second source of lifecycle truth.
+
+**Entry Kinds**
+
+- `event-start`: Complete event information captured at creation.
+- `event-update`: One saved event edition from a future editing feature; this
+  MVP does not create this entry kind.
+- `ongoing`: Sole current stage before freezing starts.
+- `drawing`: Sole current stage from freeze start until result generation.
+- `frozen`: Completed immutable candidate snapshot and its ordered candidates.
+- `result`: Determined outcome, winners, rule label, and randomness material.
+- `published`: Published-result toot reference and completion timestamp.
+- `failed`: Structured terminal failure with public-safe localized detail.
+- `canceled`: Terminal record reserved for a future cancellation feature; this
+  MVP does not create this entry kind.
+
+**Rules**
+
+- Entries are ordered chronologically and expose stable timestamps.
+- `event-start` is always first. Any `event-update` entries follow it in edition
+  order.
+- An event that has not reached a result exposes exactly one final current or
+  terminal entry: `ongoing`, `drawing`, `failed`, or future `canceled`.
+- A normal completed event exposes only `event-start`, optional
+  `event-update`, `frozen`, `result`, and `published`.
+- `frozen` is the only entry that exposes candidate identities, candidate
+  count, canonical order, and snapshot digest.
+- `result` exposes winners and randomness but does not duplicate candidate
+  rows.
+- `published` exposes the result-toot URL and confirms lifecycle completion.
+- Active and drawing projections do not expose live or incomplete candidate
+  identities or counts.
+- Authorization, creation-link, session, task, lease, and private organizer
+  data never enter this projection.

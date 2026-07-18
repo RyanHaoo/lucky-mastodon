@@ -1,0 +1,245 @@
+import { describe, expect, it } from "vitest";
+import {
+  type PublicGiveawayTimelineProjectionInput,
+  projectPublicGiveawayTimeline,
+} from "./public-giveaway-read-model.js";
+
+const createdAt = new Date("2026-07-18T01:00:00.000Z");
+const collectionStartedAt = new Date("2026-07-18T02:00:00.000Z");
+const collectionCompletedAt = new Date("2026-07-18T02:01:00.000Z");
+const determinedAt = new Date("2026-07-18T02:02:00.000Z");
+const publishedAt = new Date("2026-07-18T02:03:00.000Z");
+
+describe("public giveaway timeline projection", () => {
+  it("hides candidate counts and identities while active", () => {
+    const input = projectionInput({ state: "active" });
+    input.candidates = [candidate("account-1", 1, "hidden@example.com")];
+    input.snapshot = completeSnapshot({ candidateCount: 1 });
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline).toMatchObject({
+      publicId: "giveaway-public-id",
+      title: "Architecture books",
+      targetPostUrl: "https://social.example/@organizer/100",
+    });
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "ongoing",
+    ]);
+    expect(JSON.stringify(timeline)).not.toContain("hidden@example.com");
+    expect(timeline.entries[1]).toEqual({
+      kind: "ongoing",
+      occurredAt: createdAt,
+    });
+  });
+
+  it("projects one drawing stage without incomplete candidate data", () => {
+    const input = projectionInput({ state: "freezing" });
+    input.snapshot = {
+      ...completeSnapshot({ candidateCount: 1 }),
+      status: "collecting",
+      collectionCompletedAt: null,
+      candidateCount: null,
+      snapshotDigest: null,
+    };
+    input.candidates = [candidate("account-1", 1, "hidden@example.com")];
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "drawing",
+    ]);
+    expect(timeline.entries[1]).toEqual({
+      kind: "drawing",
+      occurredAt: collectionStartedAt,
+      collectionStartedAt,
+    });
+    expect(JSON.stringify(timeline)).not.toContain("hidden@example.com");
+    expect(JSON.stringify(timeline)).not.toContain("candidateCount");
+  });
+
+  it("projects completed stages in order with immutable snapshot identities", () => {
+    const input = completedProjectionInput();
+    input.candidates = [
+      candidate("account-2", 2, "second@snapshot.example"),
+      candidate("account-1", 1, "winner@snapshot.example"),
+    ];
+    input.winners = [{ accountId: "account-1", winnerPosition: 1 }];
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "frozen",
+      "result",
+      "published",
+    ]);
+    expect(timeline.entries[1]).toMatchObject({
+      kind: "frozen",
+      candidateCount: 2,
+      candidates: [
+        { position: 1, acct: "winner@snapshot.example" },
+        { position: 2, acct: "second@snapshot.example" },
+      ],
+    });
+    expect(timeline.entries[2]).toMatchObject({
+      kind: "result",
+      winners: [{ position: 1, acct: "winner@snapshot.example" }],
+      randomness: { round: "123", value: "public-random-value" },
+    });
+    expect(timeline.entries[3]).toEqual({
+      kind: "published",
+      occurredAt: publishedAt,
+      resultTootUrl: "https://social.example/@bot/200",
+    });
+  });
+
+  it("does not truncate the frozen candidate list", () => {
+    const input = completedProjectionInput();
+    input.snapshot = completeSnapshot({ candidateCount: 5_000 });
+    input.candidates = Array.from({ length: 5_000 }, (_, index) =>
+      candidate(`account-${index + 1}`, index + 1, `candidate-${index + 1}`),
+    );
+    input.winners = [{ accountId: "account-5000", winnerPosition: 1 }];
+
+    const timeline = projectPublicGiveawayTimeline(input);
+    const frozen = timeline.entries.find((entry) => entry.kind === "frozen");
+
+    expect(frozen?.candidates).toHaveLength(5_000);
+    expect(frozen?.candidates.at(-1)).toEqual({
+      position: 5_000,
+      acct: "candidate-5000",
+    });
+  });
+
+  it("ends at result while result publication is pending", () => {
+    const input = completedProjectionInput();
+    input.event.state = "drawn";
+    input.resultPublication = {
+      kind: "result_notification",
+      state: "pending",
+      mastodonStatusUrl: null,
+      updatedAt: publishedAt,
+    };
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "frozen",
+      "result",
+    ]);
+  });
+
+  it("appends one redacted failure after all completed records", () => {
+    const input = completedProjectionInput();
+    input.event.state = "failed";
+    input.event.updatedAt = publishedAt;
+    input.resultPublication = null;
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "frozen",
+      "result",
+      "failed",
+    ]);
+    expect(timeline.entries.at(-1)).toEqual({
+      kind: "failed",
+      occurredAt: publishedAt,
+      reason: "event_processing_failed",
+    });
+    expect(JSON.stringify(timeline)).not.toContain("failureCode");
+  });
+
+  it("reserves future entry kinds without fabricating them", () => {
+    const timeline = projectPublicGiveawayTimeline(completedProjectionInput());
+
+    expect(
+      timeline.entries.some((entry) => entry.kind === "event-update"),
+    ).toBe(false);
+    expect(timeline.entries.some((entry) => entry.kind === "canceled")).toBe(
+      false,
+    );
+  });
+});
+
+function projectionInput(
+  eventOverrides: Partial<PublicGiveawayTimelineProjectionInput["event"]> = {},
+): PublicGiveawayTimelineProjectionInput {
+  return {
+    event: {
+      publicId: "giveaway-public-id",
+      title: "Architecture books",
+      targetAuthorAcct: "organizer@example.com",
+      targetPostUrl: "https://social.example/@organizer/100",
+      targetPostContentHtml: "<p>Giveaway</p>",
+      deadlineAt: new Date("2026-07-18T02:00:00.000Z"),
+      displayTimezone: "Asia/Shanghai",
+      winnerCount: 1,
+      eligibilityRule: "favorite_only",
+      visibility: "public",
+      state: "active",
+      createdAt,
+      updatedAt: createdAt,
+      ...eventOverrides,
+    },
+    snapshot: null,
+    candidates: [],
+    result: null,
+    winners: [],
+    randomness: null,
+    resultPublication: null,
+  };
+}
+
+function completedProjectionInput(): PublicGiveawayTimelineProjectionInput {
+  const input = projectionInput({ state: "result_published" });
+  input.snapshot = completeSnapshot({ candidateCount: 2 });
+  input.candidates = [
+    candidate("account-1", 1, "first@snapshot.example"),
+    candidate("account-2", 2, "second@snapshot.example"),
+  ];
+  input.result = {
+    resultId: "result-id",
+    snapshotId: "snapshot-id",
+    outcome: "selected_winners",
+    determinedAt,
+  };
+  input.winners = [{ accountId: "account-1", winnerPosition: 1 }];
+  input.randomness = {
+    required: true,
+    round: "123",
+    value: "public-random-value",
+  };
+  input.resultPublication = {
+    kind: "result_notification",
+    state: "published",
+    mastodonStatusUrl: "https://social.example/@bot/200",
+    updatedAt: publishedAt,
+  };
+  return input;
+}
+
+function completeSnapshot({ candidateCount }: { candidateCount: number }) {
+  return {
+    snapshotId: "snapshot-id",
+    status: "complete" as const,
+    collectionStartedAt,
+    collectionCompletedAt,
+    candidateCount,
+    snapshotDigest: "snapshot-digest",
+    drawRuleVersion: "0.1.0",
+  };
+}
+
+function candidate(
+  accountId: string,
+  canonicalPosition: number,
+  displayAcct: string,
+) {
+  return { accountId, canonicalPosition, displayAcct };
+}

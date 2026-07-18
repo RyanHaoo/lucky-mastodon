@@ -7,6 +7,7 @@ import {
   type NormalizedMastodonMentionNotification,
   normalizeMastodonAccountPage,
   normalizeMastodonMentionNotification,
+  normalizeMastodonPublicationResult,
   normalizeTargetStatusReadResult,
 } from "@lucky-mastodon/mastodon";
 import {
@@ -81,7 +82,15 @@ export function createMastoWorkerAdapter(
           },
         },
       );
-      return { statusId: status.id };
+      return normalizeMastodonPublicationResult(
+        {
+          id: status.id,
+          uri: status.uri,
+          url: status.url,
+          visibility: status.visibility,
+        },
+        request,
+      );
     },
 
     createEventReader(accessToken: string): PublicGiveawayMastodonReader {

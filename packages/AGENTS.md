@@ -19,6 +19,9 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
 - Do not create a generic `shared`, `common`, or `utils` package. Place code according to responsibility.
 - Export TypeScript source through each package manifest. Shared packages are consumed as source and do not produce independent release artifacts.
 - Prevent Mastodon transport types and database record shapes from leaking into the domain model; translate them at package or application boundaries.
+- Public database read models may expose application-neutral view contracts,
+  but they must project only persisted public data and enforce redaction before
+  app rendering.
 - Add package dependencies to the package that imports them, not to an unrelated workspace.
 
 Run an individual package check from the repository root, for example:

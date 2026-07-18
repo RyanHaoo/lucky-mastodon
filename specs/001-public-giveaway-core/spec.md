@@ -53,6 +53,56 @@ A participant or third party opens the public details page for a created giveawa
 
 1. **Given** a public giveaway is active, **When** anyone opens the public details page, **Then** the page shows the target post, giveaway title, deadline, winner count, and favorite-only rule without showing live candidates or live counts.
 2. **Given** a public giveaway has been drawn, **When** anyone opens the public details page, **Then** the page shows the frozen candidate list in draw order, candidate count, candidate snapshot digest, randomness round and value when used, application-version draw rule label, and winners.
+3. **Given** any public giveaway state, **When** the details page is rendered on a mobile viewport, **Then** its public history is shown as a single chronological timeline whose stages are expanded by default and can each be folded or expanded independently.
+4. **Given** an active giveaway has not reached freezing, **When** its details page is opened, **Then** the timeline shows `event-start`, any future `event-update` entries, and exactly one final `ongoing` stage; no candidate count or candidate identity is shown.
+5. **Given** freezing has started but no result exists, **When** its details page is opened, **Then** the timeline shows `event-start`, any future `event-update` entries, and exactly one final `drawing` stage containing all timestamps and progress from freeze start through result generation; it does not expose an incomplete candidate list.
+6. **Given** a giveaway completes normally, **When** its details page is opened, **Then** the timeline contains only `event-start`, zero or more future `event-update` entries, `frozen`, `result`, and `published`, in that order.
+7. **Given** a giveaway fails or a future feature cancels it, **When** its details page is opened, **Then** one `failed` or `canceled` terminal stage follows the previously completed entries and no later lifecycle stage is shown.
+
+#### Public Details Timeline Contract
+
+- The page is mobile-first and read-only. Its compact header contains only the
+  Lucky Mastodon brand and a link to the target toot; it does not contain
+  unrelated home, about, management, edit, cancel, retry, boost, or LLM
+  controls.
+- Every timeline entry is a disclosure section with a familiar expand/fold
+  control. Entries are expanded by default, remain independently operable, and
+  expose their stage name and timestamp while folded.
+- `event-start` contains the complete event information known at creation:
+  title, target-post author and link, start time, deadline, display timezone,
+  requested winner count, favorite-only eligibility rule, target visibility,
+  and target-post snapshot.
+- The page architecture reserves `event-update` entries for the complete
+  product. Each saved edition appears chronologically after `event-start` and
+  presents the update timestamp, actor, and changed values in the same event
+  record language. Editing is not implemented by this MVP, so this feature
+  MUST NOT fabricate `event-update` entries.
+- `frozen` contains freeze start and completion timestamps, the complete
+  immutable candidate list in canonical draw order, candidate count, and
+  candidate snapshot digest. It does not label winners because the result did
+  not exist when the snapshot was frozen.
+- `result` contains the result timestamp, outcome and winners, randomness round
+  and value when required, and application-version draw rule label. It MUST NOT
+  repeat the complete candidate list.
+- `published` links to the published result toot, gives its publication
+  timestamp, and states that the event is complete and will receive no later
+  lifecycle changes.
+- After a result is durably generated but before its result toot is published,
+  the timeline ends at `result` and MUST NOT claim that the event is complete.
+  Successful result publication requires a persisted canonical toot URL.
+- `ongoing` is the sole final current stage before freeze and appears directly
+  after `event-start` or the latest `event-update`. `drawing` is the sole final
+  current stage from freeze start until a result is generated and appears in
+  the same position. `failed` and future `canceled` entries are terminal and
+  suppress all stages that did not complete before them.
+- Reproducibility material belongs to the stage that produced it. The page MUST
+  NOT add a separate verification-information footer that duplicates snapshot,
+  randomness, rule, candidate, or result data.
+- [public-details-mobile-timeline-reference.png](public-details-mobile-timeline-reference.png)
+  is a non-authoritative visual reference only. It illustrates hierarchy and
+  mobile composition, but it is not an exact rendering target. This written
+  specification is the sole authority for behavior, content, states,
+  accessibility, responsiveness, and implementation decisions.
 
 ---
 
@@ -106,6 +156,15 @@ An organizer who tries to use a target post or option outside this core path rec
 - **FR-020**: The system MUST publish a localized result notification after the result is determined.
 - **FR-021**: The public details page MUST show full reproducibility material after the event is drawn, including frozen candidates in the exact canonical order used for drawing, candidate count, candidate snapshot digest, randomness round and value when used, application-version draw rule label, and winners.
 - **FR-022**: The system MUST provide clear localized not-yet-supported feedback for private events, direct-post mentions, remote organizers, boost-based eligibility, editing, cancellation, and LLM-assisted parsing.
+- **FR-023**: The public details page MUST present event history as a mobile-first chronological timeline of independently foldable disclosure sections that are expanded by default.
+- **FR-024**: The public details timeline MUST expose full event creation information in `event-start`; it MUST support chronological `event-update` records for future editions without fabricating update records in this MVP.
+- **FR-025**: Before freeze, `ongoing` MUST be the only final current stage after the latest configuration entry; from freeze start until result generation, `drawing` MUST replace it as the only final current stage and MUST not expose incomplete candidates.
+- **FR-026**: For a normally completed event, the only permitted timeline entry kinds are `event-start`, zero or more `event-update` entries, `frozen`, `result`, and `published`, in chronological order.
+- **FR-027**: The `frozen` entry MUST contain the complete immutable candidate list, count, digest, and freeze timestamps; the `result` entry MUST contain the outcome, winners, draw-rule version, and randomness material when used without repeating the candidate list.
+- **FR-028**: The `published` entry MUST link to the result toot, expose its publication timestamp, and state that the event is complete.
+- **FR-029**: A failed event, or a canceled event introduced by a future feature, MUST end with exactly one terminal `failed` or `canceled` entry after all previously completed entries and MUST show no later stage.
+- **FR-030**: Reproducibility data MUST be located in the timeline entry that produced it; the page MUST NOT render a separate duplicative verification-information footer.
+- **FR-031**: The public details header MUST contain the brand and target-toot link without unrelated navigation or organizer-only controls.
 
 ### Privacy, Federation, and Localization Requirements *(mandatory where applicable)*
 

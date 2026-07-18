@@ -4,7 +4,7 @@ This guide applies to `apps/web`. Read the repository-level [agent guide](../../
 
 ## Responsibility
 
-The web application owns browser-facing behavior: the Next.js App Router, pages, layouts, components, public assets, web request handlers, and web-specific internationalization integration. It currently provides a localized scaffold and a liveness endpoint; giveaway workflows are not implemented.
+The web application owns browser-facing behavior: the Next.js App Router, pages, layouts, components, public assets, web request handlers, and web-specific internationalization integration. It provides localized organizer authorization and confirmation plus the read-only public giveaway timeline.
 
 ## Local Map
 
@@ -25,6 +25,11 @@ The web application owns browser-facing behavior: the Next.js App Router, pages,
 - Treat `@/*` as a web-local alias. Import shared behavior through declared workspace package exports.
 - Keep `next-intl` routing, navigation, request setup, and module augmentation here. Read catalogs and locale definitions from `@lucky-mastodon/i18n`.
 - Keep `GET /api/health/live` cheap and side-effect free. It reports process liveness only and must not query PostgreSQL or external services.
+- Keep public giveaway reads independent from OAuth configuration. Public
+  timelines use the database-only read runtime and must redact incomplete
+  candidate data and internal failure codes.
+- Treat stored Mastodon status content as untrusted HTML. Sanitize it on the
+  server before converting it to React elements.
 
 ## Commands
 
