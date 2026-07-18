@@ -6,9 +6,11 @@ import {
 } from "@lucky-mastodon/db";
 import { defaultLocale } from "@lucky-mastodon/i18n";
 import express from "express";
+import rootPackage from "../../../package.json" with { type: "json" };
 import { parseWorkerHealthPort } from "./health-port.js";
 import { createMastoWorkerAdapter } from "./mastodon/masto-worker-adapter.js";
 import { createNotificationSupervisor } from "./mastodon/notification-supervisor.js";
+import { createDrandRandomnessBoundary } from "./randomness/drand-randomness.js";
 import { createDurableTaskExecutor } from "./tasks/durable-task-executor.js";
 import {
   createEncryptedCreationSecret,
@@ -18,6 +20,14 @@ import {
   decryptStoredCreationToken,
   type PublicGiveawayCreationRepository,
 } from "./tasks/public-giveaway-creation.js";
+import {
+  createClosePublicGiveawayHandler,
+  createFinalizePublicGiveawaySnapshotHandler,
+  createFreezeFavoriteCandidatesHandler,
+  createPublishResultNotificationHandler,
+  createWaitPublicRandomnessHandler,
+  type PublicGiveawayResultRepository,
+} from "./tasks/public-giveaway-result.js";
 
 const host = "0.0.0.0";
 
@@ -27,6 +37,8 @@ interface WorkerRuntimeConfig {
   readonly databaseUrl: string;
   readonly mastodonAccessToken: string;
   readonly mastodonOrigin: string;
+  readonly publicRandomnessOrigin: string;
+  readonly verifyPublicRandomness: boolean;
   readonly healthPort: number;
 }
 
@@ -55,11 +67,16 @@ async function main(): Promise<void> {
       databaseConnection.database,
     );
     const creationRepository: PublicGiveawayCreationRepository = repository;
+    const resultRepository: PublicGiveawayResultRepository = repository;
     const mastodon = createMastoWorkerAdapter({
       mastodonOrigin: config.mastodonOrigin,
       accessToken: config.mastodonAccessToken,
     });
     const botAccountId = await mastodon.getBotAccountId();
+    const randomness = createDrandRandomnessBoundary({
+      origin: config.publicRandomnessOrigin,
+      verifyBeacon: config.verifyPublicRandomness,
+    });
 
     if (shutdownController.signal.aborted) {
       return;
@@ -91,6 +108,35 @@ async function main(): Promise<void> {
       }),
       publish_event_notification: createPublishEventNotificationHandler({
         repository: creationRepository,
+        publish: (request) => mastodon.publish(request),
+        publicWebOrigin: config.appOrigin,
+        locale: defaultLocale,
+      }),
+      close_public_giveaway: createClosePublicGiveawayHandler({
+        repository: resultRepository,
+        applicationVersion: rootPackage.version,
+      }),
+      freeze_favorite_candidates: createFreezeFavoriteCandidatesHandler({
+        repository: resultRepository,
+        decryptCredential: (encryptedCredential) =>
+          decryptStoredCreationToken(
+            encryptedCredential,
+            config.credentialEncryptionKey,
+          ),
+        createReader: (accessToken) => mastodon.createEventReader(accessToken),
+      }),
+      finalize_public_giveaway_snapshot:
+        createFinalizePublicGiveawaySnapshotHandler({
+          repository: resultRepository,
+          randomness,
+          applicationVersion: rootPackage.version,
+        }),
+      wait_public_randomness: createWaitPublicRandomnessHandler({
+        repository: resultRepository,
+        randomness,
+      }),
+      publish_result_notification: createPublishResultNotificationHandler({
+        repository: resultRepository,
         publish: (request) => mastodon.publish(request),
         publicWebOrigin: config.appOrigin,
         locale: defaultLocale,
@@ -139,6 +185,9 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
     databaseUrl: requiredEnvironment("DATABASE_URL"),
     mastodonAccessToken: requiredEnvironment("MASTODON_BOT_ACCESS_TOKEN"),
     mastodonOrigin: requiredUrlEnvironment("MASTODON_ORIGIN"),
+    publicRandomnessOrigin: requiredUrlEnvironment("PUBLIC_RANDOMNESS_ORIGIN"),
+    verifyPublicRandomness:
+      process.env.PUBLIC_RANDOMNESS_VERIFY?.trim().toLowerCase() !== "false",
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
   };
 }

@@ -170,7 +170,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    if (store.isExternalFailure()) {
+    if (store.shouldFailFavoriteCollection()) {
       sendExternalFailure(response);
       return;
     }
@@ -226,7 +226,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    if (store.isExternalFailure()) {
+    if (store.shouldFailPublication()) {
       sendExternalFailure(response);
       return;
     }

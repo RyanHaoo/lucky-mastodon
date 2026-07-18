@@ -10,6 +10,7 @@ export const PUBLIC_GIVEAWAY_STATES = [
 export type PublicGiveawayState = (typeof PUBLIC_GIVEAWAY_STATES)[number];
 
 export const PUBLIC_GIVEAWAY_RESULT_CODES = {
+  candidateLimitExceeded: "candidate_limit_exceeded",
   deadlineTooSoon: "deadline_too_soon",
   failureCodeNotAllowed: "failure_code_not_allowed",
   failureCodeRequired: "failure_code_required",
@@ -109,6 +110,8 @@ export interface Winner {
 }
 
 export type DomainHashFunction = (canonicalMaterial: string) => string;
+
+export const MAX_PUBLIC_GIVEAWAY_CANDIDATES = 5_000;
 
 export interface PublicGiveawayStateTransition {
   readonly state: PublicGiveawayState;
@@ -276,6 +279,52 @@ export interface CandidateSnapshotDigest {
   readonly digest: string;
 }
 
+export interface PublicGiveawayCandidateSnapshot {
+  readonly candidates: readonly CanonicalCandidate[];
+  readonly candidateCount: number;
+  readonly snapshotMaterial: string;
+  readonly snapshotDigest: string;
+  readonly drawRuleVersion: string;
+}
+
+export interface CreatePublicGiveawayCandidateSnapshotInput {
+  readonly favoriteCandidates: readonly CandidateInput[];
+  readonly blockedAccountIds: readonly string[];
+  readonly applicationVersion: string;
+  readonly hash: DomainHashFunction;
+}
+
+export function createPublicGiveawayCandidateSnapshot(
+  input: CreatePublicGiveawayCandidateSnapshotInput,
+): PublicGiveawayDomainResult<PublicGiveawayCandidateSnapshot> {
+  const blockedAccountIds = new Set(input.blockedAccountIds);
+  const candidates = canonicalizeCandidates(
+    input.favoriteCandidates.filter(
+      (candidate) => !blockedAccountIds.has(candidate.accountId),
+    ),
+  );
+
+  if (candidates.length > MAX_PUBLIC_GIVEAWAY_CANDIDATES) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.candidateLimitExceeded,
+    };
+  }
+
+  const snapshot = createCandidateSnapshotDigest(candidates, input.hash);
+
+  return {
+    ok: true,
+    value: Object.freeze({
+      candidates,
+      candidateCount: candidates.length,
+      snapshotMaterial: snapshot.material,
+      snapshotDigest: snapshot.digest,
+      drawRuleVersion: createDrawRuleVersion(input.applicationVersion),
+    }),
+  };
+}
+
 export function createCandidateSnapshotDigest(
   candidates: readonly CanonicalCandidate[],
   hash: DomainHashFunction,
@@ -381,4 +430,114 @@ export function selectDeterministicWinners(
     );
 
   return { ok: true, value: Object.freeze(winners) };
+}
+
+export interface DeterminePublicGiveawayResultInput {
+  readonly snapshot: PublicGiveawayCandidateSnapshot;
+  readonly winnerCount: number;
+  readonly randomnessValue?: string;
+  readonly resultAlreadyDetermined?: boolean;
+  readonly hash: DomainHashFunction;
+}
+
+export interface PublicGiveawayRandomnessRequiredDecision {
+  readonly status: "randomness_required";
+  readonly candidateCount: number;
+  readonly winnerCount: number;
+  readonly snapshotDigest: string;
+  readonly drawRuleVersion: string;
+}
+
+export interface PublicGiveawayDeterminedDecision {
+  readonly status: "determined";
+  readonly outcome: WinnerResultOutcome;
+  readonly randomnessRequired: boolean;
+  readonly winners: readonly Winner[];
+}
+
+export type PublicGiveawayResultDecision =
+  | PublicGiveawayRandomnessRequiredDecision
+  | PublicGiveawayDeterminedDecision;
+
+export function determinePublicGiveawayResult(
+  input: DeterminePublicGiveawayResultInput,
+): PublicGiveawayDomainResult<PublicGiveawayResultDecision> {
+  if (input.resultAlreadyDetermined === true) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.resultAlreadyDetermined,
+    };
+  }
+
+  const winnerCountValidation = validateWinnerCount(input.winnerCount);
+  if (!winnerCountValidation.ok) {
+    return winnerCountValidation;
+  }
+
+  if (input.snapshot.candidateCount === 0) {
+    return {
+      ok: true,
+      value: Object.freeze({
+        status: "determined",
+        outcome: "no_winner",
+        randomnessRequired: false,
+        winners: Object.freeze([]),
+      }),
+    };
+  }
+
+  if (input.snapshot.candidateCount <= input.winnerCount) {
+    const winners = input.snapshot.candidates.map((candidate, index) =>
+      Object.freeze({
+        accountId: candidate.accountId,
+        winnerPosition: index + 1,
+      }),
+    );
+
+    return {
+      ok: true,
+      value: Object.freeze({
+        status: "determined",
+        outcome: "everyone_wins",
+        randomnessRequired: false,
+        winners: Object.freeze(winners),
+      }),
+    };
+  }
+
+  if (input.randomnessValue === undefined) {
+    return {
+      ok: true,
+      value: Object.freeze({
+        status: "randomness_required",
+        candidateCount: input.snapshot.candidateCount,
+        winnerCount: input.winnerCount,
+        snapshotDigest: input.snapshot.snapshotDigest,
+        drawRuleVersion: input.snapshot.drawRuleVersion,
+      }),
+    };
+  }
+
+  const selection = selectDeterministicWinners({
+    candidates: input.snapshot.candidates,
+    winnerCount: input.winnerCount,
+    snapshotDigest: input.snapshot.snapshotDigest,
+    randomnessValue: input.randomnessValue,
+    drawRuleVersion: input.snapshot.drawRuleVersion,
+    hash: input.hash,
+  });
+
+  if (!selection.ok) {
+    return selection;
+  }
+
+  return {
+    ok: true,
+    value: Object.freeze({
+      status: "determined",
+      outcome: "selected_winners",
+      randomnessRequired: true,
+      winners: selection.value,
+    }),
+  };
 }

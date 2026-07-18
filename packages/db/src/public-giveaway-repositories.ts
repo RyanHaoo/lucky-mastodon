@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, type PoolClient } from "pg";
 import * as schema from "./schema.js";
@@ -11,8 +11,12 @@ export type WebSessionRecord = typeof schema.webSessions.$inferSelect;
 export type PublicGiveawayRecord = typeof schema.publicGiveaways.$inferSelect;
 export type CandidateSnapshotRecord =
   typeof schema.candidateSnapshots.$inferSelect;
+export type CandidateRecord = typeof schema.candidates.$inferSelect;
 export type RandomnessRecord = typeof schema.randomnessRecords.$inferSelect;
 export type WinnerResultRecord = typeof schema.winnerResults.$inferSelect;
+export type WinnerRecord = typeof schema.winners.$inferSelect;
+export type EventAuthorizationRecord =
+  typeof schema.eventAuthorizations.$inferSelect;
 export type BotPublicationRecord = typeof schema.botPublications.$inferSelect;
 export type DurableTaskRecord = typeof schema.durableTasks.$inferSelect;
 
@@ -337,12 +341,348 @@ export class PublicGiveawayRepository {
   }
 
   async failEvent(eventId: string, failureCode: string): Promise<boolean> {
-    const [event] = await this.database
-      .update(schema.publicGiveaways)
-      .set({ state: "failed", failureCode, updatedAt: new Date() })
-      .where(eq(schema.publicGiveaways.eventId, eventId))
-      .returning({ eventId: schema.publicGiveaways.eventId });
-    return event !== undefined;
+    return this.database.transaction(async (transaction) => {
+      const now = new Date();
+      const [event] = await transaction
+        .update(schema.publicGiveaways)
+        .set({ state: "failed", failureCode, updatedAt: now })
+        .where(
+          and(
+            eq(schema.publicGiveaways.eventId, eventId),
+            inArray(schema.publicGiveaways.state, [
+              "active",
+              "freezing",
+              "awaiting_randomness",
+              "drawn",
+            ]),
+          ),
+        )
+        .returning({ eventId: schema.publicGiveaways.eventId });
+      if (event) {
+        await transaction
+          .update(schema.eventAuthorizations)
+          .set({ revokedAt: now })
+          .where(eq(schema.eventAuthorizations.eventId, eventId));
+      }
+      return event !== undefined;
+    });
+  }
+
+  async findEventAuthorization(
+    eventId: string,
+  ): Promise<EventAuthorizationRecord | null> {
+    const [authorization] = await this.database
+      .select()
+      .from(schema.eventAuthorizations)
+      .where(eq(schema.eventAuthorizations.eventId, eventId))
+      .limit(1);
+    return authorization ?? null;
+  }
+
+  async findCandidateSnapshot(
+    eventId: string,
+  ): Promise<CandidateSnapshotRecord | null> {
+    const [snapshot] = await this.database
+      .select()
+      .from(schema.candidateSnapshots)
+      .where(eq(schema.candidateSnapshots.eventId, eventId))
+      .limit(1);
+    return snapshot ?? null;
+  }
+
+  async startCandidateFreeze(input: {
+    eventId: string;
+    drawRuleVersion: string;
+    initialCursor: string;
+    now: Date;
+  }): Promise<CandidateSnapshotRecord> {
+    return this.database.transaction(async (transaction) => {
+      const [event] = await transaction
+        .select()
+        .from(schema.publicGiveaways)
+        .where(eq(schema.publicGiveaways.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      if (!event || !["active", "freezing"].includes(event.state)) {
+        throw new Error("EVENT_NOT_FREEZABLE");
+      }
+
+      const [existing] = await transaction
+        .select()
+        .from(schema.candidateSnapshots)
+        .where(eq(schema.candidateSnapshots.eventId, input.eventId))
+        .limit(1);
+      const snapshot =
+        existing ??
+        (
+          await transaction
+            .insert(schema.candidateSnapshots)
+            .values({
+              eventId: input.eventId,
+              collectionCursor: input.initialCursor,
+              collectionStartedAt: input.now,
+              drawRuleVersion: input.drawRuleVersion,
+              status: "collecting",
+            })
+            .returning()
+        )[0];
+      if (!snapshot) {
+        throw new Error("Candidate snapshot insert returned no row.");
+      }
+
+      if (event.state === "active") {
+        await transaction
+          .update(schema.publicGiveaways)
+          .set({ state: "freezing", updatedAt: input.now })
+          .where(eq(schema.publicGiveaways.eventId, input.eventId));
+      }
+      await transaction
+        .insert(schema.durableTasks)
+        .values({
+          taskType: "freeze_favorite_candidates",
+          idempotencyKey: `freeze_favorite_candidates:${snapshot.snapshotId}:${input.initialCursor}`,
+          payload: { eventId: input.eventId, snapshotId: snapshot.snapshotId },
+          runAt: input.now,
+        })
+        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+      return snapshot;
+    });
+  }
+
+  async persistFreezePage(input: {
+    snapshotId: string;
+    expectedCursor: string;
+    nextCursor: string;
+    blockedMastodonAccountIds: string[];
+    candidateAccountIds: string[];
+    now: Date;
+  }): Promise<{ applied: boolean; observationCount: number }> {
+    return this.database.transaction(async (transaction) => {
+      const [snapshot] = await transaction
+        .select()
+        .from(schema.candidateSnapshots)
+        .where(eq(schema.candidateSnapshots.snapshotId, input.snapshotId))
+        .for("update")
+        .limit(1);
+      if (
+        !snapshot ||
+        snapshot.status !== "collecting" ||
+        snapshot.collectionCursor !== input.expectedCursor
+      ) {
+        return {
+          applied: false,
+          observationCount: await countCandidateObservations(
+            transaction,
+            input.snapshotId,
+          ),
+        };
+      }
+
+      const blockedMastodonAccountIds = [
+        ...new Set(input.blockedMastodonAccountIds),
+      ];
+      if (blockedMastodonAccountIds.length > 0) {
+        await transaction
+          .insert(schema.candidateExclusions)
+          .values(
+            blockedMastodonAccountIds.map((mastodonAccountId) => ({
+              snapshotId: input.snapshotId,
+              mastodonAccountId,
+              observedAt: input.now,
+            })),
+          )
+          .onConflictDoNothing();
+      }
+
+      const candidateAccountIds = [...new Set(input.candidateAccountIds)];
+      if (candidateAccountIds.length > 0) {
+        await transaction
+          .insert(schema.candidateObservations)
+          .values(
+            candidateAccountIds.map((accountId) => ({
+              snapshotId: input.snapshotId,
+              accountId,
+              observedAt: input.now,
+            })),
+          )
+          .onConflictDoNothing();
+      }
+
+      await transaction
+        .update(schema.candidateSnapshots)
+        .set({ collectionCursor: input.nextCursor })
+        .where(eq(schema.candidateSnapshots.snapshotId, input.snapshotId));
+
+      const taskType =
+        input.nextCursor === "ready"
+          ? "finalize_public_giveaway_snapshot"
+          : "freeze_favorite_candidates";
+      await transaction
+        .insert(schema.durableTasks)
+        .values({
+          taskType,
+          idempotencyKey: `${taskType}:${snapshot.eventId}:${input.nextCursor}`,
+          payload: {
+            eventId: snapshot.eventId,
+            snapshotId: input.snapshotId,
+          },
+          runAt: input.now,
+        })
+        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+
+      return {
+        applied: true,
+        observationCount: await countCandidateObservations(
+          transaction,
+          input.snapshotId,
+        ),
+      };
+    });
+  }
+
+  async listEligibleCandidateInputs(snapshotId: string): Promise<
+    {
+      accountId: string;
+      canonicalMaterial: string;
+    }[]
+  > {
+    const rows = await this.database
+      .select({
+        accountId: schema.accounts.accountId,
+        instanceOrigin: schema.accounts.instanceOrigin,
+        mastodonAccountId: schema.accounts.mastodonAccountId,
+      })
+      .from(schema.candidateObservations)
+      .innerJoin(
+        schema.accounts,
+        eq(schema.candidateObservations.accountId, schema.accounts.accountId),
+      )
+      .leftJoin(
+        schema.candidateExclusions,
+        and(
+          eq(
+            schema.candidateExclusions.snapshotId,
+            schema.candidateObservations.snapshotId,
+          ),
+          eq(
+            schema.candidateExclusions.mastodonAccountId,
+            schema.accounts.mastodonAccountId,
+          ),
+        ),
+      )
+      .where(
+        and(
+          eq(schema.candidateObservations.snapshotId, snapshotId),
+          isNull(schema.candidateExclusions.mastodonAccountId),
+        ),
+      )
+      .orderBy(
+        asc(schema.accounts.instanceOrigin),
+        asc(schema.accounts.mastodonAccountId),
+      );
+    return rows.map((row) => ({
+      accountId: row.accountId,
+      canonicalMaterial: `${row.instanceOrigin}\n${row.mastodonAccountId}`,
+    }));
+  }
+
+  async completeCandidateSnapshot(input: {
+    eventId: string;
+    snapshotId: string;
+    expectedCursor: string;
+    candidates: {
+      accountId: string;
+      canonicalPosition: number;
+      canonicalMaterial: string;
+    }[];
+    snapshotDigest: string;
+    completedAt: Date;
+  }): Promise<CandidateSnapshotRecord> {
+    return this.database.transaction(async (transaction) => {
+      const [snapshot] = await transaction
+        .select()
+        .from(schema.candidateSnapshots)
+        .where(eq(schema.candidateSnapshots.snapshotId, input.snapshotId))
+        .for("update")
+        .limit(1);
+      if (!snapshot || snapshot.eventId !== input.eventId) {
+        throw new Error("CANDIDATE_SNAPSHOT_NOT_FOUND");
+      }
+      if (snapshot.status === "complete") {
+        return snapshot;
+      }
+      if (
+        snapshot.status !== "collecting" ||
+        snapshot.collectionCursor !== input.expectedCursor
+      ) {
+        throw new Error("CANDIDATE_SNAPSHOT_NOT_READY");
+      }
+
+      if (input.candidates.length > 0) {
+        await transaction.insert(schema.candidates).values(
+          input.candidates.map((candidate) => ({
+            ...candidate,
+            snapshotId: input.snapshotId,
+          })),
+        );
+      }
+      const [completed] = await transaction
+        .update(schema.candidateSnapshots)
+        .set({
+          collectionCursor: null,
+          collectionCompletedAt: input.completedAt,
+          candidateCount: input.candidates.length,
+          snapshotDigest: input.snapshotDigest,
+          status: "complete",
+          failureCode: null,
+        })
+        .where(eq(schema.candidateSnapshots.snapshotId, input.snapshotId))
+        .returning();
+      if (!completed) {
+        throw new Error("Candidate snapshot completion returned no row.");
+      }
+      return completed;
+    });
+  }
+
+  async failCandidateFreeze(input: {
+    eventId: string;
+    failureCode: string;
+    now?: Date;
+  }): Promise<boolean> {
+    const now = input.now ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      await transaction
+        .update(schema.candidateSnapshots)
+        .set({ status: "failed", failureCode: input.failureCode })
+        .where(
+          and(
+            eq(schema.candidateSnapshots.eventId, input.eventId),
+            eq(schema.candidateSnapshots.status, "collecting"),
+          ),
+        );
+      const [event] = await transaction
+        .update(schema.publicGiveaways)
+        .set({
+          state: "failed",
+          failureCode: input.failureCode,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.publicGiveaways.eventId, input.eventId),
+            inArray(schema.publicGiveaways.state, ["active", "freezing"]),
+          ),
+        )
+        .returning({ eventId: schema.publicGiveaways.eventId });
+      if (event) {
+        await transaction
+          .update(schema.eventAuthorizations)
+          .set({ revokedAt: now })
+          .where(eq(schema.eventAuthorizations.eventId, input.eventId));
+      }
+      return event !== undefined;
+    });
   }
 
   async createCandidateSnapshot(
@@ -384,6 +724,256 @@ export class PublicGiveawayRepository {
       throw new Error("Randomness insert returned no row.");
     }
     return record;
+  }
+
+  async findRandomnessRecord(
+    eventId: string,
+  ): Promise<RandomnessRecord | null> {
+    const [record] = await this.database
+      .select()
+      .from(schema.randomnessRecords)
+      .where(eq(schema.randomnessRecords.eventId, eventId))
+      .limit(1);
+    return record ?? null;
+  }
+
+  async lockPublicRandomness(input: {
+    eventId: string;
+    provider: string;
+    round: string;
+    lockedAt: Date;
+    availableAt?: Date;
+  }): Promise<RandomnessRecord> {
+    return this.database.transaction(async (transaction) => {
+      const [event] = await transaction
+        .select()
+        .from(schema.publicGiveaways)
+        .where(eq(schema.publicGiveaways.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      if (
+        !event ||
+        !["freezing", "awaiting_randomness"].includes(event.state)
+      ) {
+        throw new Error("EVENT_NOT_WAITING_FOR_RANDOMNESS");
+      }
+      const [existing] = await transaction
+        .select()
+        .from(schema.randomnessRecords)
+        .where(eq(schema.randomnessRecords.eventId, input.eventId))
+        .limit(1);
+      if (existing) {
+        return existing;
+      }
+
+      const [record] = await transaction
+        .insert(schema.randomnessRecords)
+        .values({
+          eventId: input.eventId,
+          required: true,
+          provider: input.provider,
+          round: input.round,
+          lockedAt: input.lockedAt,
+          status: "locked",
+        })
+        .returning();
+      if (!record) {
+        throw new Error("Randomness lock returned no row.");
+      }
+      await transaction
+        .update(schema.publicGiveaways)
+        .set({ state: "awaiting_randomness", updatedAt: input.lockedAt })
+        .where(eq(schema.publicGiveaways.eventId, input.eventId));
+      await transaction
+        .insert(schema.durableTasks)
+        .values({
+          taskType: "wait_public_randomness",
+          idempotencyKey: `wait_public_randomness:${input.eventId}:${input.round}`,
+          payload: { eventId: input.eventId },
+          runAt: input.availableAt ?? input.lockedAt,
+        })
+        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+      return record;
+    });
+  }
+
+  async listCandidates(snapshotId: string): Promise<CandidateRecord[]> {
+    return this.database
+      .select()
+      .from(schema.candidates)
+      .where(eq(schema.candidates.snapshotId, snapshotId))
+      .orderBy(asc(schema.candidates.canonicalPosition));
+  }
+
+  async findWinnerResult(eventId: string): Promise<WinnerResultRecord | null> {
+    const [result] = await this.database
+      .select()
+      .from(schema.winnerResults)
+      .where(eq(schema.winnerResults.eventId, eventId))
+      .limit(1);
+    return result ?? null;
+  }
+
+  async listWinners(resultId: string): Promise<WinnerRecord[]> {
+    return this.database
+      .select()
+      .from(schema.winners)
+      .where(eq(schema.winners.resultId, resultId))
+      .orderBy(asc(schema.winners.winnerPosition));
+  }
+
+  async recordWinnerResult(input: {
+    eventId: string;
+    snapshotId: string;
+    randomnessId?: string;
+    randomnessRound?: string;
+    randomnessValue?: string;
+    outcome: "no_winner" | "everyone_wins" | "selected_winners";
+    winners: { accountId: string; winnerPosition: number }[];
+    determinedAt: Date;
+  }): Promise<WinnerResultRecord> {
+    return this.database.transaction(async (transaction) => {
+      const [event] = await transaction
+        .select()
+        .from(schema.publicGiveaways)
+        .where(eq(schema.publicGiveaways.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      if (
+        !event ||
+        !["freezing", "awaiting_randomness", "drawn"].includes(event.state)
+      ) {
+        throw new Error("EVENT_NOT_DRAWABLE");
+      }
+      const [existing] = await transaction
+        .select()
+        .from(schema.winnerResults)
+        .where(eq(schema.winnerResults.eventId, input.eventId))
+        .limit(1);
+      if (existing) {
+        return existing;
+      }
+
+      let randomnessId = input.randomnessId;
+      if (randomnessId) {
+        const [randomness] = await transaction
+          .select()
+          .from(schema.randomnessRecords)
+          .where(eq(schema.randomnessRecords.randomnessId, randomnessId))
+          .for("update")
+          .limit(1);
+        if (
+          !randomness ||
+          randomness.eventId !== input.eventId ||
+          randomness.round !== input.randomnessRound ||
+          !input.randomnessValue
+        ) {
+          throw new Error("RANDOMNESS_RECORD_MISMATCH");
+        }
+        if (randomness.value && randomness.value !== input.randomnessValue) {
+          throw new Error("RANDOMNESS_VALUE_IMMUTABLE");
+        }
+        await transaction
+          .update(schema.randomnessRecords)
+          .set({
+            value: randomness.value ?? input.randomnessValue,
+            receivedAt: randomness.receivedAt ?? input.determinedAt,
+            status: "available",
+          })
+          .where(eq(schema.randomnessRecords.randomnessId, randomnessId));
+      } else {
+        const [randomness] = await transaction
+          .insert(schema.randomnessRecords)
+          .values({
+            eventId: input.eventId,
+            required: false,
+            status: "not_required",
+          })
+          .onConflictDoNothing({ target: schema.randomnessRecords.eventId })
+          .returning();
+        if (randomness) {
+          randomnessId = randomness.randomnessId;
+        } else {
+          const [existingRandomness] = await transaction
+            .select()
+            .from(schema.randomnessRecords)
+            .where(eq(schema.randomnessRecords.eventId, input.eventId))
+            .limit(1);
+          randomnessId = existingRandomness?.randomnessId;
+        }
+      }
+
+      const [result] = await transaction
+        .insert(schema.winnerResults)
+        .values({
+          eventId: input.eventId,
+          snapshotId: input.snapshotId,
+          randomnessId,
+          outcome: input.outcome,
+          winnerCount: input.winners.length,
+          determinedAt: input.determinedAt,
+        })
+        .returning();
+      if (!result) {
+        throw new Error("Winner result insert returned no row.");
+      }
+      if (input.winners.length > 0) {
+        await transaction.insert(schema.winners).values(
+          input.winners.map((winner) => ({
+            ...winner,
+            resultId: result.resultId,
+          })),
+        );
+      }
+      await transaction
+        .update(schema.publicGiveaways)
+        .set({
+          state: "drawn",
+          failureCode: null,
+          updatedAt: input.determinedAt,
+        })
+        .where(eq(schema.publicGiveaways.eventId, input.eventId));
+      await transaction
+        .insert(schema.durableTasks)
+        .values({
+          taskType: "publish_result_notification",
+          idempotencyKey: `publish_result_notification:${input.eventId}`,
+          payload: { eventId: input.eventId },
+          runAt: input.determinedAt,
+        })
+        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+      return result;
+    });
+  }
+
+  async markResultPublication(
+    eventId: string,
+    publicationId: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    return this.database.transaction(async (transaction) => {
+      const [event] = await transaction
+        .update(schema.publicGiveaways)
+        .set({
+          state: "result_published",
+          resultPublicationId: publicationId,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.publicGiveaways.eventId, eventId),
+            eq(schema.publicGiveaways.state, "drawn"),
+          ),
+        )
+        .returning({ eventId: schema.publicGiveaways.eventId });
+      if (event) {
+        await transaction
+          .update(schema.eventAuthorizations)
+          .set({ revokedAt: now })
+          .where(eq(schema.eventAuthorizations.eventId, eventId));
+      }
+      return event !== undefined;
+    });
   }
 
   async createWinnerResult(input: {
@@ -434,6 +1024,17 @@ export class PublicGiveawayRepository {
       throw new Error("Publication conflict returned no existing row.");
     }
     return existing;
+  }
+
+  async findPublication(
+    publicationId: string,
+  ): Promise<BotPublicationRecord | null> {
+    const [publication] = await this.database
+      .select()
+      .from(schema.botPublications)
+      .where(eq(schema.botPublications.publicationId, publicationId))
+      .limit(1);
+    return publication ?? null;
   }
 
   async markPublicationPublished(input: {
@@ -569,4 +1170,15 @@ export class PublicGiveawayRepository {
       })
       .where(eq(schema.durableTasks.taskId, taskId));
   }
+}
+
+async function countCandidateObservations(
+  database: PublicGiveawayDatabase,
+  snapshotId: string,
+): Promise<number> {
+  const [row] = await database
+    .select({ value: count() })
+    .from(schema.candidateObservations)
+    .where(eq(schema.candidateObservations.snapshotId, snapshotId));
+  return row?.value ?? 0;
 }

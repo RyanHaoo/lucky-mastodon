@@ -401,6 +401,11 @@ describe("durable task polling", () => {
         process_mention_notification: vi.fn(),
         publish_creation_link: publishCreationLink,
         publish_event_notification: vi.fn(),
+        close_public_giveaway: vi.fn(),
+        freeze_favorite_candidates: vi.fn(),
+        finalize_public_giveaway_snapshot: vi.fn(),
+        wait_public_randomness: vi.fn(),
+        publish_result_notification: vi.fn(),
       },
     });
 
@@ -436,6 +441,11 @@ describe("durable task polling", () => {
         process_mention_notification: vi.fn(),
         publish_creation_link: vi.fn(),
         publish_event_notification: vi.fn(),
+        close_public_giveaway: vi.fn(),
+        freeze_favorite_candidates: vi.fn(),
+        finalize_public_giveaway_snapshot: vi.fn(),
+        wait_public_randomness: vi.fn(),
+        publish_result_notification: vi.fn(),
       },
     });
 

@@ -15,6 +15,7 @@
     "@lucky-mastodon/domain": "0.1.0",
     "@lucky-mastodon/i18n": "0.1.0",
     "@lucky-mastodon/mastodon": "0.1.0",
+    "drand-client": "^1.4.2",
     "express": "^5.2.1",
     "masto": "^7.12.0"
   },

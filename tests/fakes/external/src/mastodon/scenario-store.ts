@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 export const mastodonScenarioNames = [
   "supported-public",
   "supported-unlisted",
+  "candidate-zero",
+  "candidate-within-winner-count",
+  "candidate-requires-randomness",
+  "favorite-collection-failure",
+  "publication-failure",
   "private-unsupported",
   "direct-unsupported",
   "remote-organizer-unsupported",
@@ -111,6 +116,7 @@ export interface CapturedMastodonPublication {
 export interface MastodonScenarioSnapshot {
   scenario: MastodonScenarioName;
   notificationEmissions: number;
+  publicationAttempts: number;
   publications: readonly CapturedMastodonPublication[];
 }
 
@@ -215,6 +221,7 @@ export class MastodonScenarioStore {
   private pendingAuthorization: PendingAuthorization | undefined;
   private readonly notificationListeners = new Set<() => number>();
   private notificationEmissions = 0;
+  private publicationAttempts = 0;
 
   reset(scenario: MastodonScenarioName = "supported-public"): void {
     this.scenario = scenario;
@@ -222,18 +229,32 @@ export class MastodonScenarioStore {
     this.publicationsByIdempotencyKey.clear();
     this.pendingAuthorization = undefined;
     this.notificationEmissions = 0;
+    this.publicationAttempts = 0;
   }
 
   snapshot(): MastodonScenarioSnapshot {
     return {
       scenario: this.scenario,
       notificationEmissions: this.notificationEmissions,
+      publicationAttempts: this.publicationAttempts,
       publications: structuredClone(this.publications),
     };
   }
 
   isExternalFailure(): boolean {
     return this.scenario === "external-failure";
+  }
+
+  shouldFailFavoriteCollection(): boolean {
+    return (
+      this.scenario === "favorite-collection-failure" ||
+      this.isExternalFailure()
+    );
+  }
+
+  shouldFailPublication(): boolean {
+    this.publicationAttempts += 1;
+    return this.scenario === "publication-failure" || this.isExternalFailure();
   }
 
   isBotToken(token: string | undefined): boolean {
@@ -446,18 +467,31 @@ export class MastodonScenarioStore {
     origin: string,
   ): { accounts: readonly MastodonAccountFixture[]; nextCursor?: string } {
     const accounts = this.getFavouriteAccounts(origin);
+    if (accounts.length === 0) {
+      return { accounts: [] };
+    }
+
     if (cursor === "favorite-page-2") {
-      return { accounts: [accounts[1], accounts[2]] };
+      return { accounts: accounts.slice(1) };
+    }
+
+    if (accounts.length === 1) {
+      return { accounts };
     }
 
     return {
-      accounts: [accounts[0], accounts[1]],
+      accounts: accounts.slice(0, 2),
       nextCursor: "favorite-page-2",
     };
   }
 
   getBlockedAccounts(origin: string): readonly MastodonAccountFixture[] {
-    return [this.getFavouriteAccounts(origin)[1]];
+    if (this.scenario !== "candidate-requires-randomness") {
+      return [];
+    }
+
+    const blockedAccount = this.getFavouriteAccounts(origin)[1];
+    return blockedAccount ? [blockedAccount] : [];
   }
 
   private getVisibility(): MastodonVisibility {
@@ -476,11 +510,32 @@ export class MastodonScenarioStore {
   private getFavouriteAccounts(
     origin: string,
   ): readonly MastodonAccountFixture[] {
-    return [
+    if (this.scenario === "candidate-zero") {
+      return [];
+    }
+
+    const accounts = [
       createAccount("2100", "participant_one", "participant_one", origin),
       createAccount("2101", "participant_two", "participant_two", origin),
-      createAccount("2102", "participant_three", "participant_three", origin),
     ];
+
+    if (
+      this.scenario === "candidate-requires-randomness" ||
+      this.scenario === "supported-public" ||
+      this.scenario === "supported-unlisted"
+    ) {
+      accounts.push(
+        createAccount("2102", "participant_three", "participant_three", origin),
+      );
+    }
+
+    if (this.scenario === "candidate-requires-randomness") {
+      accounts.push(
+        createAccount("2103", "participant_four", "participant_four", origin),
+      );
+    }
+
+    return accounts;
   }
 
   private isValidCodeVerifier(

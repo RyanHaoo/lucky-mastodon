@@ -7,6 +7,7 @@ services:
     environment:
       MASTODON_ORIGIN: http://external-fakes:4000
       PUBLIC_RANDOMNESS_ORIGIN: http://external-fakes:4000/randomness
+      PUBLIC_RANDOMNESS_VERIFY: "false"
 
   external-fakes:
     image: ${IMAGE_PREFIX:-lucky-mastodon}-external-fakes:${APP_VERSION:-local}

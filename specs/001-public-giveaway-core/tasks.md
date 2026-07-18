@@ -92,20 +92,20 @@
 
 ### Tests for User Story 1 - Freeze and Result
 
-- [ ] T026 [P] [US1] Add domain unit tests for zero-candidate, everyone-wins, greater-than-winner, candidate-limit, blocked-account exclusion, snapshot immutability, randomness-required, and no-redraw cases in `packages/domain/src/public-giveaway-result.unit.test.ts`
-- [ ] T027 [P] [US1] Add Worker unit tests for `close_public_giveaway`, `freeze_favorite_candidates`, `wait_public_randomness`, `publish_result_notification` preserving target visibility, and representative post-creation external-service failure-to-`failed` behavior with a structured `failureCode` in `apps/worker/src/tasks/public-giveaway-result.unit.test.ts`
-- [ ] T028 [P] [US1] Add PostgreSQL integration tests for freeze resume cursors, candidate uniqueness, blocked-account exclusion persistence, randomness immutability, result uniqueness, and event `failed` state with structured `failureCode` persistence in `packages/db/test/public-giveaway-result.integration.test.ts`
-- [ ] T029 [P] [US1] Add fake-service tests for favorite pagination, organizer block data, candidate-count scenarios, drand-compatible round locking/value retrieval, publication failure, and one representative post-creation external failure scenario in `tests/fakes/external/src/randomness/public-giveaway-core.unit.test.ts` and `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts`
+- [X] T026 [P] [US1] Add domain unit tests for zero-candidate, everyone-wins, greater-than-winner, candidate-limit, blocked-account exclusion, snapshot immutability, randomness-required, and no-redraw cases in `packages/domain/src/public-giveaway-result.unit.test.ts`
+- [X] T027 [P] [US1] Add Worker unit tests for `close_public_giveaway`, `freeze_favorite_candidates`, `wait_public_randomness`, `publish_result_notification` preserving target visibility, and representative post-creation external-service failure-to-`failed` behavior with a structured `failureCode` in `apps/worker/src/tasks/public-giveaway-result.unit.test.ts`
+- [X] T028 [P] [US1] Add PostgreSQL integration tests for freeze resume cursors, candidate uniqueness, blocked-account exclusion persistence, randomness immutability, result uniqueness, and event `failed` state with structured `failureCode` persistence in `packages/db/test/public-giveaway-result.integration.test.ts`
+- [X] T029 [P] [US1] Add fake-service tests for favorite pagination, organizer block data, candidate-count scenarios, drand-compatible round locking/value retrieval, publication failure, and one representative post-creation external failure scenario in `tests/fakes/external/src/randomness/public-giveaway-core.unit.test.ts` and `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts`
 
 ### Implementation for User Story 1 - Freeze and Result
 
-- [ ] T030 [US1] Implement favorite collection, block exclusion policy, candidate snapshot construction, canonical candidate ordering, digest calculation, application-version draw rule labeling, candidate-count handling, and result determination in `packages/domain/src/public-giveaway-core.ts`
-- [ ] T031 [US1] Implement repository operations for resumable freeze pages, immutable candidates, snapshot digest storage, randomness records, result records, winner rows, and atomic event `failed` state with structured `failureCode` persistence in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T032 [US1] Implement Mastodon REST adapter contracts for target-post read, favorite pagination, organizer block reads, and status publication in `packages/mastodon/src/public-giveaway-core.ts`
-- [ ] T033 [US1] Implement drand-compatible randomness boundary in `apps/worker/src/randomness/`, add `drand-client` to `apps/worker/package.json` and `package-lock.json` if needed for verification/failover, and implement deterministic fake randomness endpoints in `tests/fakes/external/src/randomness/`
-- [ ] T034 [US1] Implement Worker deadline, freeze, randomness, result publication matching target visibility, and post-creation external-failure-to-`failed` task handling with structured `failureCode` in `apps/worker/src/tasks/`
-- [ ] T035 [US1] Add localized result, no-winner, everyone-wins, and structured event-failure Bot messages in `packages/i18n/messages/zh-CN/worker.json`
-- [ ] T036 [US1] Run Block 3 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 3 files
+- [X] T030 [US1] Implement favorite collection, block exclusion policy, candidate snapshot construction, canonical candidate ordering, digest calculation, application-version draw rule labeling, candidate-count handling, and result determination in `packages/domain/src/public-giveaway-core.ts`
+- [X] T031 [US1] Implement repository operations for resumable freeze pages, immutable candidates, snapshot digest storage, randomness records, result records, winner rows, and atomic event `failed` state with structured `failureCode` persistence in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T032 [US1] Implement Mastodon REST adapter contracts for target-post read, favorite pagination, organizer block reads, and status publication in `packages/mastodon/src/public-giveaway-core.ts`
+- [X] T033 [US1] Implement drand-compatible randomness boundary in `apps/worker/src/randomness/`, add `drand-client` to `apps/worker/package.json` and `package-lock.json` if needed for verification/failover, and implement deterministic fake randomness endpoints in `tests/fakes/external/src/randomness/`
+- [X] T034 [US1] Implement Worker deadline, freeze, randomness, result publication matching target visibility, and post-creation external-failure-to-`failed` task handling with structured `failureCode` in `apps/worker/src/tasks/`
+- [X] T035 [US1] Add localized result, no-winner, everyone-wins, and structured event-failure Bot messages in `packages/i18n/messages/zh-CN/worker.json`
+- [X] T036 [US1] Run Block 3 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 3 files
 
 ---
 

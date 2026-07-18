@@ -292,6 +292,44 @@ export const candidateSnapshots = pgTable("candidate_snapshots", {
   failureCode: text("failure_code"),
 });
 
+export const candidateObservations = pgTable(
+  "candidate_observations",
+  {
+    snapshotId: uuid("snapshot_id")
+      .notNull()
+      .references(() => candidateSnapshots.snapshotId, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.accountId),
+    observedAt: timestamp("observed_at", {
+      mode: "date",
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.snapshotId, table.accountId] })],
+);
+
+export const candidateExclusions = pgTable(
+  "candidate_exclusions",
+  {
+    snapshotId: uuid("snapshot_id")
+      .notNull()
+      .references(() => candidateSnapshots.snapshotId, { onDelete: "cascade" }),
+    mastodonAccountId: text("mastodon_account_id").notNull(),
+    observedAt: timestamp("observed_at", {
+      mode: "date",
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.snapshotId, table.mastodonAccountId] }),
+  ],
+);
+
 export const candidates = pgTable(
   "candidates",
   {

@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildCreationLinkPublicationRequest,
   buildEventPublicationRequest,
+  buildFavoriteAccountsPageRequest,
+  buildOrganizerBlocksPageRequest,
   buildPublicationIdempotencyKey,
   buildResultPublicationRequest,
+  buildTargetStatusReadRequest,
   classifyMastodonError,
   classifyMastodonOAuthAuthorization,
   classifyPublicGiveawayMention,
@@ -12,8 +15,11 @@ import {
   MASTODON_MENTION_CLASSIFICATION_CODES,
   MASTODON_OAUTH_ERROR_CODES,
   normalizeMastodonAccount,
+  normalizeMastodonAccountPage,
   normalizeMastodonMentionNotification,
+  normalizeMastodonPublicationResult,
   normalizeMastodonStatus,
+  normalizeTargetStatusReadResult,
 } from "./index.js";
 
 const instanceOrigin = "https://social.example";
@@ -360,6 +366,151 @@ describe("Mastodon publication requests", () => {
         message: "Event details",
       }),
     ).toThrowError("Target visibility must be public or unlisted");
+  });
+});
+
+describe("public giveaway Mastodon REST read contracts", () => {
+  it("builds a target-status request with a normalized identifier", () => {
+    expect(buildTargetStatusReadRequest(" status-1 ")).toEqual({
+      targetStatusId: "status-1",
+    });
+  });
+
+  it("builds resumable favorite and organizer-block page requests", () => {
+    expect(
+      buildFavoriteAccountsPageRequest({
+        targetStatusId: "status-1",
+        cursor: " favorite-page-2 ",
+      }),
+    ).toEqual({
+      targetStatusId: "status-1",
+      cursor: "favorite-page-2",
+      limit: 80,
+    });
+    expect(buildOrganizerBlocksPageRequest({ cursor: " ", limit: 40 })).toEqual(
+      { cursor: null, limit: 40 },
+    );
+  });
+
+  it("rejects invalid page limits before reaching a transport adapter", () => {
+    expect(() =>
+      buildFavoriteAccountsPageRequest({
+        targetStatusId: "status-1",
+        limit: 0,
+      }),
+    ).toThrowError("Page limit must be an integer between 1 and 80");
+    expect(() => buildOrganizerBlocksPageRequest({ limit: 81 })).toThrowError(
+      "Page limit must be an integer between 1 and 80",
+    );
+  });
+
+  it("normalizes target reads and account pages into immutable owned shapes", () => {
+    const target = normalizeTargetStatusReadResult(
+      createStatus("unlisted"),
+      instanceOrigin,
+    );
+    const page = normalizeMastodonAccountPage(
+      {
+        accounts: [
+          organizerAccount,
+          {
+            id: "remote-1",
+            username: "remote",
+            acct: "remote@elsewhere.example",
+            display_name: "Remote",
+          },
+        ],
+        nextCursor: " account-page-2 ",
+      },
+      instanceOrigin,
+    );
+
+    expect(target).toMatchObject({
+      mastodonStatusId: "status-1",
+      visibility: "unlisted",
+      author: { mastodonAccountId: "organizer-1" },
+    });
+    expect(page).toEqual({
+      accounts: [
+        {
+          mastodonAccountId: "organizer-1",
+          instanceOrigin,
+          username: "organizer",
+          acct: "organizer",
+          displayName: "Organizer",
+          url: "https://social.example/@organizer",
+        },
+        {
+          mastodonAccountId: "remote-1",
+          instanceOrigin: "https://elsewhere.example",
+          username: "remote",
+          acct: "remote@elsewhere.example",
+          displayName: "Remote",
+          url: null,
+        },
+      ],
+      nextCursor: "account-page-2",
+    });
+    expect(Object.isFrozen(target)).toBe(true);
+    expect(Object.isFrozen(page)).toBe(true);
+    expect(Object.isFrozen(page.accounts)).toBe(true);
+  });
+
+  it("normalizes absent or blank next cursors to the terminal page", () => {
+    expect(
+      normalizeMastodonAccountPage(
+        { accounts: [], nextCursor: " " },
+        instanceOrigin,
+      ),
+    ).toEqual({ accounts: [], nextCursor: null });
+  });
+});
+
+describe("Mastodon publication result normalization", () => {
+  it.each(["public", "unlisted"] as const)(
+    "accepts a published result with preserved %s visibility",
+    (targetVisibility) => {
+      const request = buildResultPublicationRequest({
+        eventId: "event-1",
+        eventNotificationStatusId: "event-status-1",
+        targetVisibility,
+        message: "Result details",
+      });
+
+      expect(
+        normalizeMastodonPublicationResult(
+          {
+            id: "result-status-1",
+            uri: "https://social.example/users/lucky/statuses/result-status-1",
+            url: "https://social.example/@lucky/result-status-1",
+            visibility: targetVisibility,
+          },
+          request,
+        ),
+      ).toEqual({
+        statusId: "result-status-1",
+        uri: "https://social.example/users/lucky/statuses/result-status-1",
+        url: "https://social.example/@lucky/result-status-1",
+        visibility: targetVisibility,
+        idempotencyKey: request.idempotencyKey,
+      });
+    },
+  );
+
+  it("rejects publication responses that do not preserve requested visibility", () => {
+    const request = buildResultPublicationRequest({
+      eventId: "event-1",
+      eventNotificationStatusId: "event-status-1",
+      targetVisibility: "unlisted",
+      message: "Result details",
+    });
+
+    expect(() =>
+      normalizeMastodonPublicationResult(
+        { id: "result-status-1", visibility: "public" },
+        request,
+      ),
+    ).toThrowError("Published status visibility does not match the request");
   });
 });
 

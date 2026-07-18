@@ -1,0 +1,658 @@
+import { createHash } from "node:crypto";
+import {
+  createPublicGiveawayCandidateSnapshot,
+  determinePublicGiveawayResult,
+  MAX_PUBLIC_GIVEAWAY_CANDIDATES,
+  PUBLIC_GIVEAWAY_RESULT_CODES,
+  type WinnerResultOutcome,
+} from "@lucky-mastodon/domain";
+import type { Locale } from "@lucky-mastodon/i18n";
+import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
+import {
+  buildResultPublicationRequest,
+  MASTODON_DEFAULT_PAGE_LIMIT,
+  type MastodonPublicationRequest,
+  type NormalizedMastodonAccountPage,
+  type NormalizedMastodonStatus,
+} from "@lucky-mastodon/mastodon";
+import type { MastodonPublicationResult } from "./public-giveaway-creation.js";
+
+interface EventReference {
+  readonly eventId: string;
+  readonly publicId?: string;
+  readonly targetPostId: string;
+  readonly organizerAccountId: string;
+  readonly winnerCount: number;
+  readonly state: string;
+  readonly latestEventPublicationId?: string | null;
+}
+
+interface TargetPostReference {
+  readonly targetPostId: string;
+  readonly mastodonStatusId?: string;
+  readonly authorAccountId?: string;
+  readonly visibility?: string;
+}
+
+interface AccountReference {
+  readonly accountId: string;
+  readonly instanceOrigin?: string;
+  readonly mastodonAccountId?: string;
+  readonly acct?: string;
+}
+
+interface SnapshotReference {
+  readonly snapshotId: string;
+  readonly status: string;
+  readonly collectionCursor: string | null;
+  readonly candidateCount?: number | null;
+  readonly snapshotDigest?: string | null;
+  readonly drawRuleVersion: string;
+}
+
+interface RandomnessReference {
+  readonly randomnessId: string;
+  readonly round: string | null;
+  readonly value: string | null;
+  readonly status: string;
+}
+
+interface ResultReference {
+  readonly resultId: string;
+  readonly outcome: WinnerResultOutcome;
+  readonly winnerCount: number;
+}
+
+interface WinnerReference {
+  readonly accountId: string;
+  readonly winnerPosition: number;
+}
+
+interface PublicationReference {
+  readonly publicationId: string;
+  readonly state: string;
+  readonly mastodonStatusId?: string | null;
+}
+
+export interface PublicGiveawayResultRepository {
+  findEvent(eventId: string): Promise<EventReference | null>;
+  findTargetPost(targetPostId: string): Promise<TargetPostReference | null>;
+  findAccount(accountId: string): Promise<AccountReference | null>;
+  findEventAuthorization(
+    eventId: string,
+  ): Promise<{ encryptedCredential: string } | null>;
+  findCandidateSnapshot(eventId: string): Promise<SnapshotReference | null>;
+  startCandidateFreeze(input: {
+    eventId: string;
+    drawRuleVersion: string;
+    initialCursor: string;
+    now: Date;
+  }): Promise<SnapshotReference>;
+  persistFreezePage(input: {
+    snapshotId: string;
+    expectedCursor: string;
+    nextCursor: string;
+    blockedMastodonAccountIds: string[];
+    candidateAccountIds: string[];
+    now: Date;
+  }): Promise<{ applied: boolean; observationCount: number }>;
+  listEligibleCandidateInputs(snapshotId: string): Promise<
+    {
+      accountId: string;
+      canonicalMaterial: string;
+    }[]
+  >;
+  completeCandidateSnapshot(input: {
+    eventId: string;
+    snapshotId: string;
+    expectedCursor: string;
+    candidates: {
+      accountId: string;
+      canonicalPosition: number;
+      canonicalMaterial: string;
+    }[];
+    snapshotDigest: string;
+    completedAt: Date;
+  }): Promise<SnapshotReference>;
+  failCandidateFreeze(input: {
+    eventId: string;
+    failureCode: string;
+    now?: Date;
+  }): Promise<unknown>;
+  failEvent(eventId: string, failureCode: string): Promise<unknown>;
+  upsertAccount(input: {
+    instanceOrigin: string;
+    mastodonAccountId: string;
+    acct: string;
+    url: string | null;
+    lastSeenAt: Date;
+  }): Promise<AccountReference>;
+  findRandomnessRecord(eventId: string): Promise<RandomnessReference | null>;
+  lockPublicRandomness(input: {
+    eventId: string;
+    provider: string;
+    round: string;
+    lockedAt: Date;
+    availableAt?: Date;
+  }): Promise<RandomnessReference>;
+  listCandidates(snapshotId: string): Promise<
+    {
+      accountId: string;
+      canonicalPosition: number;
+      canonicalMaterial: string;
+    }[]
+  >;
+  findWinnerResult(eventId: string): Promise<ResultReference | null>;
+  recordWinnerResult(input: {
+    eventId: string;
+    snapshotId: string;
+    randomnessId?: string;
+    randomnessRound?: string;
+    randomnessValue?: string;
+    outcome: WinnerResultOutcome;
+    winners: WinnerReference[];
+    determinedAt: Date;
+  }): Promise<ResultReference>;
+  listWinners(resultId: string): Promise<WinnerReference[]>;
+  createPublication(input: {
+    eventId: string;
+    kind: "result_notification";
+    visibility: "public" | "unlisted";
+    replyToStatusId: string;
+    messageKey: string;
+    idempotencyKey: string;
+  }): Promise<PublicationReference>;
+  findPublication(publicationId: string): Promise<PublicationReference | null>;
+  markPublicationPublished(input: {
+    publicationId: string;
+    mastodonStatusId: string;
+  }): Promise<unknown>;
+  markPublicationFailed(input: {
+    publicationId: string;
+    errorCode: string;
+  }): Promise<unknown>;
+  markResultPublication(
+    eventId: string,
+    publicationId: string,
+  ): Promise<unknown>;
+}
+
+export interface PublicGiveawayMastodonReader {
+  readTargetStatus(input: {
+    targetStatusId: string;
+  }): Promise<NormalizedMastodonStatus>;
+  listOrganizerBlocks(input: {
+    cursor: string | null;
+    limit: number;
+  }): Promise<NormalizedMastodonAccountPage>;
+  listFavoriteAccounts(input: {
+    targetStatusId: string;
+    cursor: string | null;
+    limit: number;
+  }): Promise<NormalizedMastodonAccountPage>;
+}
+
+export interface PublicRandomnessBoundary {
+  lockFutureRound(now: Date): Promise<{ round: string; availableAt: Date }>;
+  get(round: string): Promise<{ round: string; value: string }>;
+}
+
+export function createClosePublicGiveawayHandler(dependencies: {
+  repository: PublicGiveawayResultRepository;
+  applicationVersion: string;
+  clock?: () => Date;
+}) {
+  return async ({ eventId }: { eventId: string }) => {
+    const event = await dependencies.repository.findEvent(eventId);
+    if (!event || event.state !== "active") {
+      return;
+    }
+    await dependencies.repository.startCandidateFreeze({
+      eventId,
+      drawRuleVersion: dependencies.applicationVersion,
+      initialCursor: "blocks:",
+      now: dependencies.clock?.() ?? new Date(),
+    });
+  };
+}
+
+export function createFreezeFavoriteCandidatesHandler(dependencies: {
+  repository: PublicGiveawayResultRepository;
+  decryptCredential: (encryptedCredential: string) => string;
+  createReader: (accessToken: string) => PublicGiveawayMastodonReader;
+  clock?: () => Date;
+}) {
+  return async ({
+    eventId,
+    snapshotId,
+  }: {
+    eventId: string;
+    snapshotId: string;
+  }) => {
+    const now = dependencies.clock?.() ?? new Date();
+    const [event, snapshot, authorization] = await Promise.all([
+      dependencies.repository.findEvent(eventId),
+      dependencies.repository.findCandidateSnapshot(eventId),
+      dependencies.repository.findEventAuthorization(eventId),
+    ]);
+    if (
+      !event ||
+      event.state !== "freezing" ||
+      !snapshot ||
+      snapshot.snapshotId !== snapshotId ||
+      snapshot.status !== "collecting" ||
+      !snapshot.collectionCursor ||
+      !authorization
+    ) {
+      return;
+    }
+
+    const [targetPost, organizer] = await Promise.all([
+      dependencies.repository.findTargetPost(event.targetPostId),
+      dependencies.repository.findAccount(event.organizerAccountId),
+    ]);
+    if (!targetPost?.mastodonStatusId || !organizer?.mastodonAccountId) {
+      await dependencies.repository.failCandidateFreeze({
+        eventId,
+        failureCode: "freeze_context_missing",
+        now,
+      });
+      return;
+    }
+
+    const reader = dependencies.createReader(
+      dependencies.decryptCredential(authorization.encryptedCredential),
+    );
+    const cursor = parseCollectionCursor(snapshot.collectionCursor);
+    try {
+      if (cursor.phase === "blocks") {
+        if (cursor.cursor === null) {
+          const status = await reader.readTargetStatus({
+            targetStatusId: targetPost.mastodonStatusId,
+          });
+          if (
+            status.mastodonStatusId !== targetPost.mastodonStatusId ||
+            status.author.mastodonAccountId !== organizer.mastodonAccountId
+          ) {
+            await dependencies.repository.failCandidateFreeze({
+              eventId,
+              failureCode: "target_post_access_failed",
+              now,
+            });
+            return;
+          }
+        }
+        const page = await reader.listOrganizerBlocks({
+          cursor: cursor.cursor,
+          limit: MASTODON_DEFAULT_PAGE_LIMIT,
+        });
+        await dependencies.repository.persistFreezePage({
+          snapshotId,
+          expectedCursor: snapshot.collectionCursor,
+          nextCursor: page.nextCursor
+            ? encodeCollectionCursor("blocks", page.nextCursor)
+            : encodeCollectionCursor("favorites", null),
+          blockedMastodonAccountIds: page.accounts.map(
+            (account) => account.mastodonAccountId,
+          ),
+          candidateAccountIds: [],
+          now,
+        });
+        return;
+      }
+
+      const page = await reader.listFavoriteAccounts({
+        targetStatusId: targetPost.mastodonStatusId,
+        cursor: cursor.cursor,
+        limit: MASTODON_DEFAULT_PAGE_LIMIT,
+      });
+      const accounts = await Promise.all(
+        page.accounts.map((account) =>
+          dependencies.repository.upsertAccount({
+            instanceOrigin: account.instanceOrigin,
+            mastodonAccountId: account.mastodonAccountId,
+            acct: account.acct,
+            url: account.url,
+            lastSeenAt: now,
+          }),
+        ),
+      );
+      const persisted = await dependencies.repository.persistFreezePage({
+        snapshotId,
+        expectedCursor: snapshot.collectionCursor,
+        nextCursor: page.nextCursor
+          ? encodeCollectionCursor("favorites", page.nextCursor)
+          : "ready",
+        blockedMastodonAccountIds: [],
+        candidateAccountIds: accounts.map((account) => account.accountId),
+        now,
+      });
+      if (persisted.observationCount > MAX_PUBLIC_GIVEAWAY_CANDIDATES) {
+        await dependencies.repository.failCandidateFreeze({
+          eventId,
+          failureCode: PUBLIC_GIVEAWAY_RESULT_CODES.candidateLimitExceeded,
+          now,
+        });
+      }
+    } catch {
+      await dependencies.repository.failCandidateFreeze({
+        eventId,
+        failureCode:
+          cursor.phase === "blocks"
+            ? "block_exclusion_failed"
+            : "favorite_collection_failed",
+        now,
+      });
+    }
+  };
+}
+
+export function createFinalizePublicGiveawaySnapshotHandler(dependencies: {
+  repository: PublicGiveawayResultRepository;
+  randomness: PublicRandomnessBoundary;
+  applicationVersion: string;
+  clock?: () => Date;
+}) {
+  return async ({
+    eventId,
+    snapshotId,
+  }: {
+    eventId: string;
+    snapshotId: string;
+  }) => {
+    const now = dependencies.clock?.() ?? new Date();
+    const [event, storedSnapshot, candidateInputs] = await Promise.all([
+      dependencies.repository.findEvent(eventId),
+      dependencies.repository.findCandidateSnapshot(eventId),
+      dependencies.repository.listEligibleCandidateInputs(snapshotId),
+    ]);
+    if (
+      !event ||
+      event.state !== "freezing" ||
+      !storedSnapshot ||
+      storedSnapshot.snapshotId !== snapshotId
+    ) {
+      return;
+    }
+
+    const snapshotResult = createPublicGiveawayCandidateSnapshot({
+      favoriteCandidates: candidateInputs,
+      blockedAccountIds: [],
+      applicationVersion: dependencies.applicationVersion,
+      hash: sha256,
+    });
+    if (!snapshotResult.ok) {
+      await dependencies.repository.failCandidateFreeze({
+        eventId,
+        failureCode: snapshotResult.code,
+        now,
+      });
+      return;
+    }
+    const snapshot = snapshotResult.value;
+    await dependencies.repository.completeCandidateSnapshot({
+      eventId,
+      snapshotId,
+      expectedCursor: "ready",
+      candidates: snapshot.candidates.map((candidate) => ({ ...candidate })),
+      snapshotDigest: snapshot.snapshotDigest,
+      completedAt: now,
+    });
+
+    const decision = determinePublicGiveawayResult({
+      snapshot,
+      winnerCount: event.winnerCount,
+      hash: sha256,
+    });
+    if (!decision.ok) {
+      await dependencies.repository.failEvent(eventId, decision.code);
+      return;
+    }
+    if (decision.value.status === "determined") {
+      await dependencies.repository.recordWinnerResult({
+        eventId,
+        snapshotId,
+        outcome: decision.value.outcome,
+        winners: decision.value.winners.map((winner) => ({ ...winner })),
+        determinedAt: now,
+      });
+      return;
+    }
+
+    try {
+      const locked = await dependencies.randomness.lockFutureRound(now);
+      await dependencies.repository.lockPublicRandomness({
+        eventId,
+        provider: "drand",
+        round: locked.round,
+        lockedAt: now,
+        availableAt: locked.availableAt,
+      });
+    } catch {
+      await dependencies.repository.failEvent(
+        eventId,
+        "public_randomness_failed",
+      );
+    }
+  };
+}
+
+export function createWaitPublicRandomnessHandler(dependencies: {
+  repository: PublicGiveawayResultRepository;
+  randomness: PublicRandomnessBoundary;
+  clock?: () => Date;
+}) {
+  return async ({ eventId }: { eventId: string }) => {
+    const now = dependencies.clock?.() ?? new Date();
+    const [event, snapshot, randomness, existingResult] = await Promise.all([
+      dependencies.repository.findEvent(eventId),
+      dependencies.repository.findCandidateSnapshot(eventId),
+      dependencies.repository.findRandomnessRecord(eventId),
+      dependencies.repository.findWinnerResult(eventId),
+    ]);
+    if (
+      existingResult ||
+      event?.state === "drawn" ||
+      event?.state === "result_published"
+    ) {
+      return;
+    }
+    if (
+      !event ||
+      event.state !== "awaiting_randomness" ||
+      !snapshot ||
+      snapshot.status !== "complete" ||
+      !snapshot.snapshotDigest ||
+      snapshot.candidateCount === null ||
+      snapshot.candidateCount === undefined ||
+      !randomness?.round
+    ) {
+      return;
+    }
+
+    try {
+      const beacon = await dependencies.randomness.get(randomness.round);
+      if (beacon.round !== randomness.round) {
+        throw new Error("Randomness round mismatch");
+      }
+      const candidates = await dependencies.repository.listCandidates(
+        snapshot.snapshotId,
+      );
+      const decision = determinePublicGiveawayResult({
+        snapshot: {
+          candidates,
+          candidateCount: snapshot.candidateCount,
+          snapshotMaterial: "",
+          snapshotDigest: snapshot.snapshotDigest,
+          drawRuleVersion: snapshot.drawRuleVersion,
+        },
+        winnerCount: event.winnerCount,
+        randomnessValue: beacon.value,
+        hash: sha256,
+      });
+      if (!decision.ok || decision.value.status !== "determined") {
+        throw new Error("Winner determination failed");
+      }
+      await dependencies.repository.recordWinnerResult({
+        eventId,
+        snapshotId: snapshot.snapshotId,
+        randomnessId: randomness.randomnessId,
+        randomnessRound: randomness.round,
+        randomnessValue: beacon.value,
+        outcome: decision.value.outcome,
+        winners: decision.value.winners.map((winner) => ({ ...winner })),
+        determinedAt: now,
+      });
+    } catch {
+      await dependencies.repository.failEvent(
+        eventId,
+        "public_randomness_failed",
+      );
+    }
+  };
+}
+
+export function createPublishResultNotificationHandler(dependencies: {
+  repository: PublicGiveawayResultRepository;
+  publish: (
+    request: MastodonPublicationRequest,
+  ) => Promise<MastodonPublicationResult>;
+  publicWebOrigin: string;
+  locale: Locale;
+}) {
+  return async ({ eventId }: { eventId: string }) => {
+    const [event, result] = await Promise.all([
+      dependencies.repository.findEvent(eventId),
+      dependencies.repository.findWinnerResult(eventId),
+    ]);
+    if (!event || !result || event.state === "failed") {
+      return;
+    }
+    if (event.state === "result_published") {
+      return;
+    }
+    const [targetPost, eventPublication, winners, organizer] =
+      await Promise.all([
+        dependencies.repository.findTargetPost(event.targetPostId),
+        event.latestEventPublicationId
+          ? dependencies.repository.findPublication(
+              event.latestEventPublicationId,
+            )
+          : Promise.resolve(null),
+        dependencies.repository.listWinners(result.resultId),
+        dependencies.repository.findAccount(event.organizerAccountId),
+      ]);
+    if (
+      (targetPost?.visibility !== "public" &&
+        targetPost?.visibility !== "unlisted") ||
+      !eventPublication?.mastodonStatusId ||
+      !organizer?.acct
+    ) {
+      await dependencies.repository.failEvent(
+        eventId,
+        "result_publication_context_missing",
+      );
+      return;
+    }
+
+    const winnerAccounts = await Promise.all(
+      winners.map((winner) =>
+        dependencies.repository.findAccount(winner.accountId),
+      ),
+    );
+    const mentions = [organizer, ...winnerAccounts]
+      .flatMap((account) =>
+        account?.acct ? [`@${account.acct.replace(/^@+/, "")}`] : [],
+      )
+      .join(" ");
+    const detailsUrl = createPublicUrl(dependencies.publicWebOrigin, [
+      dependencies.locale,
+      "giveaways",
+      event.publicId ?? eventId,
+    ]);
+    const messageKey =
+      result.outcome === "no_winner"
+        ? "resultNoWinner"
+        : result.outcome === "everyone_wins"
+          ? "resultEveryoneWins"
+          : "resultSelectedWinners";
+    const message = formatPublicGiveawayWorkerMessage(
+      dependencies.locale,
+      messageKey,
+      { mentions, detailsUrl },
+    );
+    const request = buildResultPublicationRequest({
+      eventId,
+      eventNotificationStatusId: eventPublication.mastodonStatusId,
+      targetVisibility: targetPost.visibility,
+      message,
+    });
+    const publication = await dependencies.repository.createPublication({
+      eventId,
+      kind: "result_notification",
+      visibility: targetPost.visibility,
+      replyToStatusId: eventPublication.mastodonStatusId,
+      messageKey: `PublicGiveaway.${messageKey}`,
+      idempotencyKey: request.idempotencyKey,
+    });
+    if (publication.state === "published") {
+      await dependencies.repository.markResultPublication(
+        eventId,
+        publication.publicationId,
+      );
+      return;
+    }
+
+    try {
+      const published = await dependencies.publish(request);
+      await dependencies.repository.markPublicationPublished({
+        publicationId: publication.publicationId,
+        mastodonStatusId: published.statusId,
+      });
+      await dependencies.repository.markResultPublication(
+        eventId,
+        publication.publicationId,
+      );
+    } catch (error) {
+      await dependencies.repository.markPublicationFailed({
+        publicationId: publication.publicationId,
+        errorCode: "mastodon_publication_failed",
+      });
+      await dependencies.repository.failEvent(
+        eventId,
+        "result_notification_publication_failed",
+      );
+      throw error;
+    }
+  };
+}
+
+function encodeCollectionCursor(
+  phase: "blocks" | "favorites",
+  cursor: string | null,
+): string {
+  return `${phase}:${cursor ?? ""}`;
+}
+
+function parseCollectionCursor(value: string): {
+  phase: "blocks" | "favorites";
+  cursor: string | null;
+} {
+  if (value.startsWith("blocks:")) {
+    return { phase: "blocks", cursor: value.slice(7) || null };
+  }
+  if (value.startsWith("favorites:")) {
+    return { phase: "favorites", cursor: value.slice(10) || null };
+  }
+  throw new Error("Invalid freeze cursor");
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function createPublicUrl(origin: string, segments: readonly string[]): string {
+  const url = new URL(origin);
+  url.pathname = segments.map(encodeURIComponent).join("/");
+  return url.toString();
+}

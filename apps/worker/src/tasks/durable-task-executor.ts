@@ -16,7 +16,7 @@ export interface DurableTaskStore {
   failTask(taskId: string, errorCode: string): Promise<void>;
 }
 
-export interface PublicGiveawayCreationTaskHandlers {
+export interface PublicGiveawayTaskHandlers {
   readonly process_mention_notification: (payload: {
     notificationId: string;
   }) => Promise<void>;
@@ -26,11 +26,28 @@ export interface PublicGiveawayCreationTaskHandlers {
   readonly publish_event_notification: (payload: {
     eventId: string;
   }) => Promise<void>;
+  readonly close_public_giveaway: (payload: {
+    eventId: string;
+  }) => Promise<void>;
+  readonly freeze_favorite_candidates: (payload: {
+    eventId: string;
+    snapshotId: string;
+  }) => Promise<void>;
+  readonly finalize_public_giveaway_snapshot: (payload: {
+    eventId: string;
+    snapshotId: string;
+  }) => Promise<void>;
+  readonly wait_public_randomness: (payload: {
+    eventId: string;
+  }) => Promise<void>;
+  readonly publish_result_notification: (payload: {
+    eventId: string;
+  }) => Promise<void>;
 }
 
 interface DurableTaskExecutorDependencies {
   readonly taskStore: DurableTaskStore;
-  readonly handlers: PublicGiveawayCreationTaskHandlers;
+  readonly handlers: PublicGiveawayTaskHandlers;
   readonly leaseOwner: string;
   readonly clock?: () => Date;
   readonly leaseDurationMs?: number;
@@ -99,7 +116,7 @@ export function createDurableTaskExecutor(
 
 async function dispatchTask(
   task: ClaimedTask,
-  handlers: PublicGiveawayCreationTaskHandlers,
+  handlers: PublicGiveawayTaskHandlers,
 ): Promise<void> {
   switch (task.taskType) {
     case "process_mention_notification":
@@ -112,6 +129,28 @@ async function dispatchTask(
       });
     case "publish_event_notification":
       return handlers.publish_event_notification({
+        eventId: requiredString(task.payload, "eventId"),
+      });
+    case "close_public_giveaway":
+      return handlers.close_public_giveaway({
+        eventId: requiredString(task.payload, "eventId"),
+      });
+    case "freeze_favorite_candidates":
+      return handlers.freeze_favorite_candidates({
+        eventId: requiredString(task.payload, "eventId"),
+        snapshotId: requiredString(task.payload, "snapshotId"),
+      });
+    case "finalize_public_giveaway_snapshot":
+      return handlers.finalize_public_giveaway_snapshot({
+        eventId: requiredString(task.payload, "eventId"),
+        snapshotId: requiredString(task.payload, "snapshotId"),
+      });
+    case "wait_public_randomness":
+      return handlers.wait_public_randomness({
+        eventId: requiredString(task.payload, "eventId"),
+      });
+    case "publish_result_notification":
+      return handlers.publish_result_notification({
         eventId: requiredString(task.payload, "eventId"),
       });
     default:

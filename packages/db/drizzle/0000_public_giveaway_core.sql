@@ -34,6 +34,20 @@ CREATE TABLE "bot_publications" (
 	CONSTRAINT "bot_publications_idempotency_key_unique" UNIQUE("idempotency_key")
 );
 --> statement-breakpoint
+CREATE TABLE "candidate_exclusions" (
+	"snapshot_id" uuid NOT NULL,
+	"mastodon_account_id" text NOT NULL,
+	"observed_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "candidate_exclusions_snapshot_id_mastodon_account_id_pk" PRIMARY KEY("snapshot_id","mastodon_account_id")
+);
+--> statement-breakpoint
+CREATE TABLE "candidate_observations" (
+	"snapshot_id" uuid NOT NULL,
+	"account_id" uuid NOT NULL,
+	"observed_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "candidate_observations_snapshot_id_account_id_pk" PRIMARY KEY("snapshot_id","account_id")
+);
+--> statement-breakpoint
 CREATE TABLE "candidate_snapshots" (
 	"snapshot_id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"event_id" uuid NOT NULL,
@@ -185,6 +199,9 @@ CREATE TABLE "winners" (
 --> statement-breakpoint
 ALTER TABLE "bot_publications" ADD CONSTRAINT "bot_publications_event_id_public_giveaways_event_id_fk" FOREIGN KEY ("event_id") REFERENCES "public"."public_giveaways"("event_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bot_publications" ADD CONSTRAINT "bot_publications_recipient_account_id_accounts_account_id_fk" FOREIGN KEY ("recipient_account_id") REFERENCES "public"."accounts"("account_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "candidate_exclusions" ADD CONSTRAINT "candidate_exclusions_snapshot_id_candidate_snapshots_snapshot_id_fk" FOREIGN KEY ("snapshot_id") REFERENCES "public"."candidate_snapshots"("snapshot_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "candidate_observations" ADD CONSTRAINT "candidate_observations_snapshot_id_candidate_snapshots_snapshot_id_fk" FOREIGN KEY ("snapshot_id") REFERENCES "public"."candidate_snapshots"("snapshot_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "candidate_observations" ADD CONSTRAINT "candidate_observations_account_id_accounts_account_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("account_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "candidate_snapshots" ADD CONSTRAINT "candidate_snapshots_event_id_public_giveaways_event_id_fk" FOREIGN KEY ("event_id") REFERENCES "public"."public_giveaways"("event_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "candidates" ADD CONSTRAINT "candidates_snapshot_id_candidate_snapshots_snapshot_id_fk" FOREIGN KEY ("snapshot_id") REFERENCES "public"."candidate_snapshots"("snapshot_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "candidates" ADD CONSTRAINT "candidates_account_id_accounts_account_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("account_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

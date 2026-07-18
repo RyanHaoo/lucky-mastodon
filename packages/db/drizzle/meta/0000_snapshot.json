@@ -1,5 +1,5 @@
 {
-  "id": "3816fe2e-4e01-4177-b68c-67fce3b8314e",
+  "id": "03ee8702-8979-42f4-b04b-b2bd9d5d9ad1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -219,6 +219,109 @@
           "columns": ["idempotency_key"]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.candidate_exclusions": {
+      "name": "candidate_exclusions",
+      "schema": "",
+      "columns": {
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mastodon_account_id": {
+          "name": "mastodon_account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "candidate_exclusions_snapshot_id_candidate_snapshots_snapshot_id_fk": {
+          "name": "candidate_exclusions_snapshot_id_candidate_snapshots_snapshot_id_fk",
+          "tableFrom": "candidate_exclusions",
+          "tableTo": "candidate_snapshots",
+          "columnsFrom": ["snapshot_id"],
+          "columnsTo": ["snapshot_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "candidate_exclusions_snapshot_id_mastodon_account_id_pk": {
+          "name": "candidate_exclusions_snapshot_id_mastodon_account_id_pk",
+          "columns": ["snapshot_id", "mastodon_account_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.candidate_observations": {
+      "name": "candidate_observations",
+      "schema": "",
+      "columns": {
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "candidate_observations_snapshot_id_candidate_snapshots_snapshot_id_fk": {
+          "name": "candidate_observations_snapshot_id_candidate_snapshots_snapshot_id_fk",
+          "tableFrom": "candidate_observations",
+          "tableTo": "candidate_snapshots",
+          "columnsFrom": ["snapshot_id"],
+          "columnsTo": ["snapshot_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "candidate_observations_account_id_accounts_account_id_fk": {
+          "name": "candidate_observations_account_id_accounts_account_id_fk",
+          "tableFrom": "candidate_observations",
+          "tableTo": "accounts",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["account_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "candidate_observations_snapshot_id_account_id_pk": {
+          "name": "candidate_observations_snapshot_id_account_id_pk",
+          "columns": ["snapshot_id", "account_id"]
+        }
+      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

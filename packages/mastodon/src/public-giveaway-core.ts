@@ -207,6 +207,69 @@ export interface ResultPublicationInput {
   readonly message: string;
 }
 
+export const MASTODON_DEFAULT_PAGE_LIMIT = 80;
+export const MASTODON_MAX_PAGE_LIMIT = 80;
+
+export interface MastodonTargetStatusReadRequest {
+  readonly targetStatusId: string;
+}
+
+export interface MastodonFavoriteAccountsPageRequest {
+  readonly targetStatusId: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+export interface MastodonOrganizerBlocksPageRequest {
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+export interface MastodonAccountPageDto {
+  readonly accounts: readonly MastodonAccountDto[];
+  readonly nextCursor?: string | null;
+}
+
+export interface NormalizedMastodonAccountPage {
+  readonly accounts: readonly NormalizedMastodonAccount[];
+  readonly nextCursor: string | null;
+}
+
+export interface MastodonPublishedStatusDto {
+  readonly id: string;
+  readonly uri?: string | null;
+  readonly url?: string | null;
+  readonly visibility: string;
+}
+
+export interface MastodonPublicationResult {
+  readonly statusId: string;
+  readonly uri: string | null;
+  readonly url: string | null;
+  readonly visibility: MastodonPublicationVisibility;
+  readonly idempotencyKey: string;
+}
+
+/**
+ * Authentication is scoped by the application when constructing an adapter.
+ * This keeps credentials and transport-specific client types outside the
+ * shared contract.
+ */
+export interface PublicGiveawayMastodonRestAdapter {
+  readTargetStatus(
+    request: MastodonTargetStatusReadRequest,
+  ): Promise<NormalizedMastodonStatus>;
+  listFavoriteAccounts(
+    request: MastodonFavoriteAccountsPageRequest,
+  ): Promise<NormalizedMastodonAccountPage>;
+  listOrganizerBlocks(
+    request: MastodonOrganizerBlocksPageRequest,
+  ): Promise<NormalizedMastodonAccountPage>;
+  publishStatus(
+    request: MastodonPublicationRequest,
+  ): Promise<MastodonPublicationResult>;
+}
+
 function requireNonEmpty(value: string, fieldName: string): string {
   const normalizedValue = value.trim();
 
@@ -249,6 +312,26 @@ function normalizeOptionalText(
 
   const normalizedValue = value.trim();
   return normalizedValue.length > 0 ? normalizedValue : null;
+}
+
+function normalizePageCursor(cursor: string | null | undefined): string | null {
+  return normalizeOptionalText(cursor);
+}
+
+function normalizePageLimit(limit: number | undefined): number {
+  const normalizedLimit = limit ?? MASTODON_DEFAULT_PAGE_LIMIT;
+
+  if (
+    !Number.isInteger(normalizedLimit) ||
+    normalizedLimit < 1 ||
+    normalizedLimit > MASTODON_MAX_PAGE_LIMIT
+  ) {
+    throw new RangeError(
+      `Page limit must be an integer between 1 and ${MASTODON_MAX_PAGE_LIMIT}`,
+    );
+  }
+
+  return normalizedLimit;
 }
 
 function accountInstanceOrigin(
@@ -314,6 +397,27 @@ export function normalizeMastodonStatus(
         normalizeMastodonMention(mention, sourceInstanceOrigin),
       ),
     ),
+  });
+}
+
+export function normalizeTargetStatusReadResult(
+  status: MastodonStatusDto,
+  sourceInstanceOrigin: string,
+): NormalizedMastodonStatus {
+  return normalizeMastodonStatus(status, sourceInstanceOrigin);
+}
+
+export function normalizeMastodonAccountPage(
+  page: MastodonAccountPageDto,
+  sourceInstanceOrigin: string,
+): NormalizedMastodonAccountPage {
+  return Object.freeze({
+    accounts: Object.freeze(
+      page.accounts.map((account) =>
+        normalizeMastodonAccount(account, sourceInstanceOrigin),
+      ),
+    ),
+    nextCursor: normalizePageCursor(page.nextCursor),
   });
 }
 
@@ -482,6 +586,35 @@ export function classifyMastodonOAuthAuthorization(
   };
 }
 
+export function buildTargetStatusReadRequest(
+  targetStatusId: string,
+): MastodonTargetStatusReadRequest {
+  return Object.freeze({
+    targetStatusId: requireNonEmpty(targetStatusId, "Target status id"),
+  });
+}
+
+export function buildFavoriteAccountsPageRequest(input: {
+  readonly targetStatusId: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}): MastodonFavoriteAccountsPageRequest {
+  return Object.freeze({
+    targetStatusId: requireNonEmpty(input.targetStatusId, "Target status id"),
+    cursor: normalizePageCursor(input.cursor),
+    limit: normalizePageLimit(input.limit),
+  });
+}
+
+export function buildOrganizerBlocksPageRequest(
+  input: { readonly cursor?: string | null; readonly limit?: number } = {},
+): MastodonOrganizerBlocksPageRequest {
+  return Object.freeze({
+    cursor: normalizePageCursor(input.cursor),
+    limit: normalizePageLimit(input.limit),
+  });
+}
+
 export function buildPublicationIdempotencyKey(
   kind: MastodonPublicationKind,
   logicalId: string,
@@ -569,6 +702,33 @@ export function buildResultPublicationRequest(
     idempotencyKey: buildPublicationIdempotencyKey(
       "result_notification",
       input.eventId,
+    ),
+  });
+}
+
+export function normalizeMastodonPublicationResult(
+  status: MastodonPublishedStatusDto,
+  request: MastodonPublicationRequest,
+): MastodonPublicationResult {
+  const visibility = requireNonEmpty(
+    status.visibility,
+    "Published status visibility",
+  ).toLowerCase();
+
+  if (visibility !== request.visibility) {
+    throw new TypeError(
+      "Published status visibility does not match the request",
+    );
+  }
+
+  return Object.freeze({
+    statusId: requireNonEmpty(status.id, "Published status id"),
+    uri: normalizeOptionalText(status.uri),
+    url: normalizeOptionalText(status.url),
+    visibility: visibility as MastodonPublicationVisibility,
+    idempotencyKey: requireNonEmpty(
+      request.idempotencyKey,
+      "Publication idempotency key",
     ),
   });
 }
