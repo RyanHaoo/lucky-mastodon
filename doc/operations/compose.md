@@ -146,9 +146,11 @@ work. Failure diagnostics are written to
 containers, networks, volume, environment file, and images from a finally path,
 including after interruption.
 
-Set `TEST_SCREENSHOTS=1` before invoking the system test to capture explicitly
-selected local screenshots under `artifacts/screenshots/`. Screenshots are
-inspection artifacts only and are not compared or uploaded.
+The system test captures explicit Playwright checkpoint screenshots as
+Playwright attachments by default. Playwright also captures failure screenshots
+by default. Set `TEST_SCREENSHOTS=0` before invoking the system test to disable
+both screenshot paths. Screenshots are inspection artifacts only and are not
+compared or uploaded.
 
 ## Image and Release Coupling
 

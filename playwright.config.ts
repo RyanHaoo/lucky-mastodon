@@ -4,6 +4,7 @@ import { defineConfig } from "@playwright/test";
 const artifactsDirectory = path.resolve(
   process.env.TEST_ARTIFACTS_DIR ?? "artifacts/playwright-local",
 );
+const captureScreenshots = process.env.TEST_SCREENSHOTS?.trim() !== "0";
 
 export default defineConfig({
   forbidOnly: true,
@@ -15,7 +16,7 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3000",
-    screenshot: "off",
+    screenshot: captureScreenshots ? "only-on-failure" : "off",
     trace: "retain-on-failure",
   },
   workers: 1,

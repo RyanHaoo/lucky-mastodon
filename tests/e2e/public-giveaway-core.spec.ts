@@ -1,6 +1,7 @@
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { expect, type Page, test } from "@playwright/test";
 import { Pool } from "pg";
+import { captureE2eScreenshot } from "./support/screenshots";
 
 const messages = getWebMessages("zh-CN").PublicGiveaway;
 const databaseUrl = requiredEnvironment("PLAYWRIGHT_DATABASE_URL");
@@ -11,7 +12,9 @@ test.afterAll(async () => {
   await pool.end();
 });
 
-test("completes the public favorite giveaway core path", async ({ page }) => {
+test("completes the public favorite giveaway core path", async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   const title = `Core path ${Date.now()}`;
 
@@ -43,10 +46,12 @@ test("completes the public favorite giveaway core path", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: messages.authorization.title }),
   ).toBeVisible();
+  await captureE2eScreenshot(page, testInfo, "authorization-page");
   await page.getByRole("link", { name: messages.authorization.cta }).click();
   await expect(
     page.getByRole("heading", { name: messages.confirmation.title }),
   ).toBeVisible();
+  await captureE2eScreenshot(page, testInfo, "confirmation-form");
 
   await page.getByLabel(messages.confirmation.fields.title).fill(title);
   await page
@@ -61,6 +66,7 @@ test("completes the public favorite giveaway core path", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText(
     messages.confirmation.success,
   );
+  await captureE2eScreenshot(page, testInfo, "confirmation-success");
 
   const event = await loadEventByTitle(title);
   const detailsPath = `/zh-CN/giveaways/${event.publicId}`;
@@ -75,6 +81,7 @@ test("completes the public favorite giveaway core path", async ({ page }) => {
   await expect(page.getByText("@participant_one", { exact: true })).toHaveCount(
     0,
   );
+  await captureE2eScreenshot(page, testInfo, "active-public-details");
 
   await advanceDeadlineAndCloseTask(event.eventId);
   await expect
@@ -150,6 +157,7 @@ test("completes the public favorite giveaway core path", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: messages.details.fields.resultPost }),
   ).toHaveAttribute("href", result.resultTootUrl);
+  await captureE2eScreenshot(page, testInfo, "final-completed-details");
 
   const finalMastodonState = await readMastodonState();
   const eventPublication = finalMastodonState.publications.find((publication) =>

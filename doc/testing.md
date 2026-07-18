@@ -211,16 +211,18 @@ project testing contract.
 ### Local Screenshots
 
 Screenshots are optional inspection artifacts, not assertions. They are captured
-only at explicitly selected visual-change checkpoints when a local flag enables
-them. They remain in a Git-ignored local artifact directory for human or agent
+at explicit E2E checkpoints by default and can be disabled for lean local or CI
+runs. They remain in a Git-ignored local artifact directory for human or agent
 review.
 
-GitHub Actions does not enable, retain, or upload screenshot generation. The
-test suite does not maintain image baselines, compare pixels, or snapshot DOM
-trees.
+GitHub Actions must set `TEST_SCREENSHOTS=0` when screenshot artifacts are not
+needed. The same setting disables explicit checkpoint screenshots and
+Playwright's automatic failure screenshots. The test suite does not maintain
+image baselines, compare pixels, or snapshot DOM trees.
 
-Set `TEST_SCREENSHOTS=1` for explicitly selected local checkpoints. Screenshots
-and all Playwright output remain under the Git-ignored `artifacts/` directory.
+Set `TEST_SCREENSHOTS=0` to disable screenshots. Explicit checkpoint
+screenshots are retained as Playwright attachments, and all Playwright output
+remains under the Git-ignored artifact directory.
 
 ## Mock and Fake Boundaries
 
