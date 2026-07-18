@@ -38,6 +38,114 @@ function createRepository(): PublicGiveawayResultRepository {
   };
 }
 
+function arrangeCollectingFreeze(
+  repository: PublicGiveawayResultRepository,
+  collectionCursor: string,
+) {
+  vi.mocked(repository.findEvent).mockResolvedValue({
+    eventId: "event-1",
+    state: "freezing",
+    winnerCount: 1,
+    targetPostId: "target-1",
+    organizerAccountId: "organizer-1",
+  });
+  vi.mocked(repository.findCandidateSnapshot).mockResolvedValue({
+    snapshotId: "snapshot-1",
+    status: "collecting",
+    collectionCursor,
+    drawRuleVersion: "0.1.0",
+  });
+  vi.mocked(repository.findEventAuthorization).mockResolvedValue({
+    encryptedCredential: "encrypted-token",
+  });
+  vi.mocked(repository.findTargetPost).mockResolvedValue({
+    targetPostId: "target-1",
+    mastodonStatusId: "status-1",
+    authorAccountId: "organizer-1",
+    visibility: "public",
+  });
+  vi.mocked(repository.findAccount).mockResolvedValue({
+    accountId: "organizer-1",
+    mastodonAccountId: "organizer-external",
+  });
+}
+
+function arrangeFinalization(
+  repository: PublicGiveawayResultRepository,
+  candidates: {
+    accountId: string;
+    canonicalMaterial: string;
+    displayAcct: string;
+  }[],
+  winnerCount: number,
+) {
+  vi.mocked(repository.findEvent).mockResolvedValue({
+    eventId: "event-1",
+    state: "freezing",
+    winnerCount,
+    targetPostId: "target-1",
+    organizerAccountId: "organizer-1",
+  });
+  vi.mocked(repository.findCandidateSnapshot).mockResolvedValue({
+    snapshotId: "snapshot-1",
+    status: "collecting",
+    collectionCursor: "ready",
+    drawRuleVersion: "0.1.0",
+  });
+  vi.mocked(repository.listEligibleCandidateInputs).mockResolvedValue(
+    candidates,
+  );
+  vi.mocked(repository.completeCandidateSnapshot).mockResolvedValue({
+    snapshotId: "snapshot-1",
+    status: "complete",
+    collectionCursor: null,
+    candidateCount: candidates.length,
+    snapshotDigest: "snapshot-digest",
+    drawRuleVersion: "0.1.0",
+  });
+}
+
+function arrangePublication(
+  repository: PublicGiveawayResultRepository,
+  outcome:
+    | "no_winner"
+    | "everyone_wins"
+    | "selected_winners" = "selected_winners",
+) {
+  vi.mocked(repository.findEvent).mockResolvedValue({
+    eventId: "event-1",
+    state: "drawn",
+    winnerCount: 1,
+    targetPostId: "target-1",
+    organizerAccountId: "organizer-1",
+    latestEventPublicationId: "event-publication-1",
+  });
+  vi.mocked(repository.findWinnerResult).mockResolvedValue({
+    resultId: "result-1",
+    outcome,
+    winnerCount: outcome === "no_winner" ? 0 : 1,
+  });
+  vi.mocked(repository.findTargetPost).mockResolvedValue({
+    targetPostId: "target-1",
+    mastodonStatusId: "status-1",
+    visibility: "public",
+  });
+  vi.mocked(repository.findPublication).mockResolvedValue({
+    publicationId: "event-publication-1",
+    mastodonStatusId: "event-status-1",
+    mastodonStatusUrl: "https://social.test/@bot/event-status-1",
+    state: "published",
+  });
+  vi.mocked(repository.listWinners).mockResolvedValue(
+    outcome === "no_winner"
+      ? []
+      : [{ accountId: "winner-1", winnerPosition: 1 }],
+  );
+  vi.mocked(repository.findAccount)
+    .mockResolvedValueOnce({ accountId: "organizer-1", acct: "@organizer" })
+    .mockResolvedValue({ accountId: "winner-1", acct: "winner" });
+}
+
 describe("close_public_giveaway", () => {
   it("starts one durable freeze pass at the deadline", async () => {
     const repository = createRepository();
@@ -62,6 +170,28 @@ describe("close_public_giveaway", () => {
       initialCursor: "blocks:",
       now,
     });
+  });
+
+  it("is idempotent when the event is missing or no longer active", async () => {
+    const repository = createRepository();
+    const handler = createClosePublicGiveawayHandler({
+      repository,
+      applicationVersion: "0.1.0",
+      clock: () => now,
+    });
+
+    vi.mocked(repository.findEvent).mockResolvedValueOnce(null);
+    await handler({ eventId: "missing-event" });
+    vi.mocked(repository.findEvent).mockResolvedValueOnce({
+      eventId: "event-1",
+      state: "freezing",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+    });
+    await handler({ eventId: "event-1" });
+
+    expect(repository.startCandidateFreeze).not.toHaveBeenCalled();
   });
 });
 
@@ -186,6 +316,196 @@ describe("freeze_favorite_candidates", () => {
     expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
       eventId: "event-1",
       failureCode: "favorite_collection_failed",
+      now,
+    });
+  });
+
+  it("returns without external work when the freeze task is stale", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "drawn",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+    });
+    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue(null);
+    vi.mocked(repository.findEventAuthorization).mockResolvedValue(null);
+    const createReader = vi.fn();
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn(),
+      createReader,
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(createReader).not.toHaveBeenCalled();
+    expect(repository.findTargetPost).not.toHaveBeenCalled();
+  });
+
+  it("fails the freeze when persisted target or organizer context is missing", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "blocks:");
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+    });
+    const createReader = vi.fn();
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn(),
+      createReader,
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: "freeze_context_missing",
+      now,
+    });
+    expect(createReader).not.toHaveBeenCalled();
+  });
+
+  it("continues paginated block collection without re-reading the target", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "blocks:block-cursor");
+    vi.mocked(repository.persistFreezePage).mockResolvedValue({
+      applied: true,
+      observationCount: 0,
+    });
+    const readTargetStatus = vi.fn();
+    const listOrganizerBlocks = vi.fn().mockResolvedValue({
+      accounts: [],
+      nextCursor: "next-block-cursor",
+    });
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn().mockReturnValue("token"),
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus,
+        listOrganizerBlocks,
+        listFavoriteAccounts: vi.fn(),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(readTargetStatus).not.toHaveBeenCalled();
+    expect(repository.persistFreezePage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedCursor: "blocks:block-cursor",
+        nextCursor: "blocks:next-block-cursor",
+      }),
+    );
+  });
+
+  it("rejects a target status that no longer belongs to the organizer", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "blocks:");
+    const listOrganizerBlocks = vi.fn();
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn().mockReturnValue("token"),
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn().mockResolvedValue({
+          mastodonStatusId: "status-1",
+          visibility: "public",
+          author: { mastodonAccountId: "different-organizer" },
+        }),
+        listOrganizerBlocks,
+        listFavoriteAccounts: vi.fn(),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: "target_post_access_failed",
+      now,
+    });
+    expect(listOrganizerBlocks).not.toHaveBeenCalled();
+  });
+
+  it("classifies block pagination failures separately", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "blocks:block-cursor");
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn().mockReturnValue("token"),
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn().mockRejectedValue(new Error("503")),
+        listFavoriteAccounts: vi.fn(),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: "block_exclusion_failed",
+      now,
+    });
+  });
+
+  it("persists favorite identities and blocks oversized snapshots", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "favorites:favorite-cursor");
+    vi.mocked(repository.upsertAccount).mockResolvedValue({
+      accountId: "candidate-1",
+    });
+    vi.mocked(repository.persistFreezePage).mockResolvedValue({
+      applied: true,
+      observationCount: 5_001,
+    });
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn().mockReturnValue("token"),
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn().mockResolvedValue({
+          accounts: [
+            {
+              mastodonAccountId: "candidate-external-1",
+              instanceOrigin: "https://remote.test",
+              acct: "candidate@remote.test",
+              username: "candidate",
+              displayName: "Candidate",
+              url: "https://remote.test/@candidate",
+            },
+          ],
+          nextCursor: "next-favorite-cursor",
+        }),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.upsertAccount).toHaveBeenCalledWith({
+      instanceOrigin: "https://remote.test",
+      mastodonAccountId: "candidate-external-1",
+      acct: "candidate@remote.test",
+      url: "https://remote.test/@candidate",
+      lastSeenAt: now,
+    });
+    expect(repository.persistFreezePage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nextCursor: "favorites:next-favorite-cursor",
+        candidateAccountIds: ["candidate-1"],
+      }),
+    );
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: "candidate_limit_exceeded",
       now,
     });
   });
@@ -325,6 +645,204 @@ describe("snapshot finalization and randomness", () => {
       }),
     );
   });
+
+  it.each([
+    { candidates: [], winnerCount: 1, outcome: "no_winner" },
+    {
+      candidates: [
+        {
+          accountId: "candidate-1",
+          canonicalMaterial: "origin\\n1",
+          displayAcct: "candidate@example.test",
+        },
+      ],
+      winnerCount: 2,
+      outcome: "everyone_wins",
+    },
+  ] as const)(
+    "records $outcome without requesting public randomness",
+    async ({ candidates, winnerCount, outcome }) => {
+      const repository = createRepository();
+      arrangeFinalization(repository, [...candidates], winnerCount);
+      const lockFutureRound = vi.fn();
+      const handler = createFinalizePublicGiveawaySnapshotHandler({
+        repository,
+        randomness: { lockFutureRound, get: vi.fn() },
+        applicationVersion: "0.1.0",
+        clock: () => now,
+      });
+
+      await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+      expect(repository.recordWinnerResult).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome }),
+      );
+      expect(lockFutureRound).not.toHaveBeenCalled();
+      expect(repository.lockPublicRandomness).not.toHaveBeenCalled();
+    },
+  );
+
+  it("fails the event when locking the future randomness round fails", async () => {
+    const repository = createRepository();
+    arrangeFinalization(
+      repository,
+      [
+        {
+          accountId: "candidate-1",
+          canonicalMaterial: "origin\\n1",
+          displayAcct: "first@example.test",
+        },
+        {
+          accountId: "candidate-2",
+          canonicalMaterial: "origin\\n2",
+          displayAcct: "second@example.test",
+        },
+      ],
+      1,
+    );
+    const handler = createFinalizePublicGiveawaySnapshotHandler({
+      repository,
+      randomness: {
+        lockFutureRound: vi.fn().mockRejectedValue(new Error("unavailable")),
+        get: vi.fn(),
+      },
+      applicationVersion: "0.1.0",
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.failEvent).toHaveBeenCalledWith(
+      "event-1",
+      "public_randomness_failed",
+    );
+  });
+
+  it("ignores a stale finalization task before mutating the snapshot", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue(null);
+    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue(null);
+    vi.mocked(repository.listEligibleCandidateInputs).mockResolvedValue([]);
+    const handler = createFinalizePublicGiveawaySnapshotHandler({
+      repository,
+      randomness: { lockFutureRound: vi.fn(), get: vi.fn() },
+      applicationVersion: "0.1.0",
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.completeCandidateSnapshot).not.toHaveBeenCalled();
+    expect(repository.recordWinnerResult).not.toHaveBeenCalled();
+  });
+
+  it("does not fetch randomness after a result already exists", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "awaiting_randomness",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+    });
+    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue(null);
+    vi.mocked(repository.findRandomnessRecord).mockResolvedValue(null);
+    vi.mocked(repository.findWinnerResult).mockResolvedValue({
+      resultId: "result-1",
+      outcome: "selected_winners",
+      winnerCount: 1,
+    });
+    const get = vi.fn();
+    const handler = createWaitPublicRandomnessHandler({
+      repository,
+      randomness: { lockFutureRound: vi.fn(), get },
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(get).not.toHaveBeenCalled();
+    expect(repository.recordWinnerResult).not.toHaveBeenCalled();
+  });
+
+  it("waits when the randomness context is incomplete", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "awaiting_randomness",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+    });
+    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue({
+      snapshotId: "snapshot-1",
+      status: "complete",
+      collectionCursor: null,
+      candidateCount: null,
+      snapshotDigest: null,
+      drawRuleVersion: "0.1.0",
+    });
+    vi.mocked(repository.findRandomnessRecord).mockResolvedValue({
+      randomnessId: "randomness-1",
+      round: null,
+      value: null,
+      status: "locked",
+    });
+    vi.mocked(repository.findWinnerResult).mockResolvedValue(null);
+    const get = vi.fn();
+    const handler = createWaitPublicRandomnessHandler({
+      repository,
+      randomness: { lockFutureRound: vi.fn(), get },
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(get).not.toHaveBeenCalled();
+    expect(repository.failEvent).not.toHaveBeenCalled();
+  });
+
+  it("fails safely when the provider returns the wrong locked round", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "awaiting_randomness",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+    });
+    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue({
+      snapshotId: "snapshot-1",
+      status: "complete",
+      collectionCursor: null,
+      candidateCount: 2,
+      snapshotDigest: "snapshot-digest",
+      drawRuleVersion: "0.1.0",
+    });
+    vi.mocked(repository.findRandomnessRecord).mockResolvedValue({
+      randomnessId: "randomness-1",
+      round: "42",
+      value: null,
+      status: "locked",
+    });
+    vi.mocked(repository.findWinnerResult).mockResolvedValue(null);
+    const handler = createWaitPublicRandomnessHandler({
+      repository,
+      randomness: {
+        lockFutureRound: vi.fn(),
+        get: vi.fn().mockResolvedValue({ round: "43", value: "beacon" }),
+      },
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(repository.listCandidates).not.toHaveBeenCalled();
+    expect(repository.failEvent).toHaveBeenCalledWith(
+      "event-1",
+      "public_randomness_failed",
+    );
+  });
 });
 
 describe("publish_result_notification", () => {
@@ -457,5 +975,148 @@ describe("publish_result_notification", () => {
       "event-1",
       "result_notification_publication_failed",
     );
+  });
+
+  it("does nothing after the result was already published", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "result_published",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+    });
+    vi.mocked(repository.findWinnerResult).mockResolvedValue({
+      resultId: "result-1",
+      outcome: "selected_winners",
+      winnerCount: 1,
+    });
+    const publish = vi.fn();
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(repository.findTargetPost).not.toHaveBeenCalled();
+    expect(repository.createPublication).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("fails when the result publication context is not public and complete", async () => {
+    const repository = createRepository();
+    arrangePublication(repository);
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      visibility: "private",
+    });
+    const publish = vi.fn();
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(repository.failEvent).toHaveBeenCalledWith(
+      "event-1",
+      "result_publication_context_missing",
+    );
+    expect(repository.createPublication).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("finalizes an already-published notification without republishing", async () => {
+    const repository = createRepository();
+    arrangePublication(repository, "no_winner");
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "result-publication-1",
+      state: "published",
+      mastodonStatusId: "result-status-1",
+      mastodonStatusUrl: "https://social.test/@bot/result-status-1",
+    });
+    const publish = vi.fn();
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(repository.createPublication).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageKey: "PublicGiveaway.resultNoWinner",
+      }),
+    );
+    expect(publish).not.toHaveBeenCalled();
+    expect(repository.markResultPublication).toHaveBeenCalledWith(
+      "event-1",
+      "result-publication-1",
+    );
+  });
+
+  it("uses the everyone-wins message and event id URL fallback", async () => {
+    const repository = createRepository();
+    arrangePublication(repository, "everyone_wins");
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "result-publication-1",
+      state: "pending",
+    });
+    const publish = vi.fn().mockResolvedValue({
+      statusId: "result-status-1",
+      url: "https://social.test/@bot/result-status-1",
+    });
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.test/base",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(repository.createPublication).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageKey: "PublicGiveaway.resultEveryoneWins",
+      }),
+    );
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: expect.stringContaining(
+          "https://giveaway.test/zh-CN/giveaways/event-1",
+        ),
+      }),
+    );
+  });
+
+  it("rejects a non-HTTP URL on an already-published notification", async () => {
+    const repository = createRepository();
+    arrangePublication(repository);
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "result-publication-1",
+      state: "published",
+      mastodonStatusId: "result-status-1",
+      mastodonStatusUrl: "ftp://social.test/result-status-1",
+    });
+    const publish = vi.fn();
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await expect(handler({ eventId: "event-1" })).rejects.toThrow(
+      "Published Mastodon status URL must use HTTP or HTTPS.",
+    );
+    expect(publish).not.toHaveBeenCalled();
+    expect(repository.markResultPublication).not.toHaveBeenCalled();
   });
 });

@@ -1,13 +1,17 @@
 services:
   web:
     environment:
-      MASTODON_ORIGIN: http://external-fakes:4000
+      MASTODON_API_ORIGIN: http://external-fakes:4000
 
   worker:
     environment:
-      MASTODON_ORIGIN: http://external-fakes:4000
+      MASTODON_API_ORIGIN: http://external-fakes:4000
       PUBLIC_RANDOMNESS_ORIGIN: http://external-fakes:4000/randomness
       PUBLIC_RANDOMNESS_VERIFY: "false"
+
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:?Set POSTGRES_PORT in the test environment}:5432"
 
   external-fakes:
     image: ${IMAGE_PREFIX:-lucky-mastodon}-external-fakes:${APP_VERSION:-local}
@@ -32,6 +36,7 @@ services:
     init: true
     environment:
       EXTERNAL_FAKE_HOST: 0.0.0.0
+      EXTERNAL_FAKE_ORIGIN: ${MASTODON_ORIGIN:?Set MASTODON_ORIGIN in the test environment}
       EXTERNAL_FAKE_PORT: 4000
     networks:
       - application
@@ -41,3 +46,9 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp
+    ports:
+      - "127.0.0.1:${EXTERNAL_FAKE_PORT:?Set EXTERNAL_FAKE_PORT in the test environment}:4000"
+
+networks:
+  database:
+    internal: false

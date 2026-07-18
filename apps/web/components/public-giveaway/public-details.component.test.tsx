@@ -183,4 +183,150 @@ describe("PublicGiveawayDetails", () => {
     expect(frozen).toHaveAttribute("open");
     expect(container.querySelectorAll("details[open]")).toHaveLength(3);
   });
+
+  it("renders update, ongoing, and drawing stages without candidate data", () => {
+    const timeline = {
+      ...completedTimeline,
+      entries: [
+        completedTimeline.entries[0],
+        {
+          kind: "event-update",
+          occurredAt: new Date("2026-07-18T12:10:00Z"),
+          actorAcct: "organizer",
+          changes: {
+            title: { previousValue: null, value: "更新后的抽奖" },
+            note: { previousValue: "旧说明", value: null },
+          },
+        },
+        {
+          kind: "ongoing",
+          occurredAt: new Date("2026-07-18T12:10:00Z"),
+        },
+      ],
+    } satisfies PublicGiveawayTimeline;
+    const { rerender } = render(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={timeline}
+      />,
+    );
+
+    expect(screen.getByText(messages.stages.eventUpdate)).toBeVisible();
+    expect(screen.getByText("- → 更新后的抽奖")).toBeVisible();
+    expect(screen.getByText("旧说明 → -")).toBeVisible();
+    expect(screen.getByText(messages.ongoingDescription)).toBeVisible();
+    expect(screen.queryByText(messages.fields.candidates)).toBeNull();
+
+    rerender(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          ...timeline,
+          entries: [
+            completedTimeline.entries[0],
+            {
+              kind: "drawing",
+              occurredAt: new Date("2026-07-18T13:00:00Z"),
+              collectionStartedAt: new Date("2026-07-18T13:00:00Z"),
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(messages.drawingDescription)).toBeVisible();
+    expect(screen.getByText(messages.fields.freezeStartedAt)).toBeVisible();
+    expect(screen.queryByText(messages.fields.candidates)).toBeNull();
+  });
+
+  it("renders result variants that do not require public randomness", () => {
+    const resultEntry = {
+      kind: "result" as const,
+      occurredAt: new Date("2026-07-18T13:00:03Z"),
+      outcome: "no_winner" as const,
+      winners: [],
+      drawRuleVersion: "0.1.0",
+      randomness: null,
+    };
+    const { rerender } = render(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          ...completedTimeline,
+          entries: [completedTimeline.entries[0], resultEntry],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(messages.values.noWinner)).toBeVisible();
+    expect(
+      screen.getByText(messages.values.randomnessNotRequired),
+    ).toBeVisible();
+    expect(screen.queryByText(messages.fields.winners)).toBeNull();
+
+    rerender(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          ...completedTimeline,
+          entries: [
+            completedTimeline.entries[0],
+            { ...resultEntry, outcome: "everyone_wins" },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(messages.values.everyoneWins)).toBeVisible();
+  });
+
+  it("renders redacted failed and canceled terminal stages with fallback title", () => {
+    const { rerender } = render(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          publicId: "failed-1",
+          title: null,
+          targetPostUrl: completedTimeline.targetPostUrl,
+          entries: [
+            {
+              kind: "failed",
+              occurredAt: new Date("2026-07-18T13:00:00Z"),
+              reason: "event_processing_failed",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("heading", { name: messages.defaultTitle }),
+    ).toBeVisible();
+    expect(screen.getByText(messages.values.failure)).toBeVisible();
+
+    rerender(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          publicId: "canceled-1",
+          title: null,
+          targetPostUrl: completedTimeline.targetPostUrl,
+          entries: [
+            {
+              kind: "canceled",
+              occurredAt: new Date("2026-07-18T13:00:00Z"),
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(messages.values.canceled)).toBeVisible();
+  });
 });

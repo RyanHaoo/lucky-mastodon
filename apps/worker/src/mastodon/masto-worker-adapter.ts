@@ -20,6 +20,7 @@ import type { PublicGiveawayMastodonReader } from "../tasks/public-giveaway-resu
 import type { NotificationConnection } from "./notification-supervisor.js";
 
 interface MastoWorkerAdapterConfig {
+  readonly mastodonApiOrigin?: string;
   readonly mastodonOrigin: string;
   readonly accessToken: string;
 }
@@ -40,8 +41,11 @@ export function createMastoWorkerAdapter(
   config: MastoWorkerAdapterConfig,
 ): MastoWorkerAdapter {
   const mastodonOrigin = normalizeOrigin(config.mastodonOrigin);
+  const mastodonApiOrigin = normalizeOrigin(
+    config.mastodonApiOrigin ?? mastodonOrigin,
+  );
   const rest = createRestAPIClient({
-    url: mastodonOrigin,
+    url: mastodonApiOrigin,
     accessToken: config.accessToken,
   });
 
@@ -95,7 +99,7 @@ export function createMastoWorkerAdapter(
 
     createEventReader(accessToken: string): PublicGiveawayMastodonReader {
       const organizerRest = createRestAPIClient({
-        url: mastodonOrigin,
+        url: mastodonApiOrigin,
         accessToken,
       });
       return {
@@ -110,6 +114,7 @@ export function createMastoWorkerAdapter(
         },
         listFavoriteAccounts(request) {
           return fetchAccountPage({
+            mastodonApiOrigin,
             mastodonOrigin,
             accessToken,
             pathname: `/api/v1/statuses/${encodeURIComponent(request.targetStatusId)}/favourited_by`,
@@ -119,6 +124,7 @@ export function createMastoWorkerAdapter(
         },
         listOrganizerBlocks(request) {
           return fetchAccountPage({
+            mastodonApiOrigin,
             mastodonOrigin,
             accessToken,
             pathname: "/api/v1/blocks",
@@ -230,13 +236,14 @@ function isNotFoundError(error: unknown): boolean {
 }
 
 async function fetchAccountPage(input: {
+  mastodonApiOrigin: string;
   mastodonOrigin: string;
   accessToken: string;
   pathname: string;
   cursor: string | null;
   limit: number;
 }) {
-  const url = new URL(input.pathname, input.mastodonOrigin);
+  const url = new URL(input.pathname, input.mastodonApiOrigin);
   url.searchParams.set("limit", String(input.limit));
   if (input.cursor) {
     url.searchParams.set("max_id", input.cursor);

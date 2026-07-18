@@ -17,7 +17,7 @@ export default defineConfig([
     ...shared,
     clean: true,
     entry: ["src/index.ts"],
-    format: ["esm"],
+    format: ["cjs"],
   },
   {
     ...shared,

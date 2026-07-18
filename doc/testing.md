@@ -8,11 +8,11 @@ It is authoritative for test design and for future testing-infrastructure
 changes. Component guides continue to define application and package ownership,
 while product behavior remains authoritative in `doc/init/`.
 
-The repository implements the scaffold-level Vitest, PostgreSQL integration,
-external-service liveness placeholder, Playwright, coverage, accessibility, and
-isolated Compose workflows described here. These suites initially prove the
-application foundation; product test matrices replace the documented scaffold
-cases as their corresponding behavior is implemented.
+The repository implements Vitest unit/component coverage, PostgreSQL
+integration, protocol fakes, Playwright, accessibility, and isolated Compose
+workflows. The public, favorite-only giveaway path has a production-container
+E2E test; deferred product behavior remains covered only when its implementation
+exists.
 
 ## Testing Principles
 
@@ -128,30 +128,26 @@ transactions, idempotency, PostgreSQL-specific queries, locks, and leases.
 Drizzle record types remain within `packages/db`; repository contracts expose
 domain or application data.
 
-The initial scaffold migration intentionally creates no business tables. It
-establishes and exercises the production migration runner and Drizzle migration
-history so subsequent schema work starts from a tested, idempotent contract.
+The migration history creates the core giveaway, authorization, snapshot,
+result, publication, and durable-task records. Integration tests apply it from
+an empty database and verify the repository invariants used by the core path.
 
 ### Mastodon Transport Integration
 
-Mastodon transport integration is deferred until a project-owned adapter exists.
-At that point it runs the real adapter against an independent local fake HTTP
-and WebSocket service, keeping request construction, authentication,
-serialization, pagination, response normalization, error classification,
-streaming handshake, closure, and relevant recovery behavior real.
+Project-owned Mastodon adapters are tested against an independent local fake
+HTTP and WebSocket service, keeping request construction, authentication,
+serialization, response normalization, streaming handshake, closure, and the
+implemented recovery behavior real.
 
 The fake service replaces the remote Mastodon process, not the project adapter.
-It uses random local ports and deterministic scenarios. Its ownership and
-location are decided with the adapter and its actual application consumers; no
-Mastodon-specific package boundary is selected before those contracts exist.
-The current external-fake host is a private repository test workspace. It uses
-Express for HTTP composition and preserves the underlying Node HTTP server as
-the future WebSocket upgrade boundary. Protocol implementations must live in
-independently owned modules imported by its composition entry point.
+It uses isolated host ports and deterministic scenarios. The external-fake host
+is a private repository test workspace; protocol implementations live in
+independently owned modules imported by its Express/Node composition entry
+point.
 
-drand and LLM transport integrations are likewise deferred until project-owned
-adapters exist. A fake-only integration project must not be added merely to test
-the placeholder against itself.
+The implemented drand-compatible randomness boundary is exercised by the core
+system flow. LLM transport remains deferred and no fake-only test project is
+added for behavior without a production consumer.
 
 ## Compose System Tests
 
@@ -182,10 +178,11 @@ other lifecycle behavior that would alter the environment used by product
 flows.
 
 The system stack uses real PostgreSQL and production application code. The
-test-only external-service process currently implements liveness only and does
-not inject placeholder Mastodon, drand, or LLM configuration into application
-containers. Future endpoint modules are composed into that process rather than
-implemented in its entry point. Playwright never mocks application modules.
+test-only external-service process provides deterministic Mastodon HTTP and
+WebSocket scenarios plus drand-compatible randomness. Canonical Mastodon links
+use the host-reachable `MASTODON_ORIGIN`; application containers use the optional
+`MASTODON_API_ORIGIN` transport override. Playwright never mocks application
+modules.
 
 Automated system tests must never use the normal developer Compose project,
 developer `.env`, or persistent PostgreSQL volume. Every run receives a unique
@@ -196,9 +193,10 @@ Teardown runs from a finally-style path and handles interruption signals.
 
 Product E2E covers explicitly selected core user flows rather than every
 validation or business-rule scenario. Detailed combinations remain at unit and
-integration levels. Core flows are not yet selected because the product
-behavior is not implemented; the initial framework keeps one dummy flow until
-real acceptance paths are available.
+integration levels. The selected path starts with a supported public mention,
+completes OAuth and manual confirmation, verifies active candidate privacy,
+advances only the persisted deadline and close-task schedule, and lets the real
+Worker freeze, draw, publish, and expose the completed public timeline.
 
 Browser assertions use semantic locators and verify visible outcomes,
 navigation, authorization, persistence after reload, and asynchronous state
@@ -343,11 +341,10 @@ and relevant instance compatibility.
 Live validation uses dedicated test accounts and protected credentials. It does
 not replace deterministic unit, integration, or Compose system coverage.
 
-## Scaffold Verification Status
+## Core-Path Verification Status
 
 The modular TypeScript system harness owns Compose environment isolation,
 migrations, operational assertions, Playwright, destructive lifecycle checks,
-diagnostics, and teardown. The initial E2E flow verifies the localized scaffold
-page. The test-only external-service composition entry point currently exposes
-liveness only from its own minimal Docker build context; protocol modules are
-added when runtime adapters consume them.
+diagnostics, and teardown. Its E2E flow verifies the complete public,
+favorite-only happy path through production web and Worker containers. The
+scaffold-only homepage expectation has been retired.

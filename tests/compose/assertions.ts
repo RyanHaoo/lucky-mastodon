@@ -180,7 +180,7 @@ async function verifySingleNodeProcess(
     { capture: true },
   );
   const entrypointPattern =
-    service === "web" ? /(?:server\.js|next-server)/ : /index\.js/;
+    service === "web" ? /(?:server\.js|next-server)/ : /index\.cjs/;
   const applicationProcesses = stdout
     .split(/\r?\n/)
     .slice(1)

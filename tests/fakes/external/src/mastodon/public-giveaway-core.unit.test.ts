@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { createExternalFakeApp } from "../app.js";
 import { createHealthRouter } from "../health/router.js";
@@ -130,10 +130,144 @@ async function authorizeOrganizer(
 }
 
 afterEach(async () => {
-  await Promise.all([...runningFakes].map(stopFake));
+  try {
+    await Promise.all([...runningFakes].map(stopFake));
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("deterministic Mastodon creation fake", () => {
+  it("verifies the Bot token as the configured Bot account", async () => {
+    const running = await startFake();
+    const response = await fetch(
+      `${running.baseUrl}/api/v1/accounts/verify_credentials`,
+      {
+        headers: {
+          authorization: `Bearer ${mastodonFakeTokens.bot}`,
+        },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      id: mastodonFakeIds.botAccount,
+      username: "lucky_bot",
+      acct: "lucky_bot",
+      bot: true,
+    });
+  });
+
+  it("rejects unknown tokens during credential verification", async () => {
+    const running = await startFake();
+    const response = await fetch(
+      `${running.baseUrl}/api/v1/accounts/verify_credentials`,
+      { headers: { authorization: "Bearer unknown-token" } },
+    );
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({
+      error: "The access token is invalid",
+    });
+  });
+
+  it("advertises a usable streaming URL in v2 instance metadata", async () => {
+    const running = await startFake();
+    const response = await fetch(`${running.baseUrl}/api/v2/instance`);
+    const instance = (await response.json()) as {
+      domain: string;
+      configuration: { urls: { streaming: string } };
+    };
+
+    expect(response.status).toBe(200);
+    expect(instance.domain).toBe(new URL(running.baseUrl).host);
+    expect(instance.configuration.urls.streaming).toBe(
+      running.baseUrl.replace("http:", "ws:"),
+    );
+
+    const streamUrl = new URL(
+      "/api/v1/streaming?stream=user%3Anotification",
+      instance.configuration.urls.streaming,
+    );
+    const socket = new WebSocket(streamUrl, {
+      headers: {
+        authorization: `Bearer ${mastodonFakeTokens.bot}`,
+      },
+    });
+    await once(socket, "open");
+    expect(socket.readyState).toBe(WebSocket.OPEN);
+    socket.close();
+    await once(socket, "close");
+  });
+
+  it("accepts the Bot token through the Masto WebSocket subprotocol", async () => {
+    const running = await startFake();
+    const socket = new WebSocket(
+      new URL("/api/v1/streaming", running.baseUrl),
+      mastodonFakeTokens.bot,
+    );
+
+    await once(socket, "open");
+    expect(socket.readyState).toBe(WebSocket.OPEN);
+    socket.close();
+    await once(socket, "close");
+  });
+
+  it("uses forwarded protocol and host for canonical instance URLs", async () => {
+    const running = await startFake();
+    const response = await fetch(`${running.baseUrl}/api/v2/instance`, {
+      headers: {
+        "x-forwarded-host": "mastodon.public.test",
+        "x-forwarded-proto": "https",
+      },
+    });
+
+    await expect(response.json()).resolves.toMatchObject({
+      domain: "mastodon.public.test",
+      configuration: {
+        urls: { streaming: "wss://mastodon.public.test" },
+      },
+      thumbnail: { url: "https://mastodon.public.test/thumbnail.png" },
+    });
+  });
+
+  it("prefers the configured canonical origin for REST and streamed fixtures", async () => {
+    vi.stubEnv("EXTERNAL_FAKE_ORIGIN", "https://mastodon.canonical.test/");
+    const running = await startFake();
+    const instanceResponse = await fetch(`${running.baseUrl}/api/v2/instance`, {
+      headers: {
+        "x-forwarded-host": "ignored-forwarded.test",
+        "x-forwarded-proto": "http",
+      },
+    });
+
+    await expect(instanceResponse.json()).resolves.toMatchObject({
+      domain: "mastodon.canonical.test",
+      configuration: {
+        urls: { streaming: "ws://ignored-forwarded.test" },
+      },
+    });
+
+    const socket = await openNotificationStream(running.baseUrl);
+    const message = once(socket, "message");
+    await fetch(`${running.baseUrl}/mastodon/__test/notifications`, {
+      method: "POST",
+    });
+
+    const [rawMessage] = await message;
+    const event = JSON.parse(rawMessage.toString()) as { payload: string };
+    const notification = JSON.parse(event.payload) as {
+      account: { url: string };
+      status: { url: string };
+    };
+    expect(notification.account.url).toBe(
+      "https://mastodon.canonical.test/@organizer",
+    );
+    expect(notification.status.url).toBe(
+      `https://mastodon.canonical.test/@organizer/${mastodonFakeIds.targetStatus}`,
+    );
+  });
+
   it.each([
     ["supported-public", "public"],
     ["supported-unlisted", "unlisted"],
@@ -187,6 +321,63 @@ describe("deterministic Mastodon creation fake", () => {
       });
     },
   );
+
+  it("loads a streamed notification by ID for the real Worker path", async () => {
+    const running = await startFake();
+    const socket = await openNotificationStream(running.baseUrl);
+    const message = once(socket, "message");
+
+    const emitResponse = await fetch(
+      `${running.baseUrl}/mastodon/__test/notifications`,
+      { method: "POST" },
+    );
+    expect(emitResponse.status).toBe(202);
+
+    const [rawMessage] = await message;
+    const event = JSON.parse(rawMessage.toString()) as { payload: string };
+    const streamed = JSON.parse(event.payload) as { id: string };
+    const loadResponse = await fetch(
+      `${running.baseUrl}/api/v1/notifications/${streamed.id}`,
+      {
+        headers: {
+          authorization: `Bearer ${mastodonFakeTokens.bot}`,
+        },
+      },
+    );
+
+    expect(loadResponse.status).toBe(200);
+    await expect(loadResponse.json()).resolves.toMatchObject({
+      id: mastodonFakeIds.mentionNotification,
+      type: "mention",
+      account: { id: mastodonFakeIds.organizerAccount },
+      status: {
+        id: mastodonFakeIds.targetStatus,
+        account: { id: mastodonFakeIds.organizerAccount },
+        mentions: [{ id: mastodonFakeIds.botAccount }],
+      },
+    });
+  });
+
+  it("rejects missing or unknown notification lookups", async () => {
+    const running = await startFake();
+    const unauthorizedResponse = await fetch(
+      `${running.baseUrl}/api/v1/notifications/${mastodonFakeIds.mentionNotification}`,
+    );
+    const unknownResponse = await fetch(
+      `${running.baseUrl}/api/v1/notifications/unknown-notification`,
+      {
+        headers: {
+          authorization: `Bearer ${mastodonFakeTokens.bot}`,
+        },
+      },
+    );
+
+    expect(unauthorizedResponse.status).toBe(401);
+    expect(unknownResponse.status).toBe(404);
+    await expect(unknownResponse.json()).resolves.toEqual({
+      error: "Record not found",
+    });
+  });
 
   it.each([
     ["supported-public", mastodonFakeIds.organizerAccount],

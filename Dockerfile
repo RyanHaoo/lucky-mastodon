@@ -75,7 +75,7 @@ LABEL org.opencontainers.image.title="Lucky Mastodon Worker" \
 ENV WORKER_HEALTH_PORT=3001
 ENV DATABASE_MIGRATIONS_PATH=/app/migrations
 
-COPY --from=worker-builder --chown=lucky:nodejs /app/apps/worker/dist/index.js /app/index.js
+COPY --from=worker-builder --chown=lucky:nodejs /app/apps/worker/dist/index.cjs /app/index.cjs
 COPY --from=worker-builder --chown=lucky:nodejs /app/apps/worker/dist/migrate.cjs /app/migrate.cjs
 COPY --from=worker-builder --chown=lucky:nodejs /app/packages/db/drizzle /app/migrations
 
@@ -83,4 +83,4 @@ USER lucky
 
 EXPOSE 3001
 
-CMD ["node", "index.js"]
+CMD ["node", "index.cjs"]

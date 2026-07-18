@@ -14,13 +14,17 @@ operational liveness interface only.
 - Run exactly one long-lived Node.js application process in the container.
 - Use the Express server only for operational interfaces. `GET /health/live` reports process liveness on the internal Worker port and must not perform dependency or business-state checks.
 - Handle `SIGTERM` and `SIGINT` by stopping intake, closing the HTTP server, releasing owned resources, and exiting cleanly within the container stop window.
-- Target Node.js 24 ESM and produce the deployable Worker bundle with tsup.
+- Target Node.js 24 and produce the deployable single-file CommonJS Worker
+  bundle with tsup. The container starts `dist/index.cjs`; source modules remain
+  TypeScript ESM.
 - Do not add pages, browser code, user sessions, or OAuth flows. Those interfaces belong to the web application.
 - Keep Worker-specific Mastodon streaming and recovery behavior in this app. Move only genuinely reusable contracts and adapters into shared packages.
 - Do not hide domain decisions inside the health server, process bootstrap, or signal handlers.
 - Route unsupported toot interactions through the reusable feedback task. Keep
   feedback idempotent and localized, and do not create giveaway records for an
   unsupported interaction.
+- Use `MASTODON_ORIGIN` for canonical status/account URLs and
+  `MASTODON_API_ORIGIN` only as an optional REST/WebSocket transport override.
 
 ## Commands
 

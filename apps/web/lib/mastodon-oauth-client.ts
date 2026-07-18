@@ -2,6 +2,7 @@ import type { MastodonOAuthClient } from "@/app/[locale]/create/[token]/create-f
 
 interface MastodonOAuthClientOptions {
   origin: string;
+  apiOrigin?: string;
   clientId: string;
   clientSecret: string;
   redirectUri: string;
@@ -13,6 +14,7 @@ export function createMastodonOAuthClient(
 ): MastodonOAuthClient {
   const request = options.fetch ?? fetch;
   const origin = new URL(options.origin).origin;
+  const apiOrigin = new URL(options.apiOrigin ?? origin).origin;
 
   return {
     createAuthorizationUrl(input) {
@@ -30,7 +32,7 @@ export function createMastodonOAuthClient(
     },
 
     async exchangeCode(input) {
-      const response = await request(new URL("/oauth/token", origin), {
+      const response = await request(new URL("/oauth/token", apiOrigin), {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -59,7 +61,7 @@ export function createMastodonOAuthClient(
 
     async verifyCredentials(accessToken) {
       const response = await request(
-        new URL("/api/v1/accounts/verify_credentials", origin),
+        new URL("/api/v1/accounts/verify_credentials", apiOrigin),
         {
           headers: { authorization: `Bearer ${accessToken}` },
           signal: AbortSignal.timeout(10_000),

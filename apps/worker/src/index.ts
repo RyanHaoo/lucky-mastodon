@@ -40,6 +40,7 @@ interface WorkerRuntimeConfig {
   readonly credentialEncryptionKey: string;
   readonly databaseUrl: string;
   readonly mastodonAccessToken: string;
+  readonly mastodonApiOrigin: string;
   readonly mastodonOrigin: string;
   readonly publicRandomnessOrigin: string;
   readonly verifyPublicRandomness: boolean;
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
     const feedbackRepository: PublicGiveawayFeedbackRepository = repository;
     const resultRepository: PublicGiveawayResultRepository = repository;
     const mastodon = createMastoWorkerAdapter({
+      mastodonApiOrigin: config.mastodonApiOrigin,
       mastodonOrigin: config.mastodonOrigin,
       accessToken: config.mastodonAccessToken,
     });
@@ -194,8 +196,14 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
     credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
     databaseUrl: requiredEnvironment("DATABASE_URL"),
     mastodonAccessToken: requiredEnvironment("MASTODON_BOT_ACCESS_TOKEN"),
+    mastodonApiOrigin: optionalUrlEnvironment(
+      "MASTODON_API_ORIGIN",
+      requiredUrlEnvironment("MASTODON_ORIGIN"),
+    ),
     mastodonOrigin: requiredUrlEnvironment("MASTODON_ORIGIN"),
-    publicRandomnessOrigin: requiredUrlEnvironment("PUBLIC_RANDOMNESS_ORIGIN"),
+    publicRandomnessOrigin: requiredBaseUrlEnvironment(
+      "PUBLIC_RANDOMNESS_ORIGIN",
+    ),
     verifyPublicRandomness:
       process.env.PUBLIC_RANDOMNESS_VERIFY?.trim().toLowerCase() !== "false",
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
@@ -212,6 +220,15 @@ function requiredEnvironment(name: string): string {
 
 function requiredUrlEnvironment(name: string): string {
   return new URL(requiredEnvironment(name)).origin;
+}
+
+function requiredBaseUrlEnvironment(name: string): string {
+  return new URL(requiredEnvironment(name)).toString().replace(/\/$/, "");
+}
+
+function optionalUrlEnvironment(name: string, fallback: string): string {
+  const value = process.env[name]?.trim();
+  return value ? new URL(value).origin : fallback;
 }
 
 function startHealthServer(healthPort: number): Server {

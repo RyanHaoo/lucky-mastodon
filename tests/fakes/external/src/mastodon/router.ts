@@ -6,8 +6,30 @@ import {
   mastodonFakeIds,
 } from "./scenario-store.js";
 
+function getFirstHeaderValue(value: string | undefined): string | undefined {
+  return value?.split(",", 1)[0]?.trim() || undefined;
+}
+
+function getRequestOrigin(request: Request): string {
+  const protocol =
+    getFirstHeaderValue(request.get("x-forwarded-proto")) ?? request.protocol;
+  const host =
+    getFirstHeaderValue(request.get("x-forwarded-host")) ?? request.get("host");
+  return `${protocol}://${host}`;
+}
+
 function getOrigin(request: Request): string {
-  return `${request.protocol}://${request.get("host")}`;
+  const configuredOrigin = process.env.EXTERNAL_FAKE_ORIGIN;
+  return configuredOrigin
+    ? new URL(configuredOrigin).origin
+    : getRequestOrigin(request);
+}
+
+function getStreamingOrigin(origin: string): string {
+  const streamingOrigin = new URL(origin);
+  streamingOrigin.protocol =
+    streamingOrigin.protocol === "https:" ? "wss:" : "ws:";
+  return streamingOrigin.origin;
 }
 
 function getBearerToken(request: Request): string | undefined {
@@ -125,7 +147,8 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
   });
 
   router.get("/api/v1/accounts/verify_credentials", (request, response) => {
-    if (!store.isOrganizerToken(getBearerToken(request))) {
+    const token = getBearerToken(request);
+    if (!store.isOrganizerToken(token) && !store.isBotToken(token)) {
       sendInvalidToken(response);
       return;
     }
@@ -135,8 +158,12 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
+    const origin = getOrigin(request);
+    const account = store.isBotToken(token)
+      ? store.getBotAccount(origin)
+      : store.getAuthorizedAccount(origin);
     response.status(200).json({
-      ...store.getAuthorizedAccount(getOrigin(request)),
+      ...account,
       source: {
         privacy: "public",
         sensitive: false,
@@ -147,6 +174,100 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       },
       role: null,
     });
+  });
+
+  router.get("/api/v2/instance", (request, response) => {
+    if (store.isExternalFailure()) {
+      sendExternalFailure(response);
+      return;
+    }
+
+    const origin = getOrigin(request);
+    const domain = new URL(origin).host;
+    response.status(200).json({
+      domain,
+      title: "Lucky Mastodon External Fake",
+      version: "4.5.0",
+      source_url: "https://github.com/mastodon/mastodon",
+      description: "Deterministic Mastodon protocol fake for system tests.",
+      usage: { users: { active_month: 1 } },
+      thumbnail: {
+        url: `${origin}/thumbnail.png`,
+        blurhash: "",
+        versions: {
+          "@1x": `${origin}/thumbnail.png`,
+          "@2x": `${origin}/thumbnail@2x.png`,
+        },
+        description: "",
+      },
+      icon: [],
+      languages: ["en"],
+      configuration: {
+        urls: { streaming: getStreamingOrigin(getRequestOrigin(request)) },
+        accounts: {
+          max_featured_tags: 10,
+          max_pinned_statuses: 5,
+          max_display_name_length: 30,
+          max_note_length: 500,
+          max_avatar_description_length: 1_500,
+          max_header_description_length: 1_500,
+          max_profile_fields: 4,
+          profile_field_name_limit: 255,
+          profile_field_value_limit: 2_048,
+        },
+        statuses: {
+          max_characters: 500,
+          max_media_attachments: 4,
+          characters_reserved_per_url: 23,
+        },
+        media_attachments: {
+          supported_mime_types: [],
+          image_size_limit: 10_485_760,
+          image_matrix_limit: 16_777_216,
+          video_size_limit: 41_943_040,
+          video_frame_rate_limit: 60,
+          video_matrix_limit: 2_304_000,
+        },
+        polls: {
+          max_options: 4,
+          max_characters_per_option: 50,
+          min_expiration: 300,
+          max_expiration: 2_629_746,
+        },
+        translation: { enabled: false },
+        vapid: { public_key: "fake-vapid-public-key" },
+      },
+      registrations: {
+        enabled: false,
+        approval_required: false,
+        message: null,
+      },
+      api_versions: { mastodon: "1" },
+      contact: {
+        email: "admin@example.test",
+        account: store.getBotAccount(origin),
+      },
+      rules: [],
+    });
+  });
+
+  router.get("/api/v1/notifications/:id", (request, response) => {
+    if (!store.isBotToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+
+    if (request.params.id !== mastodonFakeIds.mentionNotification) {
+      response.status(404).json({ error: "Record not found" });
+      return;
+    }
+
+    if (store.isExternalFailure()) {
+      sendExternalFailure(response);
+      return;
+    }
+
+    response.status(200).json(store.getNotification(getOrigin(request)));
   });
 
   router.get("/api/v1/accounts/:id", (request, response) => {

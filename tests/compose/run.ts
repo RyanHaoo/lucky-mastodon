@@ -117,7 +117,9 @@ async function main(): Promise<void> {
       [playwrightCli, "test", "--config", playwrightConfig],
       {
         environment: {
+          EXTERNAL_FAKE_ORIGIN: context.externalFakeOrigin,
           PLAYWRIGHT_BASE_URL: webOrigin,
+          PLAYWRIGHT_DATABASE_URL: context.databaseUrl,
           TEST_ARTIFACTS_DIR: path.join(
             context.artifactDirectory,
             "playwright",

@@ -165,11 +165,11 @@
 
 **Boundary**: May touch repository-level system harness, Playwright tests, fake scenario orchestration, docs, and final validation. Must not add a manual deployment script or live-service test.
 
-- [ ] T055 [P] Add deterministic core-path scenario orchestration for supported mention through result publication in `tests/compose/`, `tests/fakes/external/src/mastodon/`, and `tests/fakes/external/src/randomness/`
-- [ ] T056 [P] Add Playwright E2E coverage for supported public mention, creation link, OAuth, manual confirmation, target visibility preserved by event/result notifications, active details privacy, frozen details reproducibility, and result notification in `tests/e2e/public-giveaway-core.spec.ts`
-- [ ] T057 [P] Replace or retire scaffold-only E2E expectations that conflict with the product path in `tests/e2e/home.spec.ts`
-- [ ] T058 [P] Update feature-relevant documentation and agent guidance in `README.md`, `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, `packages/AGENTS.md`, `packages/i18n/AGENTS.md`, `doc/testing.md`, and `doc/operations/compose.md`
-- [ ] T059 Run final release gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm run test:all`; fix failures, inspect `git status`, and commit only Block 6 files
+- [X] T055 [P] Add deterministic core-path scenario orchestration for supported mention through result publication in `tests/compose/`, `tests/fakes/external/src/mastodon/`, and `tests/fakes/external/src/randomness/`
+- [X] T056 [P] Add Playwright E2E coverage for supported public mention, creation link, OAuth, manual confirmation, target visibility preserved by event/result notifications, active details privacy, frozen details reproducibility, and result notification in `tests/e2e/public-giveaway-core.spec.ts`
+- [X] T057 [P] Replace or retire scaffold-only E2E expectations that conflict with the product path in `tests/e2e/home.spec.ts`
+- [X] T058 [P] Update feature-relevant documentation and agent guidance in `README.md`, `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, `packages/AGENTS.md`, `packages/i18n/AGENTS.md`, `doc/testing.md`, and `doc/operations/compose.md`
+- [X] T059 Run final release gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm run test:all`; fix failures, inspect `git status`, and commit only Block 6 files
 
 ---
 

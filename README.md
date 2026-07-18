@@ -5,9 +5,10 @@ to help organizers create transparent giveaways from ordinary Mastodon posts
 without manually collecting favorites, boosts, or eligible accounts.
 
 > [!WARNING]
-> Lucky Mastodon is in early development. The repository currently provides the
-> application and self-hosting foundation, but real giveaway workflows are not
-> implemented and must not be used for live events yet.
+> Lucky Mastodon is in early development. The repository implements and tests
+> the narrow public, favorite-only core path against local service fakes. The
+> broader MVP and live-service compatibility work remain incomplete, so it must
+> not be used for live events yet.
 
 ## How It Is Intended to Work
 
@@ -51,6 +52,20 @@ complete user-visible behavior and required verification are available.
 - [x] Separate web and Worker images with liveness checks and graceful Worker
       shutdown and restart.
 - [x] A locale-aware web shell with central Simplified Chinese catalog support.
+
+### Core Public Path
+
+- [x] Start a public, favorite-only giveaway from a supported Bot mention and
+      issue an expiring direct creation link.
+- [x] Complete same-instance OAuth and a manual confirmation form without LLM
+      parsing or deferred controls.
+- [x] Freeze immutable candidates, draw from controlled public randomness, and
+      publish the result through durable Worker tasks.
+- [x] Show active-state candidate privacy and a localized completed timeline
+      with candidates, winners, reproducibility data, and the result-toot link.
+- [x] Report deferred mention paths through reusable localized Bot feedback.
+- [x] Verify the complete path in disposable production containers with local
+      Mastodon and randomness fakes.
 
 ### MVP
 

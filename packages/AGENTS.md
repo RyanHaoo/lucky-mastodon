@@ -35,6 +35,6 @@ npm run test:integration
 Unit tests remain colocated with source and are typechecked by the owning
 workspace's standard `tsconfig.json`. PostgreSQL integration tests stay in the
 database package test directory and use its Node-specific standard config.
-Transport integration ownership is decided when the corresponding adapter and
-its real application consumers exist; do not select a package boundary by
-testing a placeholder fake in isolation.
+Protocol fakes stay under repository test tooling. Shared adapter behavior is
+covered with package-level tests, while the complete REST/WebSocket interaction
+with real application consumers is covered by the Compose system flow.

@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,13 +13,17 @@ export interface TestContext {
   applicationVersion: string;
   artifactDirectory: string;
   commandEnvironment: NodeJS.ProcessEnv;
+  databaseUrl: string;
   environmentFile: string;
+  externalFakeOrigin: string;
   images: string[];
   postgresDatabase: string;
   postgresPassword: string;
+  postgresPort: number;
   postgresUser: string;
   projectName: string;
   sourceRevision: string;
+  webOrigin: string;
 }
 
 export async function createTestContext(): Promise<TestContext> {
@@ -27,6 +32,13 @@ export async function createTestContext(): Promise<TestContext> {
   const applicationVersion = `test-${randomUUID().slice(0, 8)}`;
   const sourceRevision = randomUUID().replaceAll("-", "");
   const postgresPassword = randomBytes(24).toString("hex");
+  const [webPort, externalFakePort, postgresPort] = await Promise.all([
+    findAvailablePort(),
+    findAvailablePort(),
+    findAvailablePort(),
+  ]);
+  const webOrigin = `http://127.0.0.1:${webPort}`;
+  const externalFakeOrigin = `http://127.0.0.1:${externalFakePort}`;
   const artifactDirectory = path.join(
     repositoryRoot,
     "artifacts",
@@ -36,12 +48,23 @@ export async function createTestContext(): Promise<TestContext> {
   const environmentFile = path.join(tmpdir(), `${projectName}.env`);
   const values = {
     APP_VERSION: applicationVersion,
+    APP_ORIGIN: webOrigin,
+    CREDENTIAL_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    EXTERNAL_FAKE_PORT: String(externalFakePort),
     IMAGE_PREFIX: projectName,
+    MASTODON_API_ORIGIN: "http://external-fakes:4000",
+    MASTODON_BOT_ACCESS_TOKEN: "compose-bot-token",
+    MASTODON_CLIENT_ID: "compose-client",
+    MASTODON_CLIENT_SECRET: "compose-client-secret",
+    MASTODON_ORIGIN: externalFakeOrigin,
     POSTGRES_DB: "lucky_mastodon_test",
     POSTGRES_PASSWORD: postgresPassword,
+    POSTGRES_PORT: String(postgresPort),
     POSTGRES_USER: "lucky_mastodon_test",
+    PUBLIC_RANDOMNESS_ORIGIN: "http://external-fakes:4000/randomness",
     SOURCE_REVISION: sourceRevision,
-    WEB_PORT: "0",
+    WEB_BIND_ADDRESS: "127.0.0.1",
+    WEB_PORT: String(webPort),
   };
 
   await mkdir(artifactDirectory, { recursive: true });
@@ -62,7 +85,9 @@ export async function createTestContext(): Promise<TestContext> {
     applicationVersion,
     artifactDirectory,
     commandEnvironment,
+    databaseUrl: `postgresql://${values.POSTGRES_USER}:${postgresPassword}@127.0.0.1:${postgresPort}/${values.POSTGRES_DB}`,
     environmentFile,
+    externalFakeOrigin,
     images: [
       `${projectName}-web:${applicationVersion}`,
       `${projectName}-worker:${applicationVersion}`,
@@ -70,10 +95,29 @@ export async function createTestContext(): Promise<TestContext> {
     ],
     postgresDatabase: values.POSTGRES_DB,
     postgresPassword,
+    postgresPort,
     postgresUser: values.POSTGRES_USER,
     projectName,
     sourceRevision,
+    webOrigin,
   };
+}
+
+async function findAvailablePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    server.close();
+    throw new Error("Could not allocate an isolated test port.");
+  }
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+  return address.port;
 }
 
 export async function removeEnvironmentFile(

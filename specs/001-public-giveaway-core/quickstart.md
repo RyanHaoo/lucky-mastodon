@@ -21,9 +21,11 @@ npm run test:browser:install
 
 Production adapters use `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`,
 `MASTODON_CLIENT_SECRET`, `MASTODON_BOT_ACCESS_TOKEN`, and
-`PUBLIC_RANDOMNESS_ORIGIN`. `APP_ORIGIN` is the externally reachable web
-origin used in Bot links. `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded
-32-byte key used only by server-side credential storage.
+`PUBLIC_RANDOMNESS_ORIGIN`. `MASTODON_ORIGIN` remains the canonical public
+instance origin; optional `MASTODON_API_ORIGIN` changes only server-side API and
+stream transport. `APP_ORIGIN` is the externally reachable web origin used in
+Bot links. `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte key used only
+by server-side credential storage.
 
 The isolated Compose tests override external origins to the deterministic fake
 service. Tracked test defaults contain no reusable credentials, and automated
@@ -93,9 +95,6 @@ Expected coverage:
   controlled deadline, applies organizer block exclusions, locks/fetches fake
   drand-compatible public randomness for a greater-than-winner candidate case,
   determines winners, and publishes the result notification.
-- A representative required post-creation external-service failure moves the
-  event to `failed` with a structured `failureCode` without requiring a
-  branch-specific failure matrix.
 - The public details page shows no live candidates before freeze and shows full
   reproducibility material after drawing, including candidates in draw order
   and the application-version draw rule label.
@@ -107,7 +106,9 @@ Expected coverage:
 - The page has no duplicative verification footer. The PNG beside this spec is
   visual reference only; validation follows the written specification as the
   sole authority.
-- The system flow uses only disposable generated state and local fakes.
+- The system flow uses isolated host ports, disposable generated state, and
+  local fakes. Its helper advances only the event deadline and close-task
+  schedule; the production Worker performs freeze, draw, and publication.
 
 ## Full Local Gate
 

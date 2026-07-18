@@ -17,6 +17,11 @@ export interface MastodonStreamingServer {
 }
 
 function getRequestOrigin(request: IncomingMessage): string {
+  const configuredOrigin = process.env.EXTERNAL_FAKE_ORIGIN;
+  if (configuredOrigin) {
+    return new URL(configuredOrigin).origin;
+  }
+
   const forwardedProtocol = request.headers["x-forwarded-proto"];
   const protocol = Array.isArray(forwardedProtocol)
     ? forwardedProtocol[0]
@@ -27,7 +32,13 @@ function getRequestOrigin(request: IncomingMessage): string {
 function getToken(request: IncomingMessage, url: URL): string | undefined {
   const authorization = request.headers.authorization;
   const bearer = /^Bearer\s+(.+)$/i.exec(authorization ?? "")?.[1];
-  return bearer ?? url.searchParams.get("access_token") ?? undefined;
+  const protocolHeader = request.headers["sec-websocket-protocol"];
+  const protocol = Array.isArray(protocolHeader)
+    ? protocolHeader[0]
+    : protocolHeader?.split(",", 1)[0]?.trim();
+  return (
+    bearer ?? protocol ?? url.searchParams.get("access_token") ?? undefined
+  );
 }
 
 function isStreamingPath(pathname: string): boolean {

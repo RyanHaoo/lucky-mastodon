@@ -28,11 +28,13 @@ user-visible behavior and its required verification are implemented. Files in
 
 ## Current State
 
-The repository is an infrastructure scaffold. It has a localized Next.js shell,
-a no-op Worker with liveness handling, PostgreSQL, and a verified Compose setup.
-Giveaway creation, Mastodon authorization and streaming, persistence, task
-execution, drawing, and result publication are not implemented. Do not infer
-implemented behavior from the PRD or specification.
+The repository implements the public, favorite-only giveaway core path: local
+organizer mention ingestion, event-scoped OAuth, manual confirmation, durable
+freeze/draw/publication work, a public timeline, and reusable unsupported-path
+feedback. PostgreSQL and the web/Worker Compose deployment are exercised by one
+production-container E2E flow against deterministic local fakes. Private or
+remote-organizer events, boost rules, editing, cancellation, LLM parsing, live
+service verification, and the remaining final specification are deferred.
 
 ## Repository Shape
 
@@ -126,7 +128,7 @@ layer. `npm audit` addressing is not enforced.
 
 ```powershell
 docker compose --env-file tests/compose/validation.env config --quiet
-npm run test:compose
+npm run test:system
 ```
 
 Use the isolated Compose test for changes to Docker, Compose, app startup,

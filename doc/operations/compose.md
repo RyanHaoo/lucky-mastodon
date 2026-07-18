@@ -1,9 +1,11 @@
 # Docker Compose Operations
 
-This guide covers the local and self-hosted Compose scaffold. See the repository [agent guide](../../AGENTS.md) for architecture and development ownership.
+This guide covers the local and self-hosted Compose stack. See the repository [agent guide](../../AGENTS.md) for architecture and development ownership.
 
 > [!IMPORTANT]
-> The stack is an infrastructure scaffold. It does not yet implement giveaway creation, Mastodon integration, database schema, task processing, or product readiness checks.
+> The stack implements the narrow public, favorite-only core path. Broader MVP
+> behavior and live Mastodon compatibility remain incomplete; process health is
+> not a product-readiness signal.
 
 ## Prerequisites
 
@@ -25,6 +27,9 @@ Review the values before starting the stack:
 - `APP_ORIGIN` is the externally reachable web origin included in Bot links.
 - `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`, `MASTODON_CLIENT_SECRET`, and
   `MASTODON_BOT_ACCESS_TOKEN` configure the same-instance Mastodon integration.
+- `MASTODON_API_ORIGIN` optionally overrides only server-side Mastodon REST and
+  streaming transport. Leave it blank for normal deployments so the canonical
+  `MASTODON_ORIGIN` is used for both transport and public links.
 - `PUBLIC_RANDOMNESS_ORIGIN` selects the drand-compatible HTTP boundary.
 - `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte server-side key for
   event-scoped credentials.
@@ -111,7 +116,7 @@ Install the pinned Chromium revision once after installing dependencies:
 npm run test:browser:install
 ```
 
-Run the isolated end-to-end scaffold check from the repository root:
+Run the isolated end-to-end core-path check from the repository root:
 
 ```powershell
 npm run test:system
@@ -127,14 +132,16 @@ service, verifies network isolation and runtime hardening, runs Playwright and
 accessibility checks, then performs destructive Worker shutdown and restart
 checks.
 
-The external-fake image currently exposes only `/health/live`. Express owns its
-HTTP composition while the underlying Node server remains available for future
-WebSocket upgrade handlers. Future Mastodon, drand, or LLM protocol endpoints
-must be implemented in independently owned modules and imported by the entry
-point. No placeholder protocol URLs are injected into application containers.
+The external-fake image provides independently owned Mastodon HTTP/WebSocket and
+drand-compatible randomness modules plus `/health/live`. The system test uses
+`MASTODON_ORIGIN` as a canonical host URL while `MASTODON_API_ORIGIN` points the
+containers at the internal fake transport. It never contacts live services.
 
-Every run uses generated credentials, a random web port, disposable storage,
-and a unique Compose project. Failure diagnostics are written to
+Every run uses generated credentials, random web, fake-service, and PostgreSQL
+host ports, disposable storage, and a unique Compose project. PostgreSQL is
+published only by the test overlay so the E2E helper can advance the event
+deadline and close-task schedule; the real Worker performs subsequent product
+work. Failure diagnostics are written to
 `artifacts/compose/` with generated secrets redacted. The harness removes its
 containers, networks, volume, environment file, and images from a finally path,
 including after interruption.
@@ -155,14 +162,17 @@ as an explicit local maintenance action.
 ## Deployment Boundaries
 
 - PostgreSQL is attached only to an internal database network. Web and Worker
-  join both the application and database networks; test-only external services
-  cannot reach PostgreSQL.
+  join both the application and database networks. The isolated test overlay
+  makes that network and a random PostgreSQL host port reachable only for its
+  disposable harness.
 - Application containers use read-only root filesystems, drop all Linux
   capabilities, and prevent privilege escalation.
 - The Worker health port remains internal to the Compose network.
 - Terminate TLS in an external reverse proxy or ingress before exposing the web application.
-- The Worker currently performs no domain or Mastodon work.
+- The Worker owns Mastodon streaming, durable core-path tasks, candidate freeze,
+  drawing, publication, recovery, and unsupported-interaction feedback.
 - Database migrations run through the declarative one-shot Compose service.
   Backups, restore testing, production upgrades, and disaster recovery
-  procedures are not defined by this scaffold.
-- Readiness tied to PostgreSQL, singleton ownership, Mastodon streaming, recovery, and task leases must be designed with the corresponding product logic.
+  procedures are not defined by this core-path feature.
+- Healthchecks remain liveness-only; dependency readiness and broader production
+  operations are not defined by this core-path feature.

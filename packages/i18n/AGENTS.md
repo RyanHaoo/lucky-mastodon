@@ -14,7 +14,7 @@ messages/<locale>/worker.json
 
 - `common.json` contains messages genuinely shared across consumers.
 - `web.json` contains browser and web-request copy.
-- `worker.json` contains Worker-originated user-visible messages. It may remain empty until that behavior exists.
+- `worker.json` contains Worker-originated Bot publications and feedback.
 
 ## Package Rules
 

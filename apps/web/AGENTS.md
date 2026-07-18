@@ -28,6 +28,10 @@ The web application owns browser-facing behavior: the Next.js App Router, pages,
 - Keep public giveaway reads independent from OAuth configuration. Public
   timelines use the database-only read runtime and must redact incomplete
   candidate data and internal failure codes.
+- Treat `MASTODON_ORIGIN` as the canonical browser-facing instance origin.
+  `MASTODON_API_ORIGIN` is an optional server-side transport override for
+  isolated tests or compatible proxy topologies and must never affect public
+  links or OAuth authorization destinations.
 - Treat stored Mastodon status content as untrusted HTML. Sanitize it on the
   server before converting it to React elements.
 - Keep deferred giveaway controls absent from the confirmation form. The server

@@ -5,6 +5,7 @@ x-core-environment: &core-environment
   APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
   CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in .env}
   DATABASE_URL: postgresql://${POSTGRES_USER:-lucky_mastodon}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-lucky_mastodon}
+  MASTODON_API_ORIGIN: ${MASTODON_API_ORIGIN:-}
   MASTODON_ORIGIN: ${MASTODON_ORIGIN:?Set MASTODON_ORIGIN in .env}
 
 x-application: &application
@@ -52,7 +53,7 @@ services:
       MASTODON_CLIENT_ID: ${MASTODON_CLIENT_ID:?Set MASTODON_CLIENT_ID in .env}
       MASTODON_CLIENT_SECRET: ${MASTODON_CLIENT_SECRET:?Set MASTODON_CLIENT_SECRET in .env}
     ports:
-      - "${WEB_PORT:-3000}:3000"
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_PORT:-3000}:3000"
     healthcheck:
       test:
         [

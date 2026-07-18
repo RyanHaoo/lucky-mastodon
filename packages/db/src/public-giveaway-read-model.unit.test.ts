@@ -165,6 +165,98 @@ describe("public giveaway timeline projection", () => {
       false,
     );
   });
+
+  it("uses event timing when drawing starts before a snapshot exists", () => {
+    const updatedAt = new Date("2026-07-18T01:30:00.000Z");
+    const timeline = projectPublicGiveawayTimeline(
+      projectionInput({ state: "awaiting_randomness", updatedAt }),
+    );
+
+    expect(timeline.entries.at(-1)).toEqual({
+      kind: "drawing",
+      occurredAt: updatedAt,
+      collectionStartedAt: updatedAt,
+    });
+  });
+
+  it("keeps incomplete determined records private and appends redacted failures", () => {
+    const input = projectionInput({ state: "failed", updatedAt: publishedAt });
+    input.snapshot = {
+      ...completeSnapshot({ candidateCount: 1 }),
+      status: "failed",
+      collectionCompletedAt: null,
+      candidateCount: null,
+      snapshotDigest: null,
+    };
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "failed",
+    ]);
+  });
+
+  it("retains a published result before a later redacted failure", () => {
+    const input = completedProjectionInput();
+    input.event.state = "failed";
+
+    expect(
+      projectPublicGiveawayTimeline(input).entries.map((entry) => entry.kind),
+    ).toEqual(["event-start", "frozen", "result", "published", "failed"]);
+  });
+
+  it("rejects results that cannot be reproduced from frozen inputs", () => {
+    const missingWinner = completedProjectionInput();
+    missingWinner.winners = [
+      { accountId: "missing-account", winnerPosition: 1 },
+    ];
+    expect(() => projectPublicGiveawayTimeline(missingWinner)).toThrow(
+      "Winner is not present in the frozen candidate snapshot.",
+    );
+
+    const incompleteRandomness = completedProjectionInput();
+    incompleteRandomness.randomness = {
+      required: true,
+      round: null,
+      value: "value",
+    };
+    expect(() => projectPublicGiveawayTimeline(incompleteRandomness)).toThrow(
+      "Required public randomness is incomplete.",
+    );
+  });
+
+  it("does not publish from unrelated, failed, or URL-less publications", () => {
+    const variants: PublicGiveawayTimelineProjectionInput["resultPublication"][] =
+      [
+        {
+          kind: "event_notification",
+          state: "published",
+          mastodonStatusUrl: "https://social.example/@bot/200",
+          updatedAt: publishedAt,
+        },
+        {
+          kind: "result_notification",
+          state: "failed",
+          mastodonStatusUrl: "https://social.example/@bot/200",
+          updatedAt: publishedAt,
+        },
+        {
+          kind: "result_notification",
+          state: "published",
+          mastodonStatusUrl: null,
+          updatedAt: publishedAt,
+        },
+      ];
+
+    for (const publication of variants) {
+      const input = completedProjectionInput();
+      input.resultPublication = publication;
+      expect(
+        projectPublicGiveawayTimeline(input).entries.map((entry) => entry.kind),
+      ).toEqual(["event-start", "frozen", "result"]);
+    }
+  });
 });
 
 function projectionInput(

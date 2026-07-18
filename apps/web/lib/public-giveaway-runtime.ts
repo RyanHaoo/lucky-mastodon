@@ -38,6 +38,9 @@ function createReadRuntime() {
 function createRuntime() {
   const appOrigin = new URL(requiredEnvironment("APP_ORIGIN")).origin;
   const mastodonOrigin = new URL(requiredEnvironment("MASTODON_ORIGIN")).origin;
+  const mastodonApiOrigin = new URL(
+    process.env.MASTODON_API_ORIGIN?.trim() || mastodonOrigin,
+  ).origin;
   const readRuntime = getPublicGiveawayReadRuntime();
 
   return {
@@ -49,6 +52,7 @@ function createRuntime() {
     pendingGrants: createMemoryPendingGrantStore(),
     oauthClient: createMastodonOAuthClient({
       origin: mastodonOrigin,
+      apiOrigin: mastodonApiOrigin,
       clientId: requiredEnvironment("MASTODON_CLIENT_ID"),
       clientSecret: requiredEnvironment("MASTODON_CLIENT_SECRET"),
       redirectUri: new URL("/api/auth/mastodon/callback", appOrigin).toString(),
