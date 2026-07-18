@@ -1,4 +1,13 @@
 services:
+  web:
+    environment:
+      MASTODON_ORIGIN: http://external-fakes:4000/mastodon
+
+  worker:
+    environment:
+      MASTODON_ORIGIN: http://external-fakes:4000/mastodon
+      PUBLIC_RANDOMNESS_ORIGIN: http://external-fakes:4000/randomness
+
   external-fakes:
     image: ${IMAGE_PREFIX:-lucky-mastodon}-external-fakes:${APP_VERSION:-local}
     build:
@@ -20,6 +29,9 @@ services:
       retries: 10
       start_period: 5s
     init: true
+    environment:
+      EXTERNAL_FAKE_HOST: 0.0.0.0
+      EXTERNAL_FAKE_PORT: 4000
     networks:
       - application
     read_only: true

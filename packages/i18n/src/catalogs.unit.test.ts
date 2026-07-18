@@ -25,6 +25,7 @@ describe("catalog accessors", () => {
       Common: expect.any(Object),
       HomePage: expect.any(Object),
       Metadata: expect.any(Object),
+      PublicGiveaway: expect.any(Object),
     });
   });
 
@@ -33,6 +34,7 @@ describe("catalog accessors", () => {
     (locale) => {
       expect(getWorkerMessages(locale)).toMatchObject({
         Common: expect.any(Object),
+        PublicGiveaway: expect.any(Object),
       });
     },
   );

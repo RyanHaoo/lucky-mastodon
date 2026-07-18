@@ -17,6 +17,18 @@ npm install
 npm run test:browser:install
 ```
 
+## Environment Contract
+
+Production adapters use `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`,
+`MASTODON_CLIENT_SECRET`, `MASTODON_BOT_ACCESS_TOKEN`, and
+`PUBLIC_RANDOMNESS_ORIGIN`. `APP_ORIGIN` is the externally reachable web
+origin used in Bot links. `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded
+32-byte key used only by server-side credential storage.
+
+The isolated Compose tests override external origins to the deterministic fake
+service. Tracked test defaults contain no reusable credentials, and automated
+tests never read a developer `.env` file.
+
 ## Static Validation
 
 ```powershell

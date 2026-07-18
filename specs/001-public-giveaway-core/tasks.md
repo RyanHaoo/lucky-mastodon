@@ -22,12 +22,12 @@
 
 **Boundary**: May touch root configuration, package manifests, external fake composition, and feature documentation. Must not add product tables or user-facing giveaway routes yet.
 
-- [ ] T001 Add `masto` only to `apps/worker/package.json` and `package-lock.json`; document that OAuth, session cookies, token generation, token digests, and credential encryption use built-in Web/Node APIs, with no new runtime dependencies in `apps/web/package.json` or `packages/mastodon/package.json`
-- [ ] T002 [P] Add core-path environment placeholders and test defaults in `.env.example`, `tests/compose/validation.env`, `compose.yaml`, and `compose.test.yaml`
-- [ ] T003 [P] Add deterministic Mastodon and drand-compatible fake scenario scaffolding in `tests/fakes/external/src/mastodon/`, `tests/fakes/external/src/randomness/`, and `tests/fakes/external/src/app.ts`
-- [ ] T004 [P] Add empty feature-owned localization namespaces for web and Worker copy in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
-- [ ] T005 [P] Keep setup assumptions aligned in `specs/001-public-giveaway-core/quickstart.md` and relevant repository guidance files
-- [ ] T006 Run Block 0 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 0 files
+- [X] T001 Add `masto` only to `apps/worker/package.json` and `package-lock.json`; document that OAuth, session cookies, token generation, token digests, and credential encryption use built-in Web/Node APIs, with no new runtime dependencies in `apps/web/package.json` or `packages/mastodon/package.json`
+- [X] T002 [P] Add core-path environment placeholders and test defaults in `.env.example`, `tests/compose/validation.env`, `compose.yaml`, and `compose.test.yaml`
+- [X] T003 [P] Add deterministic Mastodon and drand-compatible fake scenario scaffolding in `tests/fakes/external/src/mastodon/`, `tests/fakes/external/src/randomness/`, and `tests/fakes/external/src/app.ts`
+- [X] T004 [P] Add empty feature-owned localization namespaces for web and Worker copy in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
+- [X] T005 [P] Keep setup assumptions aligned in `specs/001-public-giveaway-core/quickstart.md` and relevant repository guidance files
+- [X] T006 Run Block 0 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 0 files
 
 ---
 

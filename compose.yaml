@@ -1,13 +1,18 @@
 x-database-environment: &database-environment
   DATABASE_URL: postgresql://${POSTGRES_USER:-lucky_mastodon}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-lucky_mastodon}
 
+x-core-environment: &core-environment
+  APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+  CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in .env}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-lucky_mastodon}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-lucky_mastodon}
+  MASTODON_ORIGIN: ${MASTODON_ORIGIN:?Set MASTODON_ORIGIN in .env}
+
 x-application: &application
   cap_drop:
     - ALL
   depends_on:
     migrate:
       condition: service_completed_successfully
-  environment: *database-environment
   init: true
   networks:
     application:
@@ -42,6 +47,10 @@ services:
       dockerfile: Dockerfile
       target: web-runner
       args: *build-args
+    environment:
+      <<: *core-environment
+      MASTODON_CLIENT_ID: ${MASTODON_CLIENT_ID:?Set MASTODON_CLIENT_ID in .env}
+      MASTODON_CLIENT_SECRET: ${MASTODON_CLIENT_SECRET:?Set MASTODON_CLIENT_SECRET in .env}
     ports:
       - "${WEB_PORT:-3000}:3000"
     healthcheck:
@@ -59,6 +68,10 @@ services:
 
   worker:
     <<: [*application, *worker-image]
+    environment:
+      <<: *core-environment
+      MASTODON_BOT_ACCESS_TOKEN: ${MASTODON_BOT_ACCESS_TOKEN:?Set MASTODON_BOT_ACCESS_TOKEN in .env}
+      PUBLIC_RANDOMNESS_ORIGIN: ${PUBLIC_RANDOMNESS_ORIGIN:?Set PUBLIC_RANDOMNESS_ORIGIN in .env}
     healthcheck:
       test:
         [

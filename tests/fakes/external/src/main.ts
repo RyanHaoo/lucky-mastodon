@@ -2,14 +2,23 @@ import type { AddressInfo } from "node:net";
 import { createExternalFakeApp } from "./app.js";
 import { parseExternalFakeConfig } from "./config.js";
 import { createHealthRouter } from "./health/router.js";
+import { createMastodonRouter } from "./mastodon/router.js";
+import { MastodonScenarioStore } from "./mastodon/scenario-store.js";
+import { createRandomnessRouter } from "./randomness/router.js";
+import { RandomnessScenarioStore } from "./randomness/scenario-store.js";
 import { createExternalFakeServer } from "./server.js";
 
 const config = parseExternalFakeConfig(process.env);
 
-// This is only the composition entry point. Future external protocol routers
-// and WebSocket upgrade handlers must be implemented in independently owned
-// modules and imported here instead of accumulating endpoint logic in main.ts.
-const app = createExternalFakeApp({ routers: [createHealthRouter()] });
+const mastodonStore = new MastodonScenarioStore();
+const randomnessStore = new RandomnessScenarioStore();
+const app = createExternalFakeApp({
+  routers: [
+    createHealthRouter(),
+    createMastodonRouter(mastodonStore),
+    createRandomnessRouter(randomnessStore),
+  ],
+});
 const server = createExternalFakeServer({ app, upgradeHandlers: [] });
 
 server.listen(config.port, config.host, () => {

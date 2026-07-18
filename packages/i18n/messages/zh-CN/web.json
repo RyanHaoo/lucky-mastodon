@@ -6,5 +6,6 @@
     "eyebrow": "Next.js 起始应用",
     "description": "App Router、TypeScript、Biome 和 shadcn/ui 已配置完毕，可以开始开发。",
     "documentationCta": "阅读 Next.js 文档"
-  }
+  },
+  "PublicGiveaway": {}
 }

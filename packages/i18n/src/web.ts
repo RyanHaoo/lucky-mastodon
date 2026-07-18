@@ -10,6 +10,7 @@ const catalogs = {
 } satisfies Record<Locale, object>;
 
 export type WebMessages = (typeof catalogs)[Locale];
+export type PublicGiveawayWebMessages = WebMessages["PublicGiveaway"];
 
 export function getWebMessages(locale: Locale): WebMessages {
   return catalogs[locale];

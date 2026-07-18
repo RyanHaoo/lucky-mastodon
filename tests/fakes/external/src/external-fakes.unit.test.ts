@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createExternalFakeApp } from "./app.js";
 import { parseExternalFakeConfig } from "./config.js";
 import { createHealthRouter } from "./health/router.js";
+import { createMastodonRouter } from "./mastodon/router.js";
+import { MastodonScenarioStore } from "./mastodon/scenario-store.js";
+import { createRandomnessRouter } from "./randomness/router.js";
+import { RandomnessScenarioStore } from "./randomness/scenario-store.js";
 import { createExternalFakeServer } from "./server.js";
 
 const runningServers = new Set<Server>();
@@ -84,6 +88,38 @@ describe("external fake HTTP server", () => {
     expect(missingResponse.status).toBe(404);
     await expect(missingResponse.json()).resolves.toEqual({
       error: "not_found",
+    });
+  });
+
+  it("keeps Mastodon and randomness scenarios deterministic and isolated", async () => {
+    const mastodonStore = new MastodonScenarioStore();
+    const randomnessStore = new RandomnessScenarioStore();
+    const app = createExternalFakeApp({
+      routers: [
+        createMastodonRouter(mastodonStore),
+        createRandomnessRouter(randomnessStore),
+      ],
+    });
+    const server = createExternalFakeServer({ app });
+    const baseUrl = await listen(server);
+
+    const updateResponse = await fetch(`${baseUrl}/mastodon/__test/scenario`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scenario: "supported-unlisted" }),
+    });
+    expect(updateResponse.status).toBe(200);
+    await expect(updateResponse.json()).resolves.toMatchObject({
+      scenario: "supported-unlisted",
+      publications: [],
+    });
+
+    const randomnessResponse = await fetch(
+      `${baseUrl}/randomness/__test/state`,
+    );
+    await expect(randomnessResponse.json()).resolves.toEqual({
+      scenario: "available",
+      requests: [],
     });
   });
 });

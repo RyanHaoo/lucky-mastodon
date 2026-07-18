@@ -22,6 +22,12 @@ Review the values before starting the stack:
 - `WEB_PORT` selects the host port for the web application.
 - `IMAGE_PREFIX`, `APP_VERSION`, and `SOURCE_REVISION` identify both application images from the same release.
 - `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` configure PostgreSQL.
+- `APP_ORIGIN` is the externally reachable web origin included in Bot links.
+- `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`, `MASTODON_CLIENT_SECRET`, and
+  `MASTODON_BOT_ACCESS_TOKEN` configure the same-instance Mastodon integration.
+- `PUBLIC_RANDOMNESS_ORIGIN` selects the drand-compatible HTTP boundary.
+- `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte server-side key for
+  event-scoped credentials.
 - Compose constructs the matching `DATABASE_URL` and supplies it to both application containers.
 
 `POSTGRES_PASSWORD` is required and has no default. Generate a URL-safe random
@@ -33,6 +39,18 @@ $bytes = [byte[]]::new(24)
 [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
 [Convert]::ToHexString($bytes).ToLowerInvariant()
 ```
+
+Generate `CREDENTIAL_ENCRYPTION_KEY` independently from the database password:
+
+```powershell
+$bytes = [byte[]]::new(32)
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+[Convert]::ToBase64String($bytes)
+```
+
+Mastodon client secrets, Bot tokens, and encryption keys are deployment
+secrets. Never commit populated values or reuse the tracked Compose validation
+placeholders outside isolated tests.
 
 Compose embeds the same value into `DATABASE_URL`, so do not use characters
 that require URL percent-encoding. Validate the resolved configuration before
