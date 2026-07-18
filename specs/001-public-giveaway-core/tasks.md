@@ -41,17 +41,17 @@
 
 ### Tests for Block 1
 
-- [ ] T007 [P] Add domain unit tests for event states, deadline validation, winner count validation, candidate deduplication, published candidate ordering, snapshot digest inputs, application-version draw rule labeling, deterministic selection, and no-redraw behavior in `packages/domain/src/public-giveaway-core.unit.test.ts`
-- [ ] T008 [P] Add PostgreSQL integration tests for product migrations, unique target-post events, creation-link token digests, event authorization committed only with created events, durable task leases, snapshot rows, randomness rows, and result rows in `packages/db/test/public-giveaway-core.integration.test.ts`
-- [ ] T009 [P] Add repository unit tests for token digesting, token expiry, encrypted credential envelopes, and session references in `packages/db/src/public-giveaway-security.unit.test.ts`
+- [X] T007 [P] Add domain unit tests for event states, deadline validation, winner count validation, candidate deduplication, published candidate ordering, snapshot digest inputs, application-version draw rule labeling, deterministic selection, and no-redraw behavior in `packages/domain/src/public-giveaway-core.unit.test.ts`
+- [X] T008 [P] Add PostgreSQL integration tests for product migrations, unique target-post events, creation-link token digests, event authorization committed only with created events, durable task leases, snapshot rows, randomness rows, and result rows in `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T009 [P] Add repository unit tests for token digesting, token expiry, encrypted credential envelopes, and session references in `packages/db/src/public-giveaway-security.unit.test.ts`
 
 ### Implementation for Block 1
 
-- [ ] T010 Implement framework-neutral public giveaway entities, state transitions, structured result codes, published candidate ordering, candidate snapshot digest inputs, application-version draw rule labeling, and deterministic winner selection exports in `packages/domain/src/index.ts` and `packages/domain/src/public-giveaway-core.ts`
-- [ ] T011 Implement Drizzle schema, migrations, and migration metadata for all core entities in `packages/db/src/schema.ts` and `packages/db/drizzle/`
-- [ ] T012 Implement repositories for accounts, target posts, inbound notifications, creation links, sessions, event authorization references, public giveaways, snapshots, randomness, results, publications, and durable tasks in `packages/db/src/public-giveaway-repositories.ts` and `packages/db/src/index.ts`
-- [ ] T013 Implement server-only token digest, credential envelope, and session-reference persistence helpers in `packages/db/src/public-giveaway-security.ts`
-- [ ] T014 Run Block 1 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 1 files
+- [X] T010 Implement framework-neutral public giveaway entities, state transitions, structured result codes, published candidate ordering, candidate snapshot digest inputs, application-version draw rule labeling, and deterministic winner selection exports in `packages/domain/src/index.ts` and `packages/domain/src/public-giveaway-core.ts`
+- [X] T011 Implement Drizzle schema, migrations, and migration metadata for all core entities in `packages/db/src/schema.ts` and `packages/db/drizzle/`
+- [X] T012 Implement repositories for accounts, target posts, inbound notifications, creation links, sessions, event authorization references, public giveaways, snapshots, randomness, results, publications, and durable tasks in `packages/db/src/public-giveaway-repositories.ts` and `packages/db/src/index.ts`
+- [X] T013 Implement server-only token digest, credential envelope, and session-reference persistence helpers in `packages/db/src/public-giveaway-security.ts`
+- [X] T014 Run Block 1 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 1 files
 
 ---
 

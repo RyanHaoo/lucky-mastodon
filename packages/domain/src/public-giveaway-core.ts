@@ -1,0 +1,384 @@
+export const PUBLIC_GIVEAWAY_STATES = [
+  "active",
+  "freezing",
+  "awaiting_randomness",
+  "drawn",
+  "result_published",
+  "failed",
+] as const;
+
+export type PublicGiveawayState = (typeof PUBLIC_GIVEAWAY_STATES)[number];
+
+export const PUBLIC_GIVEAWAY_RESULT_CODES = {
+  deadlineTooSoon: "deadline_too_soon",
+  failureCodeNotAllowed: "failure_code_not_allowed",
+  failureCodeRequired: "failure_code_required",
+  invalidDeadline: "invalid_deadline",
+  invalidSelectionInput: "invalid_selection_input",
+  invalidStateTransition: "invalid_state_transition",
+  resultAlreadyDetermined: "result_already_determined",
+  winnerCountOutOfRange: "winner_count_out_of_range",
+} as const;
+
+export type PublicGiveawayResultCode =
+  (typeof PUBLIC_GIVEAWAY_RESULT_CODES)[keyof typeof PUBLIC_GIVEAWAY_RESULT_CODES];
+
+export type PublicGiveawayDomainResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly code: PublicGiveawayResultCode };
+
+export type PublicGiveawayValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: PublicGiveawayResultCode };
+
+export type PublicGiveawayFailureCode = string;
+
+export interface PublicGiveaway {
+  readonly eventId: string;
+  readonly publicId: string;
+  readonly targetPostId: string;
+  readonly organizerAccountId: string;
+  readonly title?: string;
+  readonly deadlineAt: Date;
+  readonly displayTimezone: string;
+  readonly winnerCount: number;
+  readonly eligibilityRule: "favorite_only";
+  readonly state: PublicGiveawayState;
+  readonly failureCode?: PublicGiveawayFailureCode;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly latestEventNotificationId?: string;
+  readonly resultNotificationId?: string;
+}
+
+export interface CandidateSnapshot {
+  readonly snapshotId: string;
+  readonly eventId: string;
+  readonly collectionStartedAt: Date;
+  readonly collectionCompletedAt?: Date;
+  readonly candidateCount: number;
+  readonly snapshotDigest?: string;
+  readonly drawRuleVersion: string;
+  readonly status: "complete" | "failed";
+  readonly failureCode?: PublicGiveawayFailureCode;
+}
+
+export interface CandidateInput {
+  readonly accountId: string;
+  readonly canonicalMaterial: string;
+}
+
+export interface CanonicalCandidate extends CandidateInput {
+  readonly canonicalPosition: number;
+}
+
+export interface PublicRandomnessRecord {
+  readonly randomnessId: string;
+  readonly eventId: string;
+  readonly required: boolean;
+  readonly round?: string;
+  readonly value?: string;
+  readonly lockedAt?: Date;
+  readonly receivedAt?: Date;
+  readonly status:
+    | "not_required"
+    | "locked"
+    | "available"
+    | "retry_pending"
+    | "failed";
+}
+
+export type WinnerResultOutcome =
+  | "no_winner"
+  | "everyone_wins"
+  | "selected_winners";
+
+export interface WinnerResult {
+  readonly resultId: string;
+  readonly eventId: string;
+  readonly snapshotId: string;
+  readonly randomnessId?: string;
+  readonly outcome: WinnerResultOutcome;
+  readonly winnerCount: number;
+  readonly determinedAt: Date;
+}
+
+export interface Winner {
+  readonly accountId: string;
+  readonly winnerPosition: number;
+}
+
+export type DomainHashFunction = (canonicalMaterial: string) => string;
+
+export interface PublicGiveawayStateTransition {
+  readonly state: PublicGiveawayState;
+  readonly failureCode?: PublicGiveawayFailureCode;
+}
+
+const FIVE_MINUTES_IN_MILLISECONDS = 5 * 60 * 1_000;
+
+const allowedStateTransitions: Readonly<
+  Record<PublicGiveawayState, readonly PublicGiveawayState[]>
+> = {
+  active: ["freezing", "failed"],
+  freezing: ["awaiting_randomness", "drawn", "failed"],
+  awaiting_randomness: ["drawn", "failed"],
+  drawn: ["result_published", "failed"],
+  result_published: [],
+  failed: [],
+};
+
+export function transitionPublicGiveawayState(
+  currentState: PublicGiveawayState,
+  nextState: PublicGiveawayState,
+  failureCode?: PublicGiveawayFailureCode,
+): PublicGiveawayDomainResult<PublicGiveawayStateTransition> {
+  if (!allowedStateTransitions[currentState].includes(nextState)) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.invalidStateTransition,
+    };
+  }
+
+  if (nextState === "failed") {
+    if (!failureCode || failureCode.trim().length === 0) {
+      return {
+        ok: false,
+        code: PUBLIC_GIVEAWAY_RESULT_CODES.failureCodeRequired,
+      };
+    }
+
+    return { ok: true, value: { state: nextState, failureCode } };
+  }
+
+  if (failureCode !== undefined) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.failureCodeNotAllowed,
+    };
+  }
+
+  return { ok: true, value: { state: nextState } };
+}
+
+export function validatePublicGiveawayDeadline(
+  deadlineAt: Date,
+  validationTime: Date,
+): PublicGiveawayValidationResult {
+  const deadlineTimestamp = deadlineAt.getTime();
+  const validationTimestamp = validationTime.getTime();
+
+  if (
+    !Number.isFinite(deadlineTimestamp) ||
+    !Number.isFinite(validationTimestamp)
+  ) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.invalidDeadline,
+    };
+  }
+
+  if (deadlineTimestamp - validationTimestamp < FIVE_MINUTES_IN_MILLISECONDS) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.deadlineTooSoon,
+    };
+  }
+
+  return { ok: true };
+}
+
+export function validateWinnerCount(
+  winnerCount: number,
+): PublicGiveawayValidationResult {
+  if (!Number.isInteger(winnerCount) || winnerCount < 1 || winnerCount > 20) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.winnerCountOutOfRange,
+    };
+  }
+
+  return { ok: true };
+}
+
+function compareCanonicalText(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+
+  if (left > right) {
+    return 1;
+  }
+
+  return 0;
+}
+
+export function canonicalizeCandidates(
+  candidates: readonly CandidateInput[],
+): readonly CanonicalCandidate[] {
+  const candidatesByAccountId = new Map<string, CandidateInput>();
+
+  for (const candidate of candidates) {
+    const existingCandidate = candidatesByAccountId.get(candidate.accountId);
+
+    if (
+      existingCandidate === undefined ||
+      compareCanonicalText(
+        candidate.canonicalMaterial,
+        existingCandidate.canonicalMaterial,
+      ) < 0
+    ) {
+      candidatesByAccountId.set(candidate.accountId, {
+        accountId: candidate.accountId,
+        canonicalMaterial: candidate.canonicalMaterial,
+      });
+    }
+  }
+
+  const orderedCandidates = [...candidatesByAccountId.values()].sort(
+    (left, right) =>
+      compareCanonicalText(left.canonicalMaterial, right.canonicalMaterial) ||
+      compareCanonicalText(left.accountId, right.accountId),
+  );
+
+  return Object.freeze(
+    orderedCandidates.map((candidate, index) =>
+      Object.freeze({ ...candidate, canonicalPosition: index + 1 }),
+    ),
+  );
+}
+
+function orderCanonicalCandidates(
+  candidates: readonly CanonicalCandidate[],
+): readonly CanonicalCandidate[] {
+  return [...candidates].sort(
+    (left, right) =>
+      left.canonicalPosition - right.canonicalPosition ||
+      compareCanonicalText(left.canonicalMaterial, right.canonicalMaterial) ||
+      compareCanonicalText(left.accountId, right.accountId),
+  );
+}
+
+export function buildCandidateSnapshotMaterial(
+  candidates: readonly CanonicalCandidate[],
+): string {
+  return JSON.stringify({
+    format: "lucky-mastodon-candidate-snapshot-v1",
+    candidates: orderCanonicalCandidates(candidates).map((candidate) => ({
+      accountId: candidate.accountId,
+      canonicalMaterial: candidate.canonicalMaterial,
+    })),
+  });
+}
+
+export interface CandidateSnapshotDigest {
+  readonly material: string;
+  readonly digest: string;
+}
+
+export function createCandidateSnapshotDigest(
+  candidates: readonly CanonicalCandidate[],
+  hash: DomainHashFunction,
+): CandidateSnapshotDigest {
+  const material = buildCandidateSnapshotMaterial(candidates);
+  return Object.freeze({ material, digest: hash(material) });
+}
+
+export function createDrawRuleVersion(applicationVersion: string): string {
+  if (applicationVersion.trim().length === 0) {
+    throw new TypeError("Application version must not be empty");
+  }
+
+  return applicationVersion;
+}
+
+export interface WinnerSelectionMaterialInput {
+  readonly candidate: CanonicalCandidate;
+  readonly snapshotDigest: string;
+  readonly randomnessValue: string;
+  readonly drawRuleVersion: string;
+}
+
+export function buildWinnerSelectionMaterial(
+  input: WinnerSelectionMaterialInput,
+): string {
+  return JSON.stringify({
+    format: "lucky-mastodon-winner-selection-v1",
+    drawRuleVersion: input.drawRuleVersion,
+    snapshotDigest: input.snapshotDigest,
+    randomnessValue: input.randomnessValue,
+    accountId: input.candidate.accountId,
+    canonicalPosition: input.candidate.canonicalPosition,
+    canonicalMaterial: input.candidate.canonicalMaterial,
+  });
+}
+
+export interface DeterministicWinnerSelectionInput {
+  readonly candidates: readonly CanonicalCandidate[];
+  readonly winnerCount: number;
+  readonly snapshotDigest: string;
+  readonly randomnessValue: string;
+  readonly drawRuleVersion: string;
+  readonly resultAlreadyDetermined?: boolean;
+  readonly hash: DomainHashFunction;
+}
+
+interface RankedCandidate {
+  readonly candidate: CanonicalCandidate;
+  readonly hashRank: string;
+}
+
+export function selectDeterministicWinners(
+  input: DeterministicWinnerSelectionInput,
+): PublicGiveawayDomainResult<readonly Winner[]> {
+  if (input.resultAlreadyDetermined === true) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.resultAlreadyDetermined,
+    };
+  }
+
+  if (
+    !validateWinnerCount(input.winnerCount).ok ||
+    input.winnerCount >= input.candidates.length ||
+    input.snapshotDigest.length === 0 ||
+    input.randomnessValue.length === 0 ||
+    input.drawRuleVersion.length === 0
+  ) {
+    return {
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.invalidSelectionInput,
+    };
+  }
+
+  const rankedCandidates: RankedCandidate[] = orderCanonicalCandidates(
+    input.candidates,
+  ).map((candidate) => ({
+    candidate,
+    hashRank: input.hash(
+      buildWinnerSelectionMaterial({
+        candidate,
+        snapshotDigest: input.snapshotDigest,
+        randomnessValue: input.randomnessValue,
+        drawRuleVersion: input.drawRuleVersion,
+      }),
+    ),
+  }));
+
+  rankedCandidates.sort(
+    (left, right) =>
+      compareCanonicalText(left.hashRank, right.hashRank) ||
+      left.candidate.canonicalPosition - right.candidate.canonicalPosition,
+  );
+
+  const winners = rankedCandidates
+    .slice(0, input.winnerCount)
+    .map((rankedCandidate, index) =>
+      Object.freeze({
+        accountId: rankedCandidate.candidate.accountId,
+        winnerPosition: index + 1,
+      }),
+    );
+
+  return { ok: true, value: Object.freeze(winners) };
+}
