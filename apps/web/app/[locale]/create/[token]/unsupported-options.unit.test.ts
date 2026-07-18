@@ -1,0 +1,93 @@
+import { getWebMessages } from "@lucky-mastodon/i18n/web";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type CreationFlowRepository,
+  confirmPublicGiveawayWithDependencies,
+  createMemoryPendingGrantStore,
+} from "./create-flow";
+
+const NOW = new Date("2026-07-18T02:00:00.000Z");
+
+describe("unsupported confirmation options", () => {
+  it.each(["llmPrompt", "boostEligibility", "editEvent", "cancelEvent"])(
+    "rejects the deferred %s field before repository access",
+    async (field) => {
+      const repository = createRepository();
+      const formData = validFormData();
+      formData.set(field, "requested");
+
+      await expect(
+        confirmPublicGiveawayWithDependencies(
+          {
+            token: "creation-token",
+            sessionReference: "session-reference",
+            formData,
+            now: NOW,
+          },
+          {
+            repository,
+            pendingGrants: createMemoryPendingGrantStore(),
+            credentialEncryptionKey:
+              "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          },
+        ),
+      ).resolves.toMatchObject({
+        status: "error",
+        code: "unsupported_input",
+      });
+      expect(repository.findValidCreationLink).not.toHaveBeenCalled();
+      expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a boost-based eligibility rule with localized feedback", async () => {
+    const repository = createRepository();
+    const formData = validFormData();
+    formData.set("eligibilityRule", "boost_only");
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: "creation-token",
+        sessionReference: "session-reference",
+        formData,
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: createMemoryPendingGrantStore(),
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "error",
+      code: "unsupported_input",
+    });
+    expect(
+      getWebMessages("zh-CN").PublicGiveaway.confirmation.errors
+        .unsupportedInput,
+    ).toBe("提交内容包含暂不支持的设置。");
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+});
+
+function validFormData(): FormData {
+  const formData = new FormData();
+  formData.set("title", "Summer giveaway");
+  formData.set("deadline", "2026-07-18T10:10");
+  formData.set("displayTimezone", "Asia/Shanghai");
+  formData.set("winnerCount", "1");
+  formData.set("eligibilityRule", "favorite_only");
+  return formData;
+}
+
+function createRepository(): CreationFlowRepository {
+  return {
+    findValidCreationLink: vi.fn(),
+    findTargetPost: vi.fn(),
+    findAccount: vi.fn(),
+    findWebSession: vi.fn(),
+    createWebSession: vi.fn(),
+    createEventWithAuthorization: vi.fn(),
+  };
+}

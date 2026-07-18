@@ -177,7 +177,8 @@ export type MastodonOAuthAuthorizationResult =
 export type MastodonPublicationKind =
   | "creation_link"
   | "event_notification"
-  | "result_notification";
+  | "result_notification"
+  | "unsupported_feedback";
 
 export interface MastodonPublicationRequest {
   readonly kind: MastodonPublicationKind;

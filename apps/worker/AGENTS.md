@@ -4,7 +4,10 @@ This guide applies to `apps/worker`. Read the repository-level [agent guide](../
 
 ## Responsibility
 
-The Worker owns long-running, non-HTTP product work. Future Mastodon streaming, recovery, durable task execution, scheduling, and publication coordination belong here. The current implementation is intentionally a no-op process with an operational health server.
+The Worker owns long-running, non-HTTP product work. It supervises Mastodon
+notifications, executes durable giveaway tasks, freezes candidate snapshots,
+draws results, and coordinates Bot publications. Its HTTP server remains an
+operational liveness interface only.
 
 ## Process Rules
 
@@ -15,6 +18,9 @@ The Worker owns long-running, non-HTTP product work. Future Mastodon streaming, 
 - Do not add pages, browser code, user sessions, or OAuth flows. Those interfaces belong to the web application.
 - Keep Worker-specific Mastodon streaming and recovery behavior in this app. Move only genuinely reusable contracts and adapters into shared packages.
 - Do not hide domain decisions inside the health server, process bootstrap, or signal handlers.
+- Route unsupported toot interactions through the reusable feedback task. Keep
+  feedback idempotent and localized, and do not create giveaway records for an
+  unsupported interaction.
 
 ## Commands
 

@@ -21,6 +21,10 @@ import {
   type PublicGiveawayCreationRepository,
 } from "./tasks/public-giveaway-creation.js";
 import {
+  createPublishUnsupportedFeedbackHandler,
+  type PublicGiveawayFeedbackRepository,
+} from "./tasks/public-giveaway-feedback.js";
+import {
   createClosePublicGiveawayHandler,
   createFinalizePublicGiveawaySnapshotHandler,
   createFreezeFavoriteCandidatesHandler,
@@ -67,6 +71,7 @@ async function main(): Promise<void> {
       databaseConnection.database,
     );
     const creationRepository: PublicGiveawayCreationRepository = repository;
+    const feedbackRepository: PublicGiveawayFeedbackRepository = repository;
     const resultRepository: PublicGiveawayResultRepository = repository;
     const mastodon = createMastoWorkerAdapter({
       mastodonOrigin: config.mastodonOrigin,
@@ -110,6 +115,11 @@ async function main(): Promise<void> {
         repository: creationRepository,
         publish: (request) => mastodon.publish(request),
         publicWebOrigin: config.appOrigin,
+        locale: defaultLocale,
+      }),
+      publish_unsupported_feedback: createPublishUnsupportedFeedbackHandler({
+        repository: feedbackRepository,
+        publish: (request) => mastodon.publish(request),
         locale: defaultLocale,
       }),
       close_public_giveaway: createClosePublicGiveawayHandler({

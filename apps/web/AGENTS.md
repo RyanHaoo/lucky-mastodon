@@ -30,6 +30,9 @@ The web application owns browser-facing behavior: the Next.js App Router, pages,
   candidate data and internal failure codes.
 - Treat stored Mastodon status content as untrusted HTML. Sanitize it on the
   server before converting it to React elements.
+- Keep deferred giveaway controls absent from the confirmation form. The server
+  action must reject unknown fields and any eligibility rule other than the
+  implemented favorite-only rule before persistence.
 
 ## Commands
 

@@ -54,6 +54,22 @@ describe("ConfirmationForm", () => {
     );
   });
 
+  it("exposes only the supported manual confirmation controls", () => {
+    const { container } = renderForm();
+
+    const controlNames = [...container.querySelectorAll("[name]")].map(
+      (control) => control.getAttribute("name"),
+    );
+    expect(controlNames).toEqual([
+      "title",
+      "deadline",
+      "displayTimezone",
+      "winnerCount",
+      "eligibilityRule",
+    ]);
+    expect(screen.queryByRole("button", { name: /edit|cancel/i })).toBeNull();
+  });
+
   it("disables submission and announces pending state", async () => {
     const user = userEvent.setup();
     let resolveAction:
@@ -114,7 +130,7 @@ describe("ConfirmationForm", () => {
 });
 
 function renderForm(action: ConfirmationAction = vi.fn()) {
-  render(
+  return render(
     <ConfirmationForm
       action={action}
       messages={messages}

@@ -1,3 +1,4 @@
+import { PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS } from "@lucky-mastodon/domain";
 import { describe, expect, it, vi } from "vitest";
 import { createDurableTaskExecutor } from "./durable-task-executor.js";
 import {
@@ -119,64 +120,111 @@ describe("process_mention_notification", () => {
     ).not.toContain("plaintext-token");
   });
 
-  it("records unsupported visibility without creating a link", async () => {
-    const repository = createRepository();
-    const handler = createProcessMentionNotificationHandler({
-      repository,
-      botAccountId: "bot-1",
-      instanceOrigin: "https://mastodon.example",
-      clock: () => now,
-      loadNotification: vi.fn().mockResolvedValue({
-        notificationId: "notification-private",
-        notificationType: "mention",
-        account: {
-          mastodonAccountId: "organizer-external-1",
-          username: "ryan",
-          acct: "ryan",
-          displayName: "Ryan",
-          url: "https://mastodon.example/@ryan",
-          instanceOrigin: "https://mastodon.example",
-        },
-        status: {
-          mastodonStatusId: "status-private",
-          uri: "https://mastodon.example/users/ryan/statuses/2",
-          url: "https://mastodon.example/@ryan/2",
-          visibility: "private",
-          content: "@lucky draw",
-          author: {
+  it.each([
+    {
+      visibility: "private",
+      organizerAcct: "ryan",
+      organizerOrigin: "https://mastodon.example",
+      classification: PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.privateEvent,
+      feedbackCode: "unsupported_private_event",
+    },
+    {
+      visibility: "direct",
+      organizerAcct: "ryan",
+      organizerOrigin: "https://mastodon.example",
+      classification: PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.directMention,
+      feedbackCode: "unsupported_direct_mention",
+    },
+    {
+      visibility: "public",
+      organizerAcct: "ryan@remote.example",
+      organizerOrigin: "https://remote.example",
+      classification:
+        PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.remoteOrganizer,
+      feedbackCode: "unsupported_remote_organizer",
+    },
+  ] as const)(
+    "routes $classification through unsupported feedback without creating a link",
+    async ({
+      visibility,
+      organizerAcct,
+      organizerOrigin,
+      classification,
+      feedbackCode,
+    }) => {
+      const repository = createRepository();
+      vi.mocked(repository.upsertAccount).mockResolvedValue({
+        accountId: "organizer-1",
+      });
+      const createCreationSecret = vi.fn();
+      const handler = createProcessMentionNotificationHandler({
+        repository,
+        botAccountId: "bot-1",
+        instanceOrigin: "https://mastodon.example",
+        clock: () => now,
+        loadNotification: vi.fn().mockResolvedValue({
+          notificationId: `notification-${classification}`,
+          notificationType: "mention",
+          account: {
             mastodonAccountId: "organizer-external-1",
             username: "ryan",
-            acct: "ryan",
+            acct: organizerAcct,
             displayName: "Ryan",
             url: "https://mastodon.example/@ryan",
-            instanceOrigin: "https://mastodon.example",
+            instanceOrigin: organizerOrigin,
           },
-          mentions: [
-            {
-              mastodonAccountId: "bot-1",
-              username: "lucky",
-              acct: "lucky",
-              url: "https://mastodon.example/@lucky",
-              instanceOrigin: "https://mastodon.example",
+          status: {
+            mastodonStatusId: `status-${classification}`,
+            uri: "https://mastodon.example/users/ryan/statuses/2",
+            url: "https://mastodon.example/@ryan/2",
+            visibility,
+            content: "@lucky draw",
+            author: {
+              mastodonAccountId: "organizer-external-1",
+              username: "ryan",
+              acct: organizerAcct,
+              displayName: "Ryan",
+              url: "https://mastodon.example/@ryan",
+              instanceOrigin: organizerOrigin,
             },
-          ],
+            mentions: [
+              {
+                mastodonAccountId: "bot-1",
+                username: "lucky",
+                acct: "lucky",
+                url: "https://mastodon.example/@lucky",
+                instanceOrigin: "https://mastodon.example",
+              },
+            ],
+          },
+        }),
+        createCreationSecret,
+      });
+
+      await handler({ notificationId: `notification-${classification}` });
+
+      expect(repository.recordInboundNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          notificationId: `notification-${classification}`,
+          processingState: "ignored",
+          reasonCode: feedbackCode,
+        }),
+      );
+      expect(repository.enqueueTask).toHaveBeenCalledWith({
+        taskType: "publish_unsupported_feedback",
+        idempotencyKey: `publish_unsupported_feedback:notification-${classification}`,
+        payload: {
+          classification,
+          recipientAccountId: "organizer-1",
+          replyToStatusId: `status-${classification}`,
         },
-      }),
-      createCreationSecret: vi.fn(),
-    });
-
-    await handler({ notificationId: "notification-private" });
-
-    expect(repository.recordInboundNotification).toHaveBeenCalledWith(
-      expect.objectContaining({
-        notificationId: "notification-private",
-        processingState: "ignored",
-        reasonCode: "unsupported_visibility",
-      }),
-    );
-    expect(repository.createCreationLink).not.toHaveBeenCalled();
-    expect(repository.enqueueTask).not.toHaveBeenCalled();
-  });
+        runAt: now,
+      });
+      expect(repository.upsertTargetPost).not.toHaveBeenCalled();
+      expect(repository.createCreationLink).not.toHaveBeenCalled();
+      expect(createCreationSecret).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("publish_creation_link", () => {
@@ -409,6 +457,7 @@ describe("durable task polling", () => {
         process_mention_notification: vi.fn(),
         publish_creation_link: publishCreationLink,
         publish_event_notification: vi.fn(),
+        publish_unsupported_feedback: vi.fn(),
         close_public_giveaway: vi.fn(),
         freeze_favorite_candidates: vi.fn(),
         finalize_public_giveaway_snapshot: vi.fn(),
@@ -449,6 +498,7 @@ describe("durable task polling", () => {
         process_mention_notification: vi.fn(),
         publish_creation_link: vi.fn(),
         publish_event_notification: vi.fn(),
+        publish_unsupported_feedback: vi.fn(),
         close_public_giveaway: vi.fn(),
         freeze_favorite_candidates: vi.fn(),
         finalize_public_giveaway_snapshot: vi.fn(),

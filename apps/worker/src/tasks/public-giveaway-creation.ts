@@ -4,6 +4,11 @@ import {
   decryptCredential,
   encryptCredential,
 } from "@lucky-mastodon/db";
+import {
+  getPublicGiveawayUnsupportedFeedback,
+  PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
+  type PublicGiveawayUnsupportedClassification,
+} from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
 import {
   formatPublicGiveawayWorkerMessage,
@@ -14,6 +19,7 @@ import {
   buildEventPublicationRequest,
   buildPublicationIdempotencyKey,
   classifyPublicGiveawayMention,
+  MASTODON_MENTION_CLASSIFICATION_CODES,
   type MastodonPublicationRequest,
   type NormalizedMastodonMentionNotification,
   type SupportedPublicGiveawayVisibility,
@@ -200,6 +206,42 @@ export function createProcessMentionNotificationHandler(
       supportedInstanceOrigin: dependencies.instanceOrigin,
     });
     if (!classification.supported) {
+      const unsupportedClassification = classifyUnsupportedMentionFeedback(
+        classification.code,
+        notification.status?.visibility,
+      );
+      if (unsupportedClassification && notification.status) {
+        const status = notification.status;
+        const organizer = await dependencies.repository.upsertAccount({
+          instanceOrigin: status.author.instanceOrigin,
+          mastodonAccountId: status.author.mastodonAccountId,
+          acct: status.author.acct,
+          url: status.author.url,
+          lastSeenAt: receivedAt,
+        });
+        const feedback = getPublicGiveawayUnsupportedFeedback(
+          unsupportedClassification,
+        );
+        await dependencies.repository.recordInboundNotification({
+          notificationId,
+          notificationType: notification.notificationType,
+          rawReceivedAt: receivedAt,
+          processingState: "ignored",
+          reasonCode: feedback.code,
+        });
+        await dependencies.repository.enqueueTask({
+          taskType: "publish_unsupported_feedback",
+          idempotencyKey: `publish_unsupported_feedback:${notificationId}`,
+          payload: {
+            classification: unsupportedClassification,
+            recipientAccountId: organizer.accountId,
+            replyToStatusId: status.mastodonStatusId,
+          },
+          runAt: receivedAt,
+        });
+        return;
+      }
+
       await dependencies.repository.recordInboundNotification({
         notificationId,
         notificationType: notification.notificationType,
@@ -255,6 +297,27 @@ export function createProcessMentionNotificationHandler(
       runAt: receivedAt,
     });
   };
+}
+
+function classifyUnsupportedMentionFeedback(
+  mentionCode: string,
+  visibility: string | undefined,
+): PublicGiveawayUnsupportedClassification | null {
+  if (mentionCode === MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer) {
+    return PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.remoteOrganizer;
+  }
+  if (
+    mentionCode !== MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedVisibility
+  ) {
+    return null;
+  }
+  if (visibility === "private") {
+    return PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.privateEvent;
+  }
+  if (visibility === "direct") {
+    return PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.directMention;
+  }
+  return null;
 }
 
 interface PublicationDependencies {

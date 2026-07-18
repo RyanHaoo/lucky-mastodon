@@ -1,3 +1,7 @@
+import {
+  isPublicGiveawayUnsupportedClassification,
+  type PublicGiveawayUnsupportedClassification,
+} from "@lucky-mastodon/domain";
 import { TaskHandlerError } from "./public-giveaway-creation.js";
 
 interface ClaimedTask {
@@ -25,6 +29,11 @@ export interface PublicGiveawayTaskHandlers {
   }) => Promise<void>;
   readonly publish_event_notification: (payload: {
     eventId: string;
+  }) => Promise<void>;
+  readonly publish_unsupported_feedback: (payload: {
+    classification: PublicGiveawayUnsupportedClassification;
+    recipientAccountId: string;
+    replyToStatusId: string;
   }) => Promise<void>;
   readonly close_public_giveaway: (payload: {
     eventId: string;
@@ -131,6 +140,12 @@ async function dispatchTask(
       return handlers.publish_event_notification({
         eventId: requiredString(task.payload, "eventId"),
       });
+    case "publish_unsupported_feedback":
+      return handlers.publish_unsupported_feedback({
+        classification: requiredUnsupportedClassification(task.payload),
+        recipientAccountId: requiredString(task.payload, "recipientAccountId"),
+        replyToStatusId: requiredString(task.payload, "replyToStatusId"),
+      });
     case "close_public_giveaway":
       return handlers.close_public_giveaway({
         eventId: requiredString(task.payload, "eventId"),
@@ -164,6 +179,16 @@ function requiredString(payload: Record<string, unknown>, key: string): string {
     throw new TaskHandlerError("invalid_task_payload");
   }
   return value;
+}
+
+function requiredUnsupportedClassification(
+  payload: Record<string, unknown>,
+): PublicGiveawayUnsupportedClassification {
+  const classification = payload.classification;
+  if (!isPublicGiveawayUnsupportedClassification(classification)) {
+    throw new TaskHandlerError("invalid_task_payload");
+  }
+  return classification;
 }
 
 function abortableSleep(

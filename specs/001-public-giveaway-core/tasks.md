@@ -143,19 +143,19 @@
 
 ### Tests for User Story 3
 
-- [ ] T045 [P] [US3] Add domain unit tests for unsupported feedback codes and deferred capability classifications in `packages/domain/src/public-giveaway-feedback.unit.test.ts`
-- [ ] T046 [P] [US3] Add Worker unit tests for reusable Bot unsupported feedback publication and idempotency in `apps/worker/src/tasks/public-giveaway-feedback.unit.test.ts`
-- [ ] T047 [P] [US3] Add web tests proving no LLM controls, no boost options, no edit/cancel actions, and localized unsupported validation in `apps/web/app/[locale]/create/[token]/unsupported-options.unit.test.ts`
-- [ ] T048 [P] [US3] Add fake-service tests for private mention, direct mention, and remote organizer unsupported scenarios in `tests/fakes/external/src/mastodon/public-giveaway-unsupported.unit.test.ts`
+- [X] T045 [P] [US3] Add domain unit tests for unsupported feedback codes and deferred capability classifications in `packages/domain/src/public-giveaway-feedback.unit.test.ts`
+- [X] T046 [P] [US3] Add Worker unit tests for reusable Bot unsupported feedback publication and idempotency in `apps/worker/src/tasks/public-giveaway-feedback.unit.test.ts`
+- [X] T047 [P] [US3] Add web tests proving no LLM controls, no boost options, no edit/cancel actions, and localized unsupported validation in `apps/web/app/[locale]/create/[token]/unsupported-options.unit.test.ts`
+- [X] T048 [P] [US3] Add fake-service tests for private mention, direct mention, and remote organizer unsupported scenarios in `tests/fakes/external/src/mastodon/public-giveaway-unsupported.unit.test.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T049 [US3] Implement reusable unsupported/failure feedback codes and message selection contracts in `packages/domain/src/public-giveaway-feedback.ts` and `packages/domain/src/index.ts`
-- [ ] T050 [US3] Implement Worker reusable Bot feedback renderer and `publish_unsupported_feedback` task integration in `apps/worker/src/tasks/public-giveaway-feedback.ts`
-- [ ] T051 [US3] Integrate unsupported private/direct/remote mention handling into Worker ingestion without creating events in `apps/worker/src/tasks/public-giveaway-creation.ts`
-- [ ] T052 [US3] Enforce no LLM, no boost, no edit, and no cancel controls in the web confirmation flow in `apps/web/app/[locale]/create/[token]/page.tsx` and `apps/web/components/public-giveaway/confirmation-form.tsx`
-- [ ] T053 [US3] Add localized unsupported feedback messages for web and Worker surfaces in `packages/i18n/messages/zh-CN/web.json` and `packages/i18n/messages/zh-CN/worker.json`
-- [ ] T054 [US3] Run Block 5 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 5 files
+- [X] T049 [US3] Implement reusable unsupported/failure feedback codes and message selection contracts in `packages/domain/src/public-giveaway-feedback.ts` and `packages/domain/src/index.ts`
+- [X] T050 [US3] Implement Worker reusable Bot feedback renderer and `publish_unsupported_feedback` task integration in `apps/worker/src/tasks/public-giveaway-feedback.ts`
+- [X] T051 [US3] Integrate unsupported private/direct/remote mention handling into Worker ingestion without creating events in `apps/worker/src/tasks/public-giveaway-creation.ts`
+- [X] T052 [US3] Enforce no LLM, no boost, no edit, and no cancel controls in the web confirmation flow in `apps/web/app/[locale]/create/[token]/page.tsx` and `apps/web/components/public-giveaway/confirmation-form.tsx`
+- [X] T053 [US3] Add localized unsupported feedback messages for web and Worker surfaces in `packages/i18n/messages/zh-CN/web.json` and `packages/i18n/messages/zh-CN/worker.json`
+- [X] T054 [US3] Run Block 5 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 5 files
 
 ---
 

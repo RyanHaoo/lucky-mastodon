@@ -6,6 +6,13 @@
     "resultNoWinner": "{mentions} 本次抽奖没有符合条件的参与者。\n详情：{detailsUrl}",
     "resultEveryoneWins": "{mentions} 本次抽奖的所有参与者均获奖，无需使用公开随机数。\n详情：{detailsUrl}",
     "resultSelectedWinners": "{mentions} 抽奖结果已产生。\n详情：{detailsUrl}",
-    "eventFailure": "抽奖未能完成（{failureCode}）。\n详情：{detailsUrl}"
+    "eventFailure": "抽奖未能完成（{failureCode}）。\n详情：{detailsUrl}",
+    "unsupportedPrivateEvent": "当前版本不支持私密抽奖，请使用公开或未列出的帖子发起抽奖。",
+    "unsupportedDirectMention": "当前版本不支持通过私信发起抽奖，请使用公开或未列出的帖子。",
+    "unsupportedRemoteOrganizer": "当前版本仅支持与机器人位于同一站点的发起者。",
+    "unsupportedBoostEligibility": "当前版本仅支持按收藏确定参与资格，不支持按转发确定资格。",
+    "unsupportedEditing": "当前版本不支持编辑已创建的抽奖。",
+    "unsupportedCancellation": "当前版本不支持取消已创建的抽奖。",
+    "unsupportedLlmParsing": "当前版本不支持使用大语言模型解析抽奖设置，请手动填写设置。"
   }
 }
