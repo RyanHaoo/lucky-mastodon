@@ -72,7 +72,6 @@ services:
     environment:
       <<: *core-environment
       MASTODON_BOT_ACCESS_TOKEN: ${MASTODON_BOT_ACCESS_TOKEN:?Set MASTODON_BOT_ACCESS_TOKEN in .env}
-      PUBLIC_RANDOMNESS_ORIGIN: ${PUBLIC_RANDOMNESS_ORIGIN:?Set PUBLIC_RANDOMNESS_ORIGIN in .env}
     healthcheck:
       test:
         [

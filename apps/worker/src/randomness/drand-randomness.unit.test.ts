@@ -34,10 +34,14 @@ vi.mock("drand-client", () => {
   };
 });
 
-import { createDrandRandomnessBoundary } from "./drand-randomness.js";
+import {
+  createQuicknetRandomnessBoundary,
+  createSystemTestRandomnessBoundary,
+} from "./drand-randomness.js";
 
-describe("createDrandRandomnessBoundary", () => {
+describe("Quicknet randomness boundary", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     drandMocks.chainInfo.mockResolvedValue({ period: 3 });
     drandMocks.latest.mockResolvedValue({ round: 41 });
     drandMocks.fetchBeacon.mockResolvedValue({
@@ -49,12 +53,12 @@ describe("createDrandRandomnessBoundary", () => {
     );
   });
 
-  it("normalizes the origin and enables pinned beacon verification by default", () => {
-    createDrandRandomnessBoundary({ origin: "https://drand.example/" });
+  it("pins the complete Quicknet endpoint and always enables chain verification", () => {
+    createQuicknetRandomnessBoundary();
 
     expect(drandMocks.createChain).toHaveBeenCalledWith(
       expect.anything(),
-      "https://drand.example",
+      "https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
       expect.objectContaining({
         disableBeaconVerification: false,
         noCache: true,
@@ -74,11 +78,8 @@ describe("createDrandRandomnessBoundary", () => {
     );
   });
 
-  it("can disable beacon verification for a controlled local service", () => {
-    createDrandRandomnessBoundary({
-      origin: "http://external-fakes:4000/randomness/",
-      verifyBeacon: false,
-    });
+  it("uses the fixed unverified local boundary only for the system-test factory", () => {
+    createSystemTestRandomnessBoundary();
 
     expect(drandMocks.createChain).toHaveBeenCalledWith(
       expect.anything(),
@@ -91,9 +92,7 @@ describe("createDrandRandomnessBoundary", () => {
   });
 
   it("locks the round after the latest verified beacon and waits for its scheduled time", async () => {
-    const boundary = createDrandRandomnessBoundary({
-      origin: "https://drand.example",
-    });
+    const boundary = createQuicknetRandomnessBoundary();
     const now = new Date("2026-07-18T04:00:10.000Z");
 
     await expect(boundary.lockFutureRound(now)).resolves.toEqual({
@@ -112,9 +111,7 @@ describe("createDrandRandomnessBoundary", () => {
     drandMocks.roundTime.mockReturnValue(
       new Date("2026-07-18T04:00:00.000Z").getTime(),
     );
-    const boundary = createDrandRandomnessBoundary({
-      origin: "https://drand.example",
-    });
+    const boundary = createQuicknetRandomnessBoundary();
     const now = new Date("2026-07-18T04:00:10.000Z");
 
     await expect(boundary.lockFutureRound(now)).resolves.toEqual({
@@ -123,10 +120,35 @@ describe("createDrandRandomnessBoundary", () => {
     });
   });
 
-  it("returns the fetched beacon round and randomness", async () => {
-    const boundary = createDrandRandomnessBoundary({
-      origin: "https://drand.example",
+  it("checks and reports the latest verified beacon", async () => {
+    drandMocks.fetchBeacon.mockResolvedValue({
+      round: 41,
+      randomness: "aabbcc",
     });
+    const boundary = createQuicknetRandomnessBoundary();
+
+    await expect(boundary.checkLatest()).resolves.toEqual({ round: "41" });
+
+    const client = drandMocks.createClient.mock.calls[0]?.[0];
+    expect(drandMocks.chainInfo).toHaveBeenCalledOnce();
+    expect(drandMocks.latest).toHaveBeenCalledOnce();
+    expect(drandMocks.fetchBeacon).toHaveBeenCalledWith(client, 41);
+  });
+
+  it("rejects a chain that does not match the pinned Quicknet identity", async () => {
+    drandMocks.chainInfo.mockRejectedValue(
+      new Error("chain info did not match verification params"),
+    );
+    const boundary = createQuicknetRandomnessBoundary();
+
+    await expect(boundary.checkLatest()).rejects.toThrow(
+      "chain info did not match verification params",
+    );
+    expect(drandMocks.latest).not.toHaveBeenCalled();
+  });
+
+  it("returns the fetched beacon round and randomness", async () => {
+    const boundary = createQuicknetRandomnessBoundary();
 
     await expect(boundary.get("42")).resolves.toEqual({
       round: "42",
@@ -139,9 +161,7 @@ describe("createDrandRandomnessBoundary", () => {
   it.each(["0", "-1", "1.5", "not-a-round", "9007199254740992"])(
     "rejects invalid round %s before fetching",
     async (round) => {
-      const boundary = createDrandRandomnessBoundary({
-        origin: "https://drand.example",
-      });
+      const boundary = createQuicknetRandomnessBoundary();
 
       await expect(boundary.get(round)).rejects.toThrow(
         new TypeError("drand round must be a positive safe integer"),
@@ -152,9 +172,7 @@ describe("createDrandRandomnessBoundary", () => {
 
   it("propagates failures from the drand client", async () => {
     drandMocks.fetchBeacon.mockRejectedValue(new Error("drand unavailable"));
-    const boundary = createDrandRandomnessBoundary({
-      origin: "https://drand.example",
-    });
+    const boundary = createQuicknetRandomnessBoundary();
 
     await expect(boundary.get("42")).rejects.toThrow("drand unavailable");
   });

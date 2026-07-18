@@ -10,7 +10,10 @@ import rootPackage from "../../../package.json" with { type: "json" };
 import { parseWorkerHealthPort } from "./health-port.js";
 import { createMastoWorkerAdapter } from "./mastodon/masto-worker-adapter.js";
 import { createNotificationSupervisor } from "./mastodon/notification-supervisor.js";
-import { createDrandRandomnessBoundary } from "./randomness/drand-randomness.js";
+import {
+  createQuicknetRandomnessBoundary,
+  createSystemTestRandomnessBoundary,
+} from "./randomness/drand-randomness.js";
 import { createDurableTaskExecutor } from "./tasks/durable-task-executor.js";
 import {
   createEncryptedCreationSecret,
@@ -32,6 +35,10 @@ import {
   createWaitPublicRandomnessHandler,
   type PublicGiveawayResultRepository,
 } from "./tasks/public-giveaway-result.js";
+import {
+  parseWorkerCommand,
+  runPublicRandomnessCheck,
+} from "./worker-command.js";
 
 const host = "0.0.0.0";
 
@@ -42,12 +49,10 @@ interface WorkerRuntimeConfig {
   readonly mastodonAccessToken: string;
   readonly mastodonApiOrigin: string;
   readonly mastodonOrigin: string;
-  readonly publicRandomnessOrigin: string;
-  readonly verifyPublicRandomness: boolean;
   readonly healthPort: number;
 }
 
-async function main(): Promise<void> {
+async function main(useSystemTestRandomness: boolean): Promise<void> {
   const config = loadRuntimeConfig();
   const server = startHealthServer(config.healthPort);
   const shutdownController = new AbortController();
@@ -80,10 +85,9 @@ async function main(): Promise<void> {
       accessToken: config.mastodonAccessToken,
     });
     const botAccountId = await mastodon.getBotAccountId();
-    const randomness = createDrandRandomnessBoundary({
-      origin: config.publicRandomnessOrigin,
-      verifyBeacon: config.verifyPublicRandomness,
-    });
+    const randomness = useSystemTestRandomness
+      ? createSystemTestRandomnessBoundary()
+      : createQuicknetRandomnessBoundary();
 
     if (shutdownController.signal.aborted) {
       return;
@@ -201,11 +205,6 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
       requiredUrlEnvironment("MASTODON_ORIGIN"),
     ),
     mastodonOrigin: requiredUrlEnvironment("MASTODON_ORIGIN"),
-    publicRandomnessOrigin: requiredBaseUrlEnvironment(
-      "PUBLIC_RANDOMNESS_ORIGIN",
-    ),
-    verifyPublicRandomness:
-      process.env.PUBLIC_RANDOMNESS_VERIFY?.trim().toLowerCase() !== "false",
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
   };
 }
@@ -220,10 +219,6 @@ function requiredEnvironment(name: string): string {
 
 function requiredUrlEnvironment(name: string): string {
   return new URL(requiredEnvironment(name)).origin;
-}
-
-function requiredBaseUrlEnvironment(name: string): string {
-  return new URL(requiredEnvironment(name)).toString().replace(/\/$/, "");
 }
 
 function optionalUrlEnvironment(name: string, fallback: string): string {
@@ -265,7 +260,19 @@ function closeServer(server: Server): Promise<void> {
   });
 }
 
-main().catch((error) => {
+async function start(): Promise<void> {
+  const command = parseWorkerCommand(process.argv.slice(2));
+  if (command.mode === "check-public-randomness") {
+    process.exitCode = await runPublicRandomnessCheck({
+      randomness: createQuicknetRandomnessBoundary(),
+      logger: console,
+    });
+    return;
+  }
+  await main(command.useSystemTestRandomness);
+}
+
+start().catch((error) => {
   console.error("Worker failed.", error);
   process.exitCode = 1;
 });

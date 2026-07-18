@@ -61,7 +61,6 @@ export async function createTestContext(): Promise<TestContext> {
     POSTGRES_PASSWORD: postgresPassword,
     POSTGRES_PORT: String(postgresPort),
     POSTGRES_USER: "lucky_mastodon_test",
-    PUBLIC_RANDOMNESS_ORIGIN: "http://external-fakes:4000/randomness",
     SOURCE_REVISION: sourceRevision,
     WEB_BIND_ADDRESS: "127.0.0.1",
     WEB_PORT: String(webPort),

@@ -145,9 +145,13 @@ is a private repository test workspace; protocol implementations live in
 independently owned modules imported by its Express/Node composition entry
 point.
 
-The implemented drand-compatible randomness boundary is exercised by the core
-system flow. LLM transport remains deferred and no fake-only test project is
-added for behavior without a production consumer.
+The code-pinned Quicknet boundary is covered by Worker unit tests for its full
+endpoint, chain identity, signature verification, and one-shot deployment
+check. The core system flow starts the same production Worker image with the
+explicit `--use-system-test-randomness` argument so it can exercise the
+drand-compatible local fake deterministically. LLM transport remains deferred
+and no fake-only test project is added for behavior without a production
+consumer.
 
 ## Compose System Tests
 
@@ -181,8 +185,10 @@ The system stack uses real PostgreSQL and production application code. The
 test-only external-service process provides deterministic Mastodon HTTP and
 WebSocket scenarios plus drand-compatible randomness. Canonical Mastodon links
 use the host-reachable `MASTODON_ORIGIN`; application containers use the optional
-`MASTODON_API_ORIGIN` transport override. Playwright never mocks application
-modules.
+`MASTODON_API_ORIGIN` transport override. Only the Compose test overlay supplies
+the Worker's explicit fake-randomness command argument; production Compose has
+no randomness origin or verification setting. Playwright never mocks
+application modules.
 
 Automated system tests must never use the normal developer Compose project,
 developer `.env`, or persistent PostgreSQL volume. Every run receives a unique

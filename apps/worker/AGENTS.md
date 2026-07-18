@@ -42,6 +42,12 @@ npm test
 The Worker image also contains the one-shot database migration entry point.
 Production Compose runs it through the `migrate` service after PostgreSQL is
 healthy and before starting the long-lived application processes.
+The normal Worker entry point uses the code-pinned, verified drand Quicknet
+boundary. `node dist/index.cjs --check-public-randomness` performs a bounded
+one-shot Quicknet verification without starting application services.
+`--use-system-test-randomness` is reserved for the Compose system-test overlay
+and selects its fixed local fake; production runtime configuration must not
+expose a randomness origin or verification switch.
 The local `npm run db:migrate` command requires `DATABASE_URL` and
 `DATABASE_MIGRATIONS_PATH`; the container image sets the migration path to
 `/app/migrations`.

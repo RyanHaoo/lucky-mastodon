@@ -30,10 +30,13 @@ Review the values before starting the stack:
 - `MASTODON_API_ORIGIN` optionally overrides only server-side Mastodon REST and
   streaming transport. Leave it blank for normal deployments so the canonical
   `MASTODON_ORIGIN` is used for both transport and public links.
-- `PUBLIC_RANDOMNESS_ORIGIN` selects the drand-compatible HTTP boundary.
 - `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte server-side key for
   event-scoped credentials.
 - Compose constructs the matching `DATABASE_URL` and supplies it to both application containers.
+
+Production randomness is not runtime-configurable. The Worker pins the complete
+Quicknet endpoint, chain hash, and public key in code and always verifies chain
+metadata and beacon signatures.
 
 `POSTGRES_PASSWORD` is required and has no default. Generate a URL-safe random
 value, such as 24 random bytes represented as 48 hexadecimal characters, and
@@ -135,7 +138,10 @@ checks.
 The external-fake image provides independently owned Mastodon HTTP/WebSocket and
 drand-compatible randomness modules plus `/health/live`. The system test uses
 `MASTODON_ORIGIN` as a canonical host URL while `MASTODON_API_ORIGIN` points the
-containers at the internal fake transport. It never contacts live services.
+containers at the internal fake transport. Its Compose overlay starts the same
+production Worker image with `--use-system-test-randomness`, selecting the fixed
+local randomness fake without exposing a production environment setting. It
+never contacts live services.
 
 Every run uses generated credentials, random web, fake-service, and PostgreSQL
 host ports, disposable storage, and a unique Compose project. PostgreSQL is

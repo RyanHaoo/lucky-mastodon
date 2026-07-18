@@ -20,16 +20,18 @@ npm run test:browser:install
 ## Environment Contract
 
 Production adapters use `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`,
-`MASTODON_CLIENT_SECRET`, `MASTODON_BOT_ACCESS_TOKEN`, and
-`PUBLIC_RANDOMNESS_ORIGIN`. `MASTODON_ORIGIN` remains the canonical public
-instance origin; optional `MASTODON_API_ORIGIN` changes only server-side API and
-stream transport. `APP_ORIGIN` is the externally reachable web origin used in
-Bot links. `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte key used only
-by server-side credential storage.
+`MASTODON_CLIENT_SECRET`, and `MASTODON_BOT_ACCESS_TOKEN`. `MASTODON_ORIGIN`
+remains the canonical public instance origin; optional `MASTODON_API_ORIGIN`
+changes only server-side API and stream transport. `APP_ORIGIN` is the
+externally reachable web origin used in Bot links. `CREDENTIAL_ENCRYPTION_KEY`
+is a base64-encoded 32-byte key used only by server-side credential storage.
+Production randomness uses the complete Quicknet endpoint, chain hash, and
+public key pinned in Worker code rather than runtime environment configuration.
 
-The isolated Compose tests override external origins to the deterministic fake
-service. Tracked test defaults contain no reusable credentials, and automated
-tests never read a developer `.env` file.
+The isolated Compose tests override Mastodon transport and use an explicit
+Worker command argument to select the deterministic randomness fake. Tracked
+test defaults contain no reusable credentials, and automated tests never read a
+developer `.env` file.
 
 ## Static Validation
 

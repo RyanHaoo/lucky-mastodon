@@ -4,10 +4,9 @@ services:
       MASTODON_API_ORIGIN: http://external-fakes:4000
 
   worker:
+    command: ["node", "index.cjs", "--use-system-test-randomness"]
     environment:
       MASTODON_API_ORIGIN: http://external-fakes:4000
-      PUBLIC_RANDOMNESS_ORIGIN: http://external-fakes:4000/randomness
-      PUBLIC_RANDOMNESS_VERIFY: "false"
 
   postgres:
     ports:

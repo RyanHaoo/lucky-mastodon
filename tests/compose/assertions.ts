@@ -12,6 +12,16 @@ const healthyServices = [
 
 type ApplicationService = "web" | "worker";
 
+interface ComposeConfig {
+  readonly services?: Record<
+    string,
+    {
+      readonly command?: unknown;
+      readonly environment?: Record<string, string>;
+    }
+  >;
+}
+
 async function inspect(
   runner: CommandRunner,
   containerId: string,
@@ -87,6 +97,52 @@ export async function verifyServiceDefinitions(
     capture: true,
   });
   assertExactServices(system.stdout, systemServices, "System test Compose");
+
+  const baseConfigResult = await runner.runBaseCompose(
+    ["config", "--format", "json"],
+    { capture: true },
+  );
+  const systemConfigResult = await runner.runCompose(
+    ["config", "--format", "json"],
+    { capture: true },
+  );
+  const baseConfig = JSON.parse(baseConfigResult.stdout) as ComposeConfig;
+  const systemConfig = JSON.parse(systemConfigResult.stdout) as ComposeConfig;
+  const baseWorker = baseConfig.services?.worker;
+  const systemWorker = systemConfig.services?.worker;
+  if (!baseWorker || !systemWorker) {
+    throw new Error(
+      "Compose configuration does not define the Worker service.",
+    );
+  }
+  for (const worker of [baseWorker, systemWorker]) {
+    const randomnessSetting = Object.keys(worker.environment ?? {}).find(
+      (name) => name.startsWith("PUBLIC_RANDOMNESS"),
+    );
+    if (randomnessSetting) {
+      throw new Error(
+        `Worker Compose environment unexpectedly exposes ${randomnessSetting}.`,
+      );
+    }
+  }
+  if (baseWorker.command !== null && baseWorker.command !== undefined) {
+    throw new Error(
+      "Production Compose unexpectedly overrides the Worker command.",
+    );
+  }
+  const expectedSystemCommand = [
+    "node",
+    "index.cjs",
+    "--use-system-test-randomness",
+  ];
+  if (
+    JSON.stringify(systemWorker.command) !==
+    JSON.stringify(expectedSystemCommand)
+  ) {
+    throw new Error(
+      `System test Worker command is ${JSON.stringify(systemWorker.command)}; expected ${JSON.stringify(expectedSystemCommand)}.`,
+    );
+  }
 }
 
 export async function runMigrationAndVerify(

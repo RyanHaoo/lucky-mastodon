@@ -386,7 +386,7 @@ to the subsequent technical plan.
 | Masto.js | Notification-only WebSocket client and event types | Pin the version and isolate it behind the project adapter; library reconnection does not replace durable catch-up recovery. |
 | Mastodon Streaming API | Real-time Bot notification entry point | Connect through Masto.js; supervise connection health and perform disconnect recovery; expose authentication or compatibility failures. |
 | Mastodon REST API | OAuth, disconnect recovery, interaction snapshots, block reads, and post publishing | Retry safely; persistent failure marks the event as failed rather than guessing a result. |
-| drand | Public randomness and verification material | Do not change the candidate list after freezing it; retry when randomness retrieval fails. |
+| drand Quicknet | Public randomness and verification material | Pin the complete Quicknet endpoint, chain hash, and public key in code; verify metadata and beacons; do not change the frozen candidate list when retrieval fails. |
 | LLM service | User-requested form prefill | Send only the target post body; failure does not prevent manual creation or the drawing. |
 
 ## Technical Constraints for Verifiable Drawings
