@@ -65,20 +65,20 @@
 
 ### Tests for User Story 1 - Creation
 
-- [ ] T015 [P] [US1] Add Mastodon boundary unit tests for mention normalization, visibility filtering, same-instance organizer classification, direct reply publication requests, event/result publication requests preserving target public/unlisted visibility, and idempotency keys in `packages/mastodon/src/public-giveaway-core.unit.test.ts`
-- [ ] T016 [P] [US1] Add Worker unit tests for `process_mention_notification`, `publish_creation_link`, and `publish_event_notification` task handlers in `apps/worker/src/tasks/public-giveaway-creation.unit.test.ts`
-- [ ] T017 [P] [US1] Add web node tests for creation-token loading, OAuth start/callback behavior without pre-event credential persistence, localized recoverable OAuth/authorization failure, author mismatch handling, and confirmation action validation in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts`
-- [ ] T018 [P] [US1] Add web component tests for the manual confirmation form pending, validation, accessibility, and input-preservation states in `apps/web/components/public-giveaway/confirmation-form.component.test.tsx`
-- [ ] T019 [P] [US1] Add fake-service tests for supported public/unlisted mentions, OAuth success, OAuth author mismatch, and publication capture in `tests/fakes/external/src/mastodon/public-giveaway-core.unit.test.ts`
+- [X] T015 [P] [US1] Add Mastodon boundary unit tests for mention normalization, visibility filtering, same-instance organizer classification, direct reply publication requests, event/result publication requests preserving target public/unlisted visibility, and idempotency keys in `packages/mastodon/src/public-giveaway-core.unit.test.ts`
+- [X] T016 [P] [US1] Add Worker unit tests for `process_mention_notification`, `publish_creation_link`, and `publish_event_notification` task handlers in `apps/worker/src/tasks/public-giveaway-creation.unit.test.ts`
+- [X] T017 [P] [US1] Add web node tests for creation-token loading, OAuth start/callback behavior without pre-event credential persistence, localized recoverable OAuth/authorization failure, author mismatch handling, and confirmation action validation in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts`
+- [X] T018 [P] [US1] Add web component tests for the manual confirmation form pending, validation, accessibility, and input-preservation states in `apps/web/components/public-giveaway/confirmation-form.component.test.tsx`
+- [X] T019 [P] [US1] Add fake-service tests for supported public/unlisted mentions, OAuth success, OAuth author mismatch, and publication capture in `tests/fakes/external/src/mastodon/public-giveaway-core.unit.test.ts`
 
 ### Implementation for User Story 1 - Creation
 
-- [ ] T020 [US1] Implement project-owned Mastodon DTOs, account/status normalization, OAuth result contracts, mention classification, publication request contracts that preserve target public/unlisted visibility, and error classification in `packages/mastodon/src/index.ts` and `packages/mastodon/src/public-giveaway-core.ts`
-- [ ] T021 [US1] Implement deterministic Mastodon fake endpoints, scenario store, notification stream hooks, OAuth endpoints, and publication capture in `tests/fakes/external/src/mastodon/` and `tests/fakes/external/src/app.ts`
-- [ ] T022 [US1] Implement Worker composition for notification ingestion, durable task polling, `process_mention_notification`, direct creation-link publication, and event notification publication matching target public/unlisted visibility in `apps/worker/src/index.ts`, `apps/worker/src/mastodon/`, and `apps/worker/src/tasks/`
-- [ ] T023 [US1] Implement web OAuth start/callback route handlers, server-side session flow, creation-link page loader, and confirmation Server Action that commits event authorization only with event creation in `apps/web/app/api/auth/mastodon/`, `apps/web/app/[locale]/create/[token]/`, and `apps/web/app/[locale]/create/[token]/actions.ts`
-- [ ] T024 [US1] Implement confirmation form UI and localized user feedback in `apps/web/components/public-giveaway/confirmation-form.tsx`, `packages/i18n/messages/zh-CN/web.json`, and `packages/i18n/messages/zh-CN/worker.json`
-- [ ] T025 [US1] Run Block 2 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 2 files
+- [X] T020 [US1] Implement project-owned Mastodon DTOs, account/status normalization, OAuth result contracts, mention classification, publication request contracts that preserve target public/unlisted visibility, and error classification in `packages/mastodon/src/index.ts` and `packages/mastodon/src/public-giveaway-core.ts`
+- [X] T021 [US1] Implement deterministic Mastodon fake endpoints, scenario store, notification stream hooks, OAuth endpoints, and publication capture in `tests/fakes/external/src/mastodon/` and `tests/fakes/external/src/app.ts`
+- [X] T022 [US1] Implement Worker composition for notification ingestion, durable task polling, `process_mention_notification`, direct creation-link publication, and event notification publication matching target public/unlisted visibility in `apps/worker/src/index.ts`, `apps/worker/src/mastodon/`, and `apps/worker/src/tasks/`
+- [X] T023 [US1] Implement web OAuth start/callback route handlers, server-side session flow, creation-link page loader, and confirmation Server Action that commits event authorization only with event creation in `apps/web/app/api/auth/mastodon/`, `apps/web/app/[locale]/create/[token]/`, and `apps/web/app/[locale]/create/[token]/actions.ts`
+- [X] T024 [US1] Implement confirmation form UI and localized user feedback in `apps/web/components/public-giveaway/confirmation-form.tsx`, `packages/i18n/messages/zh-CN/web.json`, and `packages/i18n/messages/zh-CN/worker.json`
+- [X] T025 [US1] Run Block 2 gate from `C:/Users/meow/Documents/lucky-mastodon`: `npm test`, `npm run test:integration`, `npm run test:static`; fix failures, inspect `git status`, and commit only Block 2 files
 
 ---
 

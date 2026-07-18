@@ -58,6 +58,7 @@ async function createEvent(suffix = randomUUID()) {
     targetPostId: targetPost.targetPostId,
     organizerAccountId: account.accountId,
     tokenDigest: `digest-${suffix}`,
+    encryptedToken: "v1.encrypted-link-token",
     expiresAt: new Date("2030-01-02T00:00:00.000Z"),
   });
 
@@ -70,6 +71,7 @@ async function createEvent(suffix = randomUUID()) {
     scopeSet: ["read:accounts", "read:statuses", "read:favourites"],
     encryptedCredential: "v1.encrypted",
     closeTaskIdempotencyKey: `close-${suffix}`,
+    eventPublicationTaskIdempotencyKey: `event-publication-${suffix}`,
     now,
   });
   return { account, targetPost, link, event, now, deadlineAt };
@@ -117,6 +119,7 @@ describe("event creation transaction", () => {
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
       tokenDigest: `digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
     });
 
@@ -135,6 +138,7 @@ describe("event creation transaction", () => {
       scopeSet: ["read:accounts", "read:statuses", "read:favourites"],
       encryptedCredential: "v1.encrypted",
       closeTaskIdempotencyKey: `close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `event-publication-${suffix}`,
       now: new Date("2030-01-01T00:00:00.000Z"),
     });
 
@@ -155,6 +159,7 @@ describe("event creation transaction", () => {
         scopeSet: ["read:accounts"],
         encryptedCredential: "must-not-persist",
         closeTaskIdempotencyKey: `duplicate-close-${suffix}`,
+        eventPublicationTaskIdempotencyKey: `duplicate-event-publication-${suffix}`,
         now: new Date("2030-01-01T00:05:00.000Z"),
       }),
     ).rejects.toThrow("CREATION_LINK_INVALID");
@@ -170,7 +175,7 @@ describe("event creation transaction", () => {
 describe("durable task leases", () => {
   it("deduplicates logical tasks and reclaims an expired lease", async () => {
     const suffix = randomUUID();
-    const runAt = new Date("2030-01-01T00:00:00.000Z");
+    const runAt = new Date("2020-01-01T00:00:00.000Z");
     const first = await repository.enqueueTask({
       taskType: "probe",
       idempotencyKey: `probe-${suffix}`,
@@ -188,7 +193,7 @@ describe("durable task leases", () => {
     const claimed = await repository.claimNextTask({
       leaseOwner: "worker-a",
       now: runAt,
-      leaseExpiresAt: new Date("2030-01-01T00:01:00.000Z"),
+      leaseExpiresAt: new Date("2020-01-01T00:01:00.000Z"),
     });
     expect(claimed).toMatchObject({
       taskId: first.taskId,
@@ -199,15 +204,15 @@ describe("durable task leases", () => {
     await expect(
       repository.claimNextTask({
         leaseOwner: "worker-b",
-        now: new Date("2030-01-01T00:00:30.000Z"),
-        leaseExpiresAt: new Date("2030-01-01T00:02:00.000Z"),
+        now: new Date("2020-01-01T00:00:30.000Z"),
+        leaseExpiresAt: new Date("2020-01-01T00:02:00.000Z"),
       }),
     ).resolves.toBeNull();
 
     const reclaimed = await repository.claimNextTask({
       leaseOwner: "worker-b",
-      now: new Date("2030-01-01T00:01:01.000Z"),
-      leaseExpiresAt: new Date("2030-01-01T00:02:01.000Z"),
+      now: new Date("2020-01-01T00:01:01.000Z"),
+      leaseExpiresAt: new Date("2020-01-01T00:02:01.000Z"),
     });
     expect(reclaimed).toMatchObject({
       taskId: first.taskId,

@@ -1,3 +1,7 @@
 {
-  "PublicGiveaway": {}
+  "PublicGiveaway": {
+    "creationLink": "请使用此一次性链接创建抽奖：{creationUrl}",
+    "eventNotification": "抽奖活动“{title}”已创建。\n截止时间：{deadline}\n详情：{detailsUrl}",
+    "defaultTitle": "未命名抽奖"
+  }
 }

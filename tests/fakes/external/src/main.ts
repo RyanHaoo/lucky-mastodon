@@ -4,6 +4,7 @@ import { parseExternalFakeConfig } from "./config.js";
 import { createHealthRouter } from "./health/router.js";
 import { createMastodonRouter } from "./mastodon/router.js";
 import { MastodonScenarioStore } from "./mastodon/scenario-store.js";
+import { createMastodonStreamingServer } from "./mastodon/streaming.js";
 import { createRandomnessRouter } from "./randomness/router.js";
 import { RandomnessScenarioStore } from "./randomness/scenario-store.js";
 import { createExternalFakeServer } from "./server.js";
@@ -19,7 +20,11 @@ const app = createExternalFakeApp({
     createRandomnessRouter(randomnessStore),
   ],
 });
-const server = createExternalFakeServer({ app, upgradeHandlers: [] });
+const mastodonStreaming = createMastodonStreamingServer(mastodonStore);
+const server = createExternalFakeServer({
+  app,
+  upgradeHandlers: [mastodonStreaming.handleUpgrade],
+});
 
 server.listen(config.port, config.host, () => {
   const address = server.address();
@@ -40,6 +45,7 @@ function shutdown(signal: NodeJS.Signals): void {
 
   shuttingDown = true;
   console.info(JSON.stringify({ event: "shutdown", signal }));
+  mastodonStreaming.close();
   server.close((error) => {
     if (error) {
       console.error(error);

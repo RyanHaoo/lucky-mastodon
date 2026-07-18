@@ -9,7 +9,10 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@lucky-mastodon/db": "0.1.0",
+    "@lucky-mastodon/domain": "0.1.0",
     "@lucky-mastodon/i18n": "0.1.0",
+    "@lucky-mastodon/mastodon": "0.1.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.24.0",

@@ -1,0 +1,640 @@
+export const MASTODON_MENTION_CLASSIFICATION_CODES = {
+  botNotMentioned: "bot_not_mentioned",
+  missingTargetStatus: "missing_target_status",
+  remoteOrganizer: "remote_organizer",
+  unsupportedNotificationType: "unsupported_notification_type",
+  unsupportedVisibility: "unsupported_visibility",
+} as const;
+
+export type MastodonMentionClassificationCode =
+  (typeof MASTODON_MENTION_CLASSIFICATION_CODES)[keyof typeof MASTODON_MENTION_CLASSIFICATION_CODES];
+
+export const MASTODON_OAUTH_ERROR_CODES = {
+  accessDenied: "oauth_access_denied",
+  accountLookupFailed: "oauth_account_lookup_failed",
+  authorMismatch: "oauth_author_mismatch",
+  insufficientScope: "oauth_insufficient_scope",
+  invalidState: "oauth_invalid_state",
+  remoteOrganizer: "oauth_remote_organizer",
+  tokenExchangeFailed: "oauth_token_exchange_failed",
+} as const;
+
+export type MastodonOAuthErrorCode =
+  (typeof MASTODON_OAUTH_ERROR_CODES)[keyof typeof MASTODON_OAUTH_ERROR_CODES];
+
+export const MASTODON_ERROR_CODES = {
+  clientError: "mastodon_client_error",
+  forbidden: "mastodon_forbidden",
+  invalidResponse: "mastodon_invalid_response",
+  networkError: "mastodon_network_error",
+  notFound: "mastodon_not_found",
+  rateLimited: "mastodon_rate_limited",
+  serverError: "mastodon_server_error",
+  timeout: "mastodon_timeout",
+  unauthorized: "mastodon_unauthorized",
+  unknownError: "mastodon_unknown_error",
+} as const;
+
+export type MastodonErrorCode =
+  (typeof MASTODON_ERROR_CODES)[keyof typeof MASTODON_ERROR_CODES];
+
+export type SupportedPublicGiveawayVisibility = "public" | "unlisted";
+export type MastodonPublicationVisibility =
+  | SupportedPublicGiveawayVisibility
+  | "direct";
+
+export interface MastodonAccountDto {
+  readonly id: string;
+  readonly username: string;
+  readonly acct: string;
+  readonly display_name?: string;
+  readonly url?: string | null;
+}
+
+export interface MastodonMentionDto {
+  readonly id: string;
+  readonly username: string;
+  readonly acct: string;
+  readonly url?: string | null;
+}
+
+export interface MastodonStatusDto {
+  readonly id: string;
+  readonly uri?: string | null;
+  readonly url?: string | null;
+  readonly visibility: string;
+  readonly content: string;
+  readonly account: MastodonAccountDto;
+  readonly mentions?: readonly MastodonMentionDto[];
+}
+
+export interface MastodonMentionNotificationDto {
+  readonly id: string;
+  readonly type: string;
+  readonly account: MastodonAccountDto;
+  readonly status?: MastodonStatusDto | null;
+}
+
+export interface NormalizedMastodonAccount {
+  readonly mastodonAccountId: string;
+  readonly instanceOrigin: string;
+  readonly username: string;
+  readonly acct: string;
+  readonly displayName: string;
+  readonly url: string | null;
+}
+
+export interface NormalizedMastodonMention {
+  readonly mastodonAccountId: string;
+  readonly instanceOrigin: string;
+  readonly username: string;
+  readonly acct: string;
+  readonly url: string | null;
+}
+
+export interface NormalizedMastodonStatus {
+  readonly mastodonStatusId: string;
+  readonly uri: string | null;
+  readonly url: string | null;
+  readonly visibility: string;
+  readonly content: string;
+  readonly author: NormalizedMastodonAccount;
+  readonly mentions: readonly NormalizedMastodonMention[];
+}
+
+export interface NormalizedMastodonMentionNotification {
+  readonly notificationId: string;
+  readonly notificationType: string;
+  readonly account: NormalizedMastodonAccount;
+  readonly status: NormalizedMastodonStatus | null;
+}
+
+export type OrganizerInstanceClassification =
+  | "same_instance"
+  | "remote_instance";
+
+export interface SupportedPublicGiveawayMention {
+  readonly supported: true;
+  readonly notificationId: string;
+  readonly targetStatus: NormalizedMastodonStatus & {
+    readonly visibility: SupportedPublicGiveawayVisibility;
+  };
+  readonly organizerClassification: "same_instance";
+}
+
+export type UnsupportedPublicGiveawayMention =
+  | {
+      readonly supported: false;
+      readonly code: typeof MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedVisibility;
+      readonly notificationId: string;
+      readonly targetVisibility: string;
+    }
+  | {
+      readonly supported: false;
+      readonly code: typeof MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer;
+      readonly notificationId: string;
+      readonly organizerClassification: "remote_instance";
+    }
+  | {
+      readonly supported: false;
+      readonly code:
+        | typeof MASTODON_MENTION_CLASSIFICATION_CODES.botNotMentioned
+        | typeof MASTODON_MENTION_CLASSIFICATION_CODES.missingTargetStatus
+        | typeof MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedNotificationType;
+      readonly notificationId: string;
+    };
+
+export type PublicGiveawayMentionClassification =
+  | SupportedPublicGiveawayMention
+  | UnsupportedPublicGiveawayMention;
+
+export interface MastodonOAuthAuthorizationInput {
+  readonly authorizedAccount: NormalizedMastodonAccount;
+  readonly targetAuthorAccountId: string;
+  readonly supportedInstanceOrigin: string;
+  readonly accessToken: string;
+  readonly grantedScopes: readonly string[];
+  readonly requiredScopes: readonly string[];
+}
+
+export interface MastodonOAuthAuthorizationSuccess {
+  readonly ok: true;
+  readonly authorizedAccount: NormalizedMastodonAccount;
+  readonly accessToken: string;
+  readonly grantedScopes: readonly string[];
+}
+
+export interface MastodonOAuthAuthorizationFailure {
+  readonly ok: false;
+  readonly code: MastodonOAuthErrorCode;
+  readonly recoverable: boolean;
+}
+
+export type MastodonOAuthAuthorizationResult =
+  | MastodonOAuthAuthorizationSuccess
+  | MastodonOAuthAuthorizationFailure;
+
+export type MastodonPublicationKind =
+  | "creation_link"
+  | "event_notification"
+  | "result_notification";
+
+export interface MastodonPublicationRequest {
+  readonly kind: MastodonPublicationKind;
+  readonly status: string;
+  readonly visibility: MastodonPublicationVisibility;
+  readonly inReplyToStatusId: string;
+  readonly idempotencyKey: string;
+}
+
+export interface CreationLinkPublicationInput {
+  readonly targetStatusId: string;
+  readonly organizerAcct: string;
+  readonly message: string;
+}
+
+export interface EventPublicationInput {
+  readonly eventId: string;
+  readonly targetStatusId: string;
+  readonly targetVisibility: SupportedPublicGiveawayVisibility;
+  readonly message: string;
+}
+
+export interface ResultPublicationInput {
+  readonly eventId: string;
+  readonly eventNotificationStatusId: string;
+  readonly targetVisibility: SupportedPublicGiveawayVisibility;
+  readonly message: string;
+}
+
+function requireNonEmpty(value: string, fieldName: string): string {
+  const normalizedValue = value.trim();
+
+  if (normalizedValue.length === 0) {
+    throw new TypeError(`${fieldName} must not be empty`);
+  }
+
+  return normalizedValue;
+}
+
+interface PlatformUrl {
+  readonly origin: string;
+  readonly protocol: string;
+}
+
+const PlatformUrl = (
+  globalThis as unknown as {
+    readonly URL: new (input: string) => PlatformUrl;
+  }
+).URL;
+
+function normalizeInstanceOrigin(origin: string): string {
+  const parsedOrigin = new PlatformUrl(
+    requireNonEmpty(origin, "Instance origin"),
+  );
+
+  if (parsedOrigin.protocol !== "https:" && parsedOrigin.protocol !== "http:") {
+    throw new TypeError("Instance origin must use HTTP or HTTPS");
+  }
+
+  return parsedOrigin.origin.toLowerCase();
+}
+
+function normalizeOptionalText(
+  value: string | null | undefined,
+): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const normalizedValue = value.trim();
+  return normalizedValue.length > 0 ? normalizedValue : null;
+}
+
+function accountInstanceOrigin(
+  acct: string,
+  sourceInstanceOrigin: string,
+): string {
+  const separatorIndex = acct.lastIndexOf("@");
+
+  if (separatorIndex <= 0 || separatorIndex === acct.length - 1) {
+    return normalizeInstanceOrigin(sourceInstanceOrigin);
+  }
+
+  return normalizeInstanceOrigin(`https://${acct.slice(separatorIndex + 1)}`);
+}
+
+export function normalizeMastodonAccount(
+  account: MastodonAccountDto,
+  sourceInstanceOrigin: string,
+): NormalizedMastodonAccount {
+  const acct = requireNonEmpty(account.acct, "Account acct").replace(/^@+/, "");
+
+  return Object.freeze({
+    mastodonAccountId: requireNonEmpty(account.id, "Account id"),
+    instanceOrigin: accountInstanceOrigin(acct, sourceInstanceOrigin),
+    username: requireNonEmpty(account.username, "Account username"),
+    acct,
+    displayName: account.display_name?.trim() ?? "",
+    url: normalizeOptionalText(account.url),
+  });
+}
+
+function normalizeMastodonMention(
+  mention: MastodonMentionDto,
+  sourceInstanceOrigin: string,
+): NormalizedMastodonMention {
+  const acct = requireNonEmpty(mention.acct, "Mention acct").replace(/^@+/, "");
+
+  return Object.freeze({
+    mastodonAccountId: requireNonEmpty(mention.id, "Mention account id"),
+    instanceOrigin: accountInstanceOrigin(acct, sourceInstanceOrigin),
+    username: requireNonEmpty(mention.username, "Mention username"),
+    acct,
+    url: normalizeOptionalText(mention.url),
+  });
+}
+
+export function normalizeMastodonStatus(
+  status: MastodonStatusDto,
+  sourceInstanceOrigin: string,
+): NormalizedMastodonStatus {
+  return Object.freeze({
+    mastodonStatusId: requireNonEmpty(status.id, "Status id"),
+    uri: normalizeOptionalText(status.uri),
+    url: normalizeOptionalText(status.url),
+    visibility: requireNonEmpty(
+      status.visibility,
+      "Status visibility",
+    ).toLowerCase(),
+    content: status.content,
+    author: normalizeMastodonAccount(status.account, sourceInstanceOrigin),
+    mentions: Object.freeze(
+      (status.mentions ?? []).map((mention) =>
+        normalizeMastodonMention(mention, sourceInstanceOrigin),
+      ),
+    ),
+  });
+}
+
+export function normalizeMastodonMentionNotification(
+  notification: MastodonMentionNotificationDto,
+  sourceInstanceOrigin: string,
+): NormalizedMastodonMentionNotification {
+  return Object.freeze({
+    notificationId: requireNonEmpty(notification.id, "Notification id"),
+    notificationType: requireNonEmpty(
+      notification.type,
+      "Notification type",
+    ).toLowerCase(),
+    account: normalizeMastodonAccount(
+      notification.account,
+      sourceInstanceOrigin,
+    ),
+    status:
+      notification.status === null || notification.status === undefined
+        ? null
+        : normalizeMastodonStatus(notification.status, sourceInstanceOrigin),
+  });
+}
+
+export function classifyOrganizerInstance(
+  organizer: NormalizedMastodonAccount,
+  supportedInstanceOrigin: string,
+): OrganizerInstanceClassification {
+  return organizer.instanceOrigin ===
+    normalizeInstanceOrigin(supportedInstanceOrigin)
+    ? "same_instance"
+    : "remote_instance";
+}
+
+function isSupportedVisibility(
+  visibility: string,
+): visibility is SupportedPublicGiveawayVisibility {
+  return visibility === "public" || visibility === "unlisted";
+}
+
+export function classifyPublicGiveawayMention(
+  notification: NormalizedMastodonMentionNotification,
+  options: {
+    readonly botAccountId: string;
+    readonly supportedInstanceOrigin: string;
+  },
+): PublicGiveawayMentionClassification {
+  if (notification.notificationType !== "mention") {
+    return {
+      supported: false,
+      code: MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedNotificationType,
+      notificationId: notification.notificationId,
+    };
+  }
+
+  const targetStatus = notification.status;
+  if (targetStatus === null) {
+    return {
+      supported: false,
+      code: MASTODON_MENTION_CLASSIFICATION_CODES.missingTargetStatus,
+      notificationId: notification.notificationId,
+    };
+  }
+
+  if (!isSupportedVisibility(targetStatus.visibility)) {
+    return {
+      supported: false,
+      code: MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedVisibility,
+      notificationId: notification.notificationId,
+      targetVisibility: targetStatus.visibility,
+    };
+  }
+
+  const botAccountId = requireNonEmpty(options.botAccountId, "Bot account id");
+  if (
+    !targetStatus.mentions.some(
+      (mention) => mention.mastodonAccountId === botAccountId,
+    )
+  ) {
+    return {
+      supported: false,
+      code: MASTODON_MENTION_CLASSIFICATION_CODES.botNotMentioned,
+      notificationId: notification.notificationId,
+    };
+  }
+
+  const organizerClassification = classifyOrganizerInstance(
+    targetStatus.author,
+    options.supportedInstanceOrigin,
+  );
+  if (organizerClassification === "remote_instance") {
+    return {
+      supported: false,
+      code: MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer,
+      notificationId: notification.notificationId,
+      organizerClassification,
+    };
+  }
+
+  return {
+    supported: true,
+    notificationId: notification.notificationId,
+    targetStatus: targetStatus as NormalizedMastodonStatus & {
+      readonly visibility: SupportedPublicGiveawayVisibility;
+    },
+    organizerClassification,
+  };
+}
+
+function normalizedScopes(scopes: readonly string[]): readonly string[] {
+  const uniqueScopes = new Set<string>();
+
+  for (const scope of scopes) {
+    const normalizedScope = scope.trim();
+    if (normalizedScope.length > 0) {
+      uniqueScopes.add(normalizedScope);
+    }
+  }
+
+  return Object.freeze([...uniqueScopes]);
+}
+
+export function classifyMastodonOAuthAuthorization(
+  input: MastodonOAuthAuthorizationInput,
+): MastodonOAuthAuthorizationResult {
+  if (
+    classifyOrganizerInstance(
+      input.authorizedAccount,
+      input.supportedInstanceOrigin,
+    ) === "remote_instance"
+  ) {
+    return {
+      ok: false,
+      code: MASTODON_OAUTH_ERROR_CODES.remoteOrganizer,
+      recoverable: false,
+    };
+  }
+
+  if (
+    input.authorizedAccount.mastodonAccountId !==
+    requireNonEmpty(input.targetAuthorAccountId, "Target author account id")
+  ) {
+    return {
+      ok: false,
+      code: MASTODON_OAUTH_ERROR_CODES.authorMismatch,
+      recoverable: false,
+    };
+  }
+
+  const grantedScopes = normalizedScopes(input.grantedScopes);
+  const requiredScopes = normalizedScopes(input.requiredScopes);
+  const grantedScopeSet = new Set(grantedScopes);
+  if (requiredScopes.some((scope) => !grantedScopeSet.has(scope))) {
+    return {
+      ok: false,
+      code: MASTODON_OAUTH_ERROR_CODES.insufficientScope,
+      recoverable: true,
+    };
+  }
+
+  return {
+    ok: true,
+    authorizedAccount: input.authorizedAccount,
+    accessToken: requireNonEmpty(input.accessToken, "OAuth access token"),
+    grantedScopes,
+  };
+}
+
+export function buildPublicationIdempotencyKey(
+  kind: MastodonPublicationKind,
+  logicalId: string,
+): string {
+  return `lucky-mastodon:publication:v1:${kind}:${encodeURIComponent(
+    requireNonEmpty(logicalId, "Publication logical id"),
+  )}`;
+}
+
+function requireMessage(message: string): string {
+  if (message.trim().length === 0) {
+    throw new TypeError("Publication message must not be empty");
+  }
+
+  return message;
+}
+
+function requireSupportedVisibility(
+  visibility: string,
+): SupportedPublicGiveawayVisibility {
+  if (!isSupportedVisibility(visibility)) {
+    throw new TypeError("Target visibility must be public or unlisted");
+  }
+
+  return visibility;
+}
+
+export function buildCreationLinkPublicationRequest(
+  input: CreationLinkPublicationInput,
+): MastodonPublicationRequest {
+  const targetStatusId = requireNonEmpty(
+    input.targetStatusId,
+    "Target status id",
+  );
+  const organizerAcct = requireNonEmpty(
+    input.organizerAcct,
+    "Organizer acct",
+  ).replace(/^@+/, "");
+
+  if (/\s/.test(organizerAcct)) {
+    throw new TypeError("Organizer acct must not contain whitespace");
+  }
+
+  return Object.freeze({
+    kind: "creation_link",
+    status: `@${organizerAcct} ${requireMessage(input.message)}`,
+    visibility: "direct",
+    inReplyToStatusId: targetStatusId,
+    idempotencyKey: buildPublicationIdempotencyKey(
+      "creation_link",
+      targetStatusId,
+    ),
+  });
+}
+
+export function buildEventPublicationRequest(
+  input: EventPublicationInput,
+): MastodonPublicationRequest {
+  return Object.freeze({
+    kind: "event_notification",
+    status: requireMessage(input.message),
+    visibility: requireSupportedVisibility(input.targetVisibility),
+    inReplyToStatusId: requireNonEmpty(
+      input.targetStatusId,
+      "Target status id",
+    ),
+    idempotencyKey: buildPublicationIdempotencyKey(
+      "event_notification",
+      input.eventId,
+    ),
+  });
+}
+
+export function buildResultPublicationRequest(
+  input: ResultPublicationInput,
+): MastodonPublicationRequest {
+  return Object.freeze({
+    kind: "result_notification",
+    status: requireMessage(input.message),
+    visibility: requireSupportedVisibility(input.targetVisibility),
+    inReplyToStatusId: requireNonEmpty(
+      input.eventNotificationStatusId,
+      "Event notification status id",
+    ),
+    idempotencyKey: buildPublicationIdempotencyKey(
+      "result_notification",
+      input.eventId,
+    ),
+  });
+}
+
+function errorStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) {
+    return undefined;
+  }
+
+  const errorRecord = error as Record<string, unknown>;
+  if (typeof errorRecord.status === "number") {
+    return errorRecord.status;
+  }
+
+  if (typeof errorRecord.statusCode === "number") {
+    return errorRecord.statusCode;
+  }
+
+  const response = errorRecord.response;
+  if (typeof response === "object" && response !== null) {
+    const responseStatus = (response as Record<string, unknown>).status;
+    if (typeof responseStatus === "number") {
+      return responseStatus;
+    }
+  }
+
+  return undefined;
+}
+
+export function classifyMastodonError(error: unknown): MastodonErrorCode {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (error as Record<string, unknown>).name === "AbortError"
+  ) {
+    return MASTODON_ERROR_CODES.timeout;
+  }
+
+  const status = errorStatus(error);
+  if (status === 401) {
+    return MASTODON_ERROR_CODES.unauthorized;
+  }
+  if (status === 403) {
+    return MASTODON_ERROR_CODES.forbidden;
+  }
+  if (status === 404) {
+    return MASTODON_ERROR_CODES.notFound;
+  }
+  if (status === 408) {
+    return MASTODON_ERROR_CODES.timeout;
+  }
+  if (status === 429) {
+    return MASTODON_ERROR_CODES.rateLimited;
+  }
+  if (status !== undefined && status >= 500 && status <= 599) {
+    return MASTODON_ERROR_CODES.serverError;
+  }
+  if (status !== undefined && status >= 400 && status <= 499) {
+    return MASTODON_ERROR_CODES.clientError;
+  }
+  if (error instanceof SyntaxError) {
+    return MASTODON_ERROR_CODES.invalidResponse;
+  }
+  if (error instanceof TypeError) {
+    return MASTODON_ERROR_CODES.networkError;
+  }
+
+  return MASTODON_ERROR_CODES.unknownError;
+}

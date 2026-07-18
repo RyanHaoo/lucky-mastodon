@@ -1,43 +1,195 @@
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import {
+  openPublicGiveawayDatabase,
+  PublicGiveawayRepository,
+} from "@lucky-mastodon/db";
+import { defaultLocale } from "@lucky-mastodon/i18n";
 import express from "express";
 import { parseWorkerHealthPort } from "./health-port.js";
+import { createMastoWorkerAdapter } from "./mastodon/masto-worker-adapter.js";
+import { createNotificationSupervisor } from "./mastodon/notification-supervisor.js";
+import { createDurableTaskExecutor } from "./tasks/durable-task-executor.js";
+import {
+  createEncryptedCreationSecret,
+  createProcessMentionNotificationHandler,
+  createPublishCreationLinkHandler,
+  createPublishEventNotificationHandler,
+  decryptStoredCreationToken,
+  type PublicGiveawayCreationRepository,
+} from "./tasks/public-giveaway-creation.js";
 
 const host = "0.0.0.0";
-const healthPort = parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT);
 
-const app = express();
+interface WorkerRuntimeConfig {
+  readonly appOrigin: string;
+  readonly credentialEncryptionKey: string;
+  readonly databaseUrl: string;
+  readonly mastodonAccessToken: string;
+  readonly mastodonOrigin: string;
+  readonly healthPort: number;
+}
 
-app.disable("x-powered-by");
-app.get("/health/live", (_request, response) => {
-  response.set("cache-control", "no-store");
-  response.status(200).json({ service: "worker", status: "ok" });
-});
-app.use((_request, response) => {
-  response.set("cache-control", "no-store");
-  response.status(404).json({ status: "not-found" });
-});
+async function main(): Promise<void> {
+  const config = loadRuntimeConfig();
+  const server = startHealthServer(config.healthPort);
+  const shutdownController = new AbortController();
+  const databaseConnection = openPublicGiveawayDatabase(config.databaseUrl);
+  let shutdownSignal: NodeJS.Signals | undefined;
 
-const server = app.listen(healthPort, host, () => {
-  console.info(`Worker scaffold listening on ${host}:${healthPort}.`);
-});
+  const requestShutdown = (signal: NodeJS.Signals) => {
+    if (shutdownSignal) {
+      return;
+    }
+    shutdownSignal = signal;
+    console.info(`Worker received ${signal}; shutting down.`);
+    shutdownController.abort();
+  };
+  const onSigint = () => requestShutdown("SIGINT");
+  const onSigterm = () => requestShutdown("SIGTERM");
+  process.on("SIGINT", onSigint);
+  process.on("SIGTERM", onSigterm);
 
-let isShuttingDown = false;
+  try {
+    const repository = new PublicGiveawayRepository(
+      databaseConnection.database,
+    );
+    const creationRepository: PublicGiveawayCreationRepository = repository;
+    const mastodon = createMastoWorkerAdapter({
+      mastodonOrigin: config.mastodonOrigin,
+      accessToken: config.mastodonAccessToken,
+    });
+    const botAccountId = await mastodon.getBotAccountId();
 
-function shutDown(signal: NodeJS.Signals) {
-  if (isShuttingDown) {
-    return;
-  }
+    if (shutdownController.signal.aborted) {
+      return;
+    }
 
-  isShuttingDown = true;
-  console.info(`Worker received ${signal}; shutting down.`);
-  server.close(() => {
+    const handlers = {
+      process_mention_notification: createProcessMentionNotificationHandler({
+        repository: creationRepository,
+        botAccountId,
+        instanceOrigin: config.mastodonOrigin,
+        loadNotification: (notificationId) =>
+          mastodon.loadNotification(notificationId),
+        createCreationSecret: (createdAt) =>
+          createEncryptedCreationSecret(
+            createdAt,
+            config.credentialEncryptionKey,
+          ),
+      }),
+      publish_creation_link: createPublishCreationLinkHandler({
+        repository: creationRepository,
+        publish: (request) => mastodon.publish(request),
+        decryptCreationToken: (encryptedToken) =>
+          decryptStoredCreationToken(
+            encryptedToken,
+            config.credentialEncryptionKey,
+          ),
+        publicWebOrigin: config.appOrigin,
+        locale: defaultLocale,
+      }),
+      publish_event_notification: createPublishEventNotificationHandler({
+        repository: creationRepository,
+        publish: (request) => mastodon.publish(request),
+        publicWebOrigin: config.appOrigin,
+        locale: defaultLocale,
+      }),
+    };
+    const executor = createDurableTaskExecutor({
+      taskStore: repository,
+      handlers,
+      leaseOwner: `worker-${randomUUID()}`,
+      logger: console,
+    });
+    const supervisor = createNotificationSupervisor({
+      connect: () => mastodon.connectNotifications(),
+      onNotification: async (notification) => {
+        await repository.enqueueTask({
+          taskType: "process_mention_notification",
+          idempotencyKey: `process_mention_notification:${notification.notificationId}`,
+          payload: { notificationId: notification.notificationId },
+          runAt: new Date(),
+        });
+      },
+      logger: console,
+    });
+
+    console.info(
+      `Worker business runtime started for ${config.mastodonOrigin}.`,
+    );
+    await Promise.all([
+      executor.run(shutdownController.signal),
+      supervisor.run(shutdownController.signal),
+    ]);
+  } finally {
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    shutdownController.abort();
+    await databaseConnection.close();
+    await closeServer(server);
     console.info("Worker stopped.");
+  }
+}
+
+function loadRuntimeConfig(): WorkerRuntimeConfig {
+  return {
+    appOrigin: requiredUrlEnvironment("APP_ORIGIN"),
+    credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
+    databaseUrl: requiredEnvironment("DATABASE_URL"),
+    mastodonAccessToken: requiredEnvironment("MASTODON_BOT_ACCESS_TOKEN"),
+    mastodonOrigin: requiredUrlEnvironment("MASTODON_ORIGIN"),
+    healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
+  };
+}
+
+function requiredEnvironment(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`${name} is required.`);
+  }
+  return value;
+}
+
+function requiredUrlEnvironment(name: string): string {
+  return new URL(requiredEnvironment(name)).origin;
+}
+
+function startHealthServer(healthPort: number): Server {
+  const app = express();
+  app.disable("x-powered-by");
+  app.get("/health/live", (_request, response) => {
+    response.set("cache-control", "no-store");
+    response.status(200).json({ service: "worker", status: "ok" });
+  });
+  app.use((_request, response) => {
+    response.set("cache-control", "no-store");
+    response.status(404).json({ status: "not-found" });
+  });
+
+  const server = app.listen(healthPort, host, () => {
+    console.info(`Worker listening on ${host}:${healthPort}.`);
+  });
+  server.on("error", (error) => {
+    console.error("Worker health server failed.", error);
+    process.exitCode = 1;
+  });
+  return server;
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.close((error) => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    });
   });
 }
 
-server.on("error", (error) => {
-  console.error("Worker health server failed.", error);
+main().catch((error) => {
+  console.error("Worker failed.", error);
   process.exitCode = 1;
 });
-
-process.on("SIGINT", () => shutDown("SIGINT"));
-process.on("SIGTERM", () => shutDown("SIGTERM"));

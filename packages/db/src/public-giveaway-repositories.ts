@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import type { Pool, PoolClient } from "pg";
+import { Pool, type PoolClient } from "pg";
 import * as schema from "./schema.js";
 
 export type PublicGiveawayDatabase = NodePgDatabase<typeof schema>;
@@ -15,6 +15,21 @@ export type RandomnessRecord = typeof schema.randomnessRecords.$inferSelect;
 export type WinnerResultRecord = typeof schema.winnerResults.$inferSelect;
 export type BotPublicationRecord = typeof schema.botPublications.$inferSelect;
 export type DurableTaskRecord = typeof schema.durableTasks.$inferSelect;
+
+export interface PublicGiveawayDatabaseConnection {
+  database: PublicGiveawayDatabase;
+  close(): Promise<void>;
+}
+
+export function openPublicGiveawayDatabase(
+  connectionString: string,
+): PublicGiveawayDatabaseConnection {
+  const pool = new Pool({ connectionString });
+  return {
+    database: createPublicGiveawayDatabase(pool),
+    close: () => pool.end(),
+  };
+}
 
 export function createPublicGiveawayDatabase(
   client: Pool | PoolClient,
@@ -51,6 +66,15 @@ export class PublicGiveawayRepository {
     return account;
   }
 
+  async findAccount(accountId: string): Promise<AccountRecord | null> {
+    const [account] = await this.database
+      .select()
+      .from(schema.accounts)
+      .where(eq(schema.accounts.accountId, accountId))
+      .limit(1);
+    return account ?? null;
+  }
+
   async upsertTargetPost(
     input: typeof schema.targetPosts.$inferInsert,
   ): Promise<TargetPostRecord> {
@@ -75,6 +99,15 @@ export class PublicGiveawayRepository {
     }
 
     return targetPost;
+  }
+
+  async findTargetPost(targetPostId: string): Promise<TargetPostRecord | null> {
+    const [targetPost] = await this.database
+      .select()
+      .from(schema.targetPosts)
+      .where(eq(schema.targetPosts.targetPostId, targetPostId))
+      .limit(1);
+    return targetPost ?? null;
   }
 
   async recordInboundNotification(
@@ -152,6 +185,17 @@ export class PublicGiveawayRepository {
     return link ?? null;
   }
 
+  async findCreationLink(
+    creationLinkId: string,
+  ): Promise<CreationLinkRecord | null> {
+    const [link] = await this.database
+      .select()
+      .from(schema.creationLinks)
+      .where(eq(schema.creationLinks.creationLinkId, creationLinkId))
+      .limit(1);
+    return link ?? null;
+  }
+
   async createWebSession(
     input: typeof schema.webSessions.$inferInsert,
   ): Promise<WebSessionRecord> {
@@ -195,6 +239,7 @@ export class PublicGiveawayRepository {
     scopeSet: string[];
     encryptedCredential: string;
     closeTaskIdempotencyKey: string;
+    eventPublicationTaskIdempotencyKey: string;
     now: Date;
   }): Promise<PublicGiveawayRecord> {
     return this.database.transaction(async (transaction) => {
@@ -251,6 +296,13 @@ export class PublicGiveawayRepository {
         runAt: input.deadlineAt,
       });
 
+      await transaction.insert(schema.durableTasks).values({
+        taskType: "publish_event_notification",
+        idempotencyKey: input.eventPublicationTaskIdempotencyKey,
+        payload: { eventId: event.eventId },
+        runAt: input.now,
+      });
+
       return event;
     });
   }
@@ -262,6 +314,26 @@ export class PublicGiveawayRepository {
       .where(eq(schema.publicGiveaways.eventId, eventId))
       .limit(1);
     return event ?? null;
+  }
+
+  async markCreationLinkDelivered(
+    creationLinkId: string,
+    publicationId: string,
+  ): Promise<void> {
+    await this.database
+      .update(schema.creationLinks)
+      .set({ deliveryPublicationId: publicationId })
+      .where(eq(schema.creationLinks.creationLinkId, creationLinkId));
+  }
+
+  async markEventPublication(
+    eventId: string,
+    publicationId: string,
+  ): Promise<void> {
+    await this.database
+      .update(schema.publicGiveaways)
+      .set({ latestEventPublicationId: publicationId, updatedAt: new Date() })
+      .where(eq(schema.publicGiveaways.eventId, eventId));
   }
 
   async failEvent(eventId: string, failureCode: string): Promise<boolean> {
@@ -362,6 +434,42 @@ export class PublicGiveawayRepository {
       throw new Error("Publication conflict returned no existing row.");
     }
     return existing;
+  }
+
+  async markPublicationPublished(input: {
+    publicationId: string;
+    mastodonStatusId: string;
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    const [publication] = await this.database
+      .update(schema.botPublications)
+      .set({
+        state: "published",
+        mastodonStatusId: input.mastodonStatusId,
+        attemptCount: 1,
+        updatedAt: input.now ?? new Date(),
+      })
+      .where(eq(schema.botPublications.publicationId, input.publicationId))
+      .returning();
+    return publication ?? null;
+  }
+
+  async markPublicationFailed(input: {
+    publicationId: string;
+    errorCode: string;
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    const [publication] = await this.database
+      .update(schema.botPublications)
+      .set({
+        state: "failed",
+        lastErrorCode: input.errorCode,
+        attemptCount: 1,
+        updatedAt: input.now ?? new Date(),
+      })
+      .where(eq(schema.botPublications.publicationId, input.publicationId))
+      .returning();
+    return publication ?? null;
   }
 
   async enqueueTask(

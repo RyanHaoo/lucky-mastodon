@@ -1,0 +1,450 @@
+import { describe, expect, it, vi } from "vitest";
+import { createDurableTaskExecutor } from "./durable-task-executor.js";
+import {
+  createProcessMentionNotificationHandler,
+  createPublishCreationLinkHandler,
+  createPublishEventNotificationHandler,
+  type PublicGiveawayCreationRepository,
+} from "./public-giveaway-creation.js";
+
+const now = new Date("2026-07-18T04:00:00.000Z");
+
+function createRepository(): PublicGiveawayCreationRepository {
+  return {
+    upsertAccount: vi.fn(),
+    upsertTargetPost: vi.fn(),
+    recordInboundNotification: vi.fn(),
+    createCreationLink: vi.fn(),
+    findCreationLink: vi.fn(),
+    findTargetPost: vi.fn(),
+    findAccount: vi.fn(),
+    findEvent: vi.fn(),
+    createPublication: vi.fn(),
+    markPublicationPublished: vi.fn(),
+    markPublicationFailed: vi.fn(),
+    markCreationLinkDelivered: vi.fn(),
+    markEventPublication: vi.fn(),
+    failEvent: vi.fn(),
+    enqueueTask: vi.fn(),
+  };
+}
+
+describe("process_mention_notification", () => {
+  it("persists a supported mention and enqueues only the creation-link reference", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.upsertAccount).mockResolvedValue({
+      accountId: "organizer-1",
+    });
+    vi.mocked(repository.upsertTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+    });
+    vi.mocked(repository.createCreationLink).mockResolvedValue({
+      creationLinkId: "link-1",
+    });
+
+    const handler = createProcessMentionNotificationHandler({
+      repository,
+      botAccountId: "bot-1",
+      instanceOrigin: "https://mastodon.example",
+      clock: () => now,
+      loadNotification: vi.fn().mockResolvedValue({
+        notificationId: "notification-1",
+        notificationType: "mention",
+        account: {
+          mastodonAccountId: "organizer-external-1",
+          username: "ryan",
+          acct: "ryan",
+          displayName: "Ryan",
+          url: "https://mastodon.example/@ryan",
+          instanceOrigin: "https://mastodon.example",
+        },
+        status: {
+          mastodonStatusId: "status-1",
+          uri: "https://mastodon.example/users/ryan/statuses/1",
+          url: "https://mastodon.example/@ryan/1",
+          visibility: "public",
+          content: "@lucky draw",
+          author: {
+            mastodonAccountId: "organizer-external-1",
+            username: "ryan",
+            acct: "ryan",
+            displayName: "Ryan",
+            url: "https://mastodon.example/@ryan",
+            instanceOrigin: "https://mastodon.example",
+          },
+          mentions: [
+            {
+              mastodonAccountId: "bot-1",
+              username: "lucky",
+              acct: "lucky",
+              url: "https://mastodon.example/@lucky",
+              instanceOrigin: "https://mastodon.example",
+            },
+          ],
+        },
+      }),
+      createCreationSecret: vi.fn().mockReturnValue({
+        token: "plaintext-token",
+        tokenDigest: "token-digest",
+        encryptedToken: "encrypted-token-envelope",
+        expiresAt: new Date("2026-07-19T04:00:00.000Z"),
+      }),
+    });
+
+    await handler({ notificationId: "notification-1" });
+
+    expect(repository.createCreationLink).toHaveBeenCalledWith({
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      tokenDigest: "token-digest",
+      encryptedToken: "encrypted-token-envelope",
+      expiresAt: new Date("2026-07-19T04:00:00.000Z"),
+    });
+    expect(repository.recordInboundNotification).toHaveBeenCalledWith({
+      notificationId: "notification-1",
+      notificationType: "mention",
+      targetPostId: "target-1",
+      rawReceivedAt: now,
+      processingState: "accepted",
+      reasonCode: null,
+    });
+    expect(repository.enqueueTask).toHaveBeenCalledWith({
+      taskType: "publish_creation_link",
+      idempotencyKey: "publish_creation_link:link-1",
+      payload: { creationLinkId: "link-1" },
+      runAt: now,
+    });
+    expect(
+      JSON.stringify(vi.mocked(repository.enqueueTask).mock.calls),
+    ).not.toContain("plaintext-token");
+  });
+
+  it("records unsupported visibility without creating a link", async () => {
+    const repository = createRepository();
+    const handler = createProcessMentionNotificationHandler({
+      repository,
+      botAccountId: "bot-1",
+      instanceOrigin: "https://mastodon.example",
+      clock: () => now,
+      loadNotification: vi.fn().mockResolvedValue({
+        notificationId: "notification-private",
+        notificationType: "mention",
+        account: {
+          mastodonAccountId: "organizer-external-1",
+          username: "ryan",
+          acct: "ryan",
+          displayName: "Ryan",
+          url: "https://mastodon.example/@ryan",
+          instanceOrigin: "https://mastodon.example",
+        },
+        status: {
+          mastodonStatusId: "status-private",
+          uri: "https://mastodon.example/users/ryan/statuses/2",
+          url: "https://mastodon.example/@ryan/2",
+          visibility: "private",
+          content: "@lucky draw",
+          author: {
+            mastodonAccountId: "organizer-external-1",
+            username: "ryan",
+            acct: "ryan",
+            displayName: "Ryan",
+            url: "https://mastodon.example/@ryan",
+            instanceOrigin: "https://mastodon.example",
+          },
+          mentions: [
+            {
+              mastodonAccountId: "bot-1",
+              username: "lucky",
+              acct: "lucky",
+              url: "https://mastodon.example/@lucky",
+              instanceOrigin: "https://mastodon.example",
+            },
+          ],
+        },
+      }),
+      createCreationSecret: vi.fn(),
+    });
+
+    await handler({ notificationId: "notification-private" });
+
+    expect(repository.recordInboundNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: "notification-private",
+        processingState: "ignored",
+        reasonCode: "unsupported_visibility",
+      }),
+    );
+    expect(repository.createCreationLink).not.toHaveBeenCalled();
+    expect(repository.enqueueTask).not.toHaveBeenCalled();
+  });
+});
+
+describe("publish_creation_link", () => {
+  it("decrypts the token server-side and publishes one direct organizer reply", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findCreationLink).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      encryptedToken: "encrypted-token-envelope",
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      mastodonStatusId: "status-1",
+      visibility: "public",
+    });
+    vi.mocked(repository.findAccount).mockResolvedValue({
+      accountId: "organizer-1",
+      acct: "ryan",
+    });
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "publication-1",
+      state: "pending",
+    });
+    const publish = vi.fn().mockResolvedValue({ statusId: "bot-status-1" });
+    const decryptCreationToken = vi.fn().mockReturnValue("plaintext-token");
+
+    const handler = createPublishCreationLinkHandler({
+      repository,
+      publish,
+      decryptCreationToken,
+      publicWebOrigin: "https://giveaway.example/",
+      locale: "zh-CN",
+    });
+
+    await handler({ creationLinkId: "link-1" });
+
+    expect(decryptCreationToken).toHaveBeenCalledWith(
+      "encrypted-token-envelope",
+    );
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        visibility: "direct",
+        inReplyToStatusId: "status-1",
+        kind: "creation_link",
+        idempotencyKey: "lucky-mastodon:publication:v1:creation_link:status-1",
+        status: expect.stringContaining(
+          "https://giveaway.example/zh-CN/create/plaintext-token",
+        ),
+      }),
+    );
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ status: expect.stringContaining("@ryan") }),
+    );
+    expect(repository.markPublicationPublished).toHaveBeenCalledWith({
+      publicationId: "publication-1",
+      mastodonStatusId: "bot-status-1",
+    });
+    expect(repository.markCreationLinkDelivered).toHaveBeenCalledWith(
+      "link-1",
+      "publication-1",
+    );
+  });
+
+  it("does not decrypt or republish a known successful publication", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findCreationLink).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      encryptedToken: "encrypted-token-envelope",
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      mastodonStatusId: "status-1",
+      visibility: "public",
+    });
+    vi.mocked(repository.findAccount).mockResolvedValue({
+      accountId: "organizer-1",
+      acct: "ryan",
+    });
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "publication-1",
+      state: "published",
+    });
+    const publish = vi.fn();
+    const decryptCreationToken = vi.fn();
+
+    const handler = createPublishCreationLinkHandler({
+      repository,
+      publish,
+      decryptCreationToken,
+      publicWebOrigin: "https://giveaway.example",
+      locale: "zh-CN",
+    });
+
+    await handler({ creationLinkId: "link-1" });
+
+    expect(decryptCreationToken).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(repository.markCreationLinkDelivered).toHaveBeenCalledWith(
+      "link-1",
+      "publication-1",
+    );
+  });
+});
+
+describe("publish_event_notification", () => {
+  it("publishes with the target post visibility", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      publicId: "public-1",
+      targetPostId: "target-1",
+      title: "Architecture books",
+      deadlineAt: new Date("2026-07-19T04:00:00.000Z"),
+      displayTimezone: "Asia/Shanghai",
+      state: "active",
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      mastodonStatusId: "status-1",
+      visibility: "unlisted",
+    });
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "publication-event-1",
+      state: "pending",
+    });
+    const publish = vi.fn().mockResolvedValue({ statusId: "bot-event-1" });
+
+    const handler = createPublishEventNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.example",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        visibility: "unlisted",
+        inReplyToStatusId: "status-1",
+        kind: "event_notification",
+        idempotencyKey:
+          "lucky-mastodon:publication:v1:event_notification:event-1",
+        status: expect.stringContaining(
+          "https://giveaway.example/zh-CN/giveaways/public-1",
+        ),
+      }),
+    );
+    expect(repository.markPublicationPublished).toHaveBeenCalledWith({
+      publicationId: "publication-event-1",
+      mastodonStatusId: "bot-event-1",
+    });
+    expect(repository.markEventPublication).toHaveBeenCalledWith(
+      "event-1",
+      "publication-event-1",
+    );
+  });
+
+  it("records publication failure and fails the created event", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      publicId: "public-1",
+      targetPostId: "target-1",
+      title: null,
+      deadlineAt: new Date("2026-07-19T04:00:00.000Z"),
+      displayTimezone: "Asia/Shanghai",
+      state: "active",
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      mastodonStatusId: "status-1",
+      visibility: "public",
+    });
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "publication-event-1",
+      state: "pending",
+    });
+    const publish = vi.fn().mockRejectedValue(new Error("network failure"));
+
+    const handler = createPublishEventNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.example",
+      locale: "zh-CN",
+    });
+
+    await expect(handler({ eventId: "event-1" })).rejects.toThrow(
+      "network failure",
+    );
+    expect(repository.markPublicationFailed).toHaveBeenCalledWith({
+      publicationId: "publication-event-1",
+      errorCode: "mastodon_publication_failed",
+    });
+    expect(repository.failEvent).toHaveBeenCalledWith(
+      "event-1",
+      "event_notification_publication_failed",
+    );
+  });
+});
+
+describe("durable task polling", () => {
+  it("dispatches a claimed task and records success", async () => {
+    const taskStore = {
+      claimNextTask: vi.fn().mockResolvedValue({
+        taskId: "task-1",
+        taskType: "publish_creation_link",
+        payload: { creationLinkId: "link-1" },
+      }),
+      succeedTask: vi.fn(),
+      failTask: vi.fn(),
+    };
+    const publishCreationLink = vi.fn();
+    const executor = createDurableTaskExecutor({
+      taskStore,
+      leaseOwner: "worker-1",
+      clock: () => now,
+      handlers: {
+        process_mention_notification: vi.fn(),
+        publish_creation_link: publishCreationLink,
+        publish_event_notification: vi.fn(),
+      },
+    });
+
+    expect(await executor.pollOnce()).toBe(true);
+
+    expect(taskStore.claimNextTask).toHaveBeenCalledWith({
+      leaseOwner: "worker-1",
+      now,
+      leaseExpiresAt: new Date("2026-07-18T04:00:30.000Z"),
+    });
+    expect(publishCreationLink).toHaveBeenCalledWith({
+      creationLinkId: "link-1",
+    });
+    expect(taskStore.succeedTask).toHaveBeenCalledWith("task-1");
+    expect(taskStore.failTask).not.toHaveBeenCalled();
+  });
+
+  it("records a stable failure code when payload validation fails", async () => {
+    const taskStore = {
+      claimNextTask: vi.fn().mockResolvedValue({
+        taskId: "task-1",
+        taskType: "publish_event_notification",
+        payload: {},
+      }),
+      succeedTask: vi.fn(),
+      failTask: vi.fn(),
+    };
+    const executor = createDurableTaskExecutor({
+      taskStore,
+      leaseOwner: "worker-1",
+      clock: () => now,
+      handlers: {
+        process_mention_notification: vi.fn(),
+        publish_creation_link: vi.fn(),
+        publish_event_notification: vi.fn(),
+      },
+    });
+
+    expect(await executor.pollOnce()).toBe(true);
+
+    expect(taskStore.failTask).toHaveBeenCalledWith(
+      "task-1",
+      "invalid_task_payload",
+    );
+    expect(taskStore.succeedTask).not.toHaveBeenCalled();
+  });
+});

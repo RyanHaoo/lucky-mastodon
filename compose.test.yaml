@@ -1,11 +1,11 @@
 services:
   web:
     environment:
-      MASTODON_ORIGIN: http://external-fakes:4000/mastodon
+      MASTODON_ORIGIN: http://external-fakes:4000
 
   worker:
     environment:
-      MASTODON_ORIGIN: http://external-fakes:4000/mastodon
+      MASTODON_ORIGIN: http://external-fakes:4000
       PUBLIC_RANDOMNESS_ORIGIN: http://external-fakes:4000/randomness
 
   external-fakes:

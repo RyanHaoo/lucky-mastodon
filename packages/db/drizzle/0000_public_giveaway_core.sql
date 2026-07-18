@@ -61,6 +61,7 @@ CREATE TABLE "creation_links" (
 	"target_post_id" uuid NOT NULL,
 	"organizer_account_id" uuid NOT NULL,
 	"token_digest" text NOT NULL,
+	"encrypted_token" text NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
 	"used_at" timestamp with time zone,
 	"delivery_publication_id" uuid,

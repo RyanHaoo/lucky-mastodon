@@ -10,9 +10,27 @@ const repositoryRoot = path.resolve(
 );
 
 const nextConfig: NextConfig = {
+  turbopack: {
+    resolveAlias: {
+      "@lucky-mastodon/domain":
+        "../../packages/domain/src/public-giveaway-core.ts",
+      "@lucky-mastodon/mastodon":
+        "../../packages/mastodon/src/public-giveaway-core.ts",
+      "./public-giveaway-repositories.js":
+        "../../packages/db/src/public-giveaway-repositories.ts",
+      "./public-giveaway-security.js":
+        "../../packages/db/src/public-giveaway-security.ts",
+      "./schema.js": "../../packages/db/src/schema.ts",
+    },
+  },
   output: "standalone",
   outputFileTracingRoot: repositoryRoot,
-  transpilePackages: ["@lucky-mastodon/i18n"],
+  transpilePackages: [
+    "@lucky-mastodon/db",
+    "@lucky-mastodon/domain",
+    "@lucky-mastodon/i18n",
+    "@lucky-mastodon/mastodon",
+  ],
 };
 
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");

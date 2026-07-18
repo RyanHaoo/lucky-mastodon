@@ -7,5 +7,47 @@
     "description": "App Router、TypeScript、Biome 和 shadcn/ui 已配置完毕，可以开始开发。",
     "documentationCta": "阅读 Next.js 文档"
   },
-  "PublicGiveaway": {}
+  "PublicGiveaway": {
+    "defaultTitle": "公开抽奖",
+    "failureTitle": "无法继续创建抽奖",
+    "authorization": {
+      "title": "授权创建抽奖",
+      "description": "请使用目标嘟文的发布账号完成授权。",
+      "targetPost": "查看目标嘟文",
+      "cta": "前往 Mastodon 授权"
+    },
+    "failures": {
+      "invalidLink": "创建链接无效、已过期或已使用。请从 Bot 的私信回复重新进入。",
+      "remoteOrganizer": "此版本仅支持与 Bot 位于同一实例的发布账号。",
+      "invalidState": "授权会话已失效。请从创建链接重新开始授权。",
+      "oauthDenied": "授权已取消。你可以重新开始授权。",
+      "oauthExchangeFailed": "暂时无法完成 Mastodon 授权。请稍后重试。",
+      "insufficientScope": "授权范围不足，无法创建抽奖。请重新授权并允许所需权限。",
+      "authorMismatch": "授权账号不是目标嘟文的发布者。请使用正确账号重新授权。"
+    },
+    "confirmation": {
+      "title": "确认抽奖设置",
+      "description": "确认后将创建公开抽奖并按截止时间处理收藏名单。",
+      "fields": {
+        "title": "抽奖标题（可选）",
+        "deadline": "截止时间",
+        "displayTimezone": "显示时区",
+        "winnerCount": "获奖人数",
+        "eligibilityRule": "参与方式",
+        "favoriteOnly": "收藏目标嘟文"
+      },
+      "submit": "创建抽奖",
+      "submitting": "正在创建…",
+      "success": "抽奖已创建。",
+      "errors": {
+        "deadlineTooSoon": "截止时间必须至少比当前时间晚 5 分钟。",
+        "invalidDeadline": "请输入有效的截止时间和时区。",
+        "winnerCountOutOfRange": "获奖人数必须是 1 到 20 之间的整数。",
+        "unauthorized": "授权已失效，请重新授权。",
+        "invalidLink": "创建链接无效、已过期或已使用。",
+        "unsupportedInput": "提交内容包含暂不支持的设置。",
+        "submissionFailed": "暂时无法创建抽奖，请稍后重试。"
+      }
+    }
+  }
 }

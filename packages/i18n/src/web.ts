@@ -11,6 +11,10 @@ const catalogs = {
 
 export type WebMessages = (typeof catalogs)[Locale];
 export type PublicGiveawayWebMessages = WebMessages["PublicGiveaway"];
+export type PublicGiveawayConfirmationMessages =
+  PublicGiveawayWebMessages["confirmation"];
+export type PublicGiveawayFailureMessages =
+  PublicGiveawayWebMessages["failures"];
 
 export function getWebMessages(locale: Locale): WebMessages {
   return catalogs[locale];

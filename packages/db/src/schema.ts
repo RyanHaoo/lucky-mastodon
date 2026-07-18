@@ -164,6 +164,7 @@ export const creationLinks = pgTable(
       .notNull()
       .references(() => accounts.accountId),
     tokenDigest: text("token_digest").notNull().unique(),
+    encryptedToken: text("encrypted_token").notNull(),
     expiresAt: timestamp("expires_at", {
       mode: "date",
       withTimezone: true,
