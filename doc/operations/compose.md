@@ -167,6 +167,53 @@ Next.js build cache. The system harness deliberately does not prune the shared
 machine-wide builder cache. Inspect it with `docker buildx du` and prune it only
 as an explicit local maintenance action.
 
+## Build Once and Deploy to Staging
+
+The release helper creates environment-neutral web and Worker images and saves
+them as one reusable release directory:
+
+```sh
+npm run release:build
+```
+
+The default platform is `linux/amd64`; pass `-- --platform linux/arm64` when a
+different target is required. Dirty worktrees are allowed and receive a
+timestamped `dirty` suffix. Artifacts are written under the Git-ignored
+`artifacts/releases/<version>/` directory and contain `images.tar`, the exact
+`compose.yaml` paired with the images, and `.env.release` with the application
+version and source revision.
+
+Create the ignored staging configuration from the tracked template, then fill
+the Mastodon application and Bot credentials:
+
+```sh
+cp .env.staging.example .env.staging
+```
+
+`STAGING_SSH_TARGET` refers to an alias in the user's OpenSSH config. The
+remote account must be able to run Docker without `sudo`, and
+`STAGING_REMOTE_DIRECTORY` must already exist and be writable by that account.
+All blank values, including the PostgreSQL password and credential encryption
+key, must be filled before deployment. The helper reads but never modifies this
+file.
+
+Deploy an existing release directory without rebuilding it:
+
+```sh
+npm run deploy:staging -- artifacts/releases/<version>
+```
+
+Use `--env <path>` after the release directory to select another staging file.
+The deployer uploads the release over SSH, validates Compose, and verifies the
+code-pinned Quicknet chain before installing the configuration. It then waits
+for PostgreSQL health, runs migrations, starts web and Worker, waits for their
+healthchecks, prints service status, and verifies the public web health URL.
+It never removes the PostgreSQL volume or prunes old images.
+
+The staging web port should remain bound to `127.0.0.1` until a TLS reverse
+proxy is configured. Production promotion should consume the same release
+directory with a separate environment file; it must not rebuild the release.
+
 ## Deployment Boundaries
 
 - PostgreSQL is attached only to an internal database network. Web and Worker

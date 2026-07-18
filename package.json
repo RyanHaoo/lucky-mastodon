@@ -11,6 +11,8 @@
     "dev": "npm run dev --workspace @lucky-mastodon/web",
     "dev:worker": "npm run dev --workspace @lucky-mastodon/worker",
     "build": "npm run build --workspace @lucky-mastodon/web && npm run build --workspace @lucky-mastodon/worker",
+    "release:build": "node scripts/build-release.mjs",
+    "deploy:staging": "node scripts/deploy-staging.mjs",
     "start:web": "npm run start --workspace @lucky-mastodon/web",
     "start:worker": "npm run start --workspace @lucky-mastodon/worker",
     "test": "vitest run --project \"*-unit\"",
