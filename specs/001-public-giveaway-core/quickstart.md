@@ -1,7 +1,8 @@
 # Quickstart: Public Giveaway Core Path
 
-This guide is for automated validation of the planned feature. It does not add
-a manual deployment exercise or a separate manual test script.
+This guide is for automated validation of the implemented feature. Deployment
+and live-service exercises use the repository's separate operations workflow;
+they are not part of this feature's deterministic test contract.
 
 ## Prerequisites
 

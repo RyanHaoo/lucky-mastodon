@@ -6,9 +6,10 @@ without manually collecting favorites, boosts, or eligible accounts.
 
 > [!WARNING]
 > Lucky Mastodon is in early development. The repository implements and tests
-> the narrow public, favorite-only core path against local service fakes. The
-> broader MVP and live-service compatibility work remain incomplete, so it must
-> not be used for live events yet.
+> the narrow public, favorite-only core path against local service fakes and has
+> completed a live staging exercise against Mastodon and verified Quicknet
+> randomness. The broader MVP and live compatibility matrix remain incomplete,
+> so it must not be used for real giveaways yet.
 
 ## How It Is Intended to Work
 
@@ -66,6 +67,8 @@ complete user-visible behavior and required verification are available.
 - [x] Report deferred mention paths through reusable localized Bot feedback.
 - [x] Verify the complete path in disposable production containers with local
       Mastodon and randomness fakes.
+- [x] Validate the same-instance core path in staging against live Mastodon and
+      the pinned, verified Quicknet chain.
 
 ### MVP
 

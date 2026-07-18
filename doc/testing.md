@@ -341,10 +341,16 @@ the same check-only commands rather than introducing a separate test contract.
 
 ## Live Compatibility Validation
 
-Real Mastodon compatibility remains outside deterministic CI. Manual validation
-must cover OAuth scopes, remote organizers, visibility, streaming origin,
-WebSocket authentication, ping and pong, recovery pagination, reply behavior,
-and relevant instance compatibility.
+Real Mastodon compatibility remains outside deterministic CI. The implemented
+same-instance core path has completed a manual staging exercise covering the
+organizer creation link, OAuth and confirmation, candidate freeze, result
+publication, public details, and verified randomness from the pinned Quicknet
+chain.
+
+The broader live compatibility matrix remains open. It includes unlisted
+visibility, unsupported remote-organizer feedback, streaming origin and
+authentication variants, ping and pong behavior, disconnect recovery,
+pagination, rate limits, and relevant instance differences.
 
 Live validation uses dedicated test accounts and protected credentials. It does
 not replace deterministic unit, integration, or Compose system coverage.
@@ -355,4 +361,6 @@ The modular TypeScript system harness owns Compose environment isolation,
 migrations, operational assertions, Playwright, destructive lifecycle checks,
 diagnostics, and teardown. Its E2E flow verifies the complete public,
 favorite-only happy path through production web and Worker containers. The
-scaffold-only homepage expectation has been retired.
+scaffold-only homepage expectation has been retired. Manual staging validation
+has additionally exercised that same core path against live Mastodon and the
+pinned, verified Quicknet chain.

@@ -3,9 +3,10 @@
 This guide covers the local and self-hosted Compose stack. See the repository [agent guide](../../AGENTS.md) for architecture and development ownership.
 
 > [!IMPORTANT]
-> The stack implements the narrow public, favorite-only core path. Broader MVP
-> behavior and live Mastodon compatibility remain incomplete; process health is
-> not a product-readiness signal.
+> The stack implements the narrow public, favorite-only core path, which has
+> completed a live staging exercise against Mastodon and verified Quicknet
+> randomness. Broader MVP behavior and the full live compatibility matrix remain
+> incomplete; process health alone is not a product-readiness signal.
 
 ## Prerequisites
 

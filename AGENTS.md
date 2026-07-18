@@ -32,9 +32,12 @@ The repository implements the public, favorite-only giveaway core path: local
 organizer mention ingestion, event-scoped OAuth, manual confirmation, durable
 freeze/draw/publication work, a public timeline, and reusable unsupported-path
 feedback. PostgreSQL and the web/Worker Compose deployment are exercised by one
-production-container E2E flow against deterministic local fakes. Private or
-remote-organizer events, boost rules, editing, cancellation, LLM parsing, live
-service verification, and the remaining final specification are deferred.
+production-container E2E flow against deterministic local fakes. The
+same-instance core path has also completed a manual staging exercise against
+live Mastodon and the pinned, verified Quicknet chain. Private or
+remote-organizer events, boost rules, editing, cancellation, LLM parsing, the
+broader live compatibility matrix, and the remaining final specification are
+deferred.
 
 ## Repository Shape
 
