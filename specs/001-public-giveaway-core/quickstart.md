@@ -1,0 +1,108 @@
+# Quickstart: Public Giveaway Core Path
+
+This guide is for automated validation of the planned feature. It does not add
+a manual deployment exercise or a separate manual test script.
+
+## Prerequisites
+
+- Node.js 24.
+- Docker available for PostgreSQL integration and Compose system tests.
+- Chromium installed through the project Playwright command when running system
+  tests locally.
+
+## Install
+
+```powershell
+npm install
+npm run test:browser:install
+```
+
+## Static Validation
+
+```powershell
+npm run test:static
+```
+
+Expected outcome:
+
+- Formatting and lint checks pass.
+- TypeScript checks pass across workspaces.
+- Web and Worker builds pass.
+- Migration history checks pass.
+- Compose configuration validates.
+
+## Unit and Component Validation
+
+```powershell
+npm test
+```
+
+Expected coverage:
+
+- Domain state transitions, validation, candidate eligibility, duplicate
+  handling, snapshot digest inputs, deterministic winner selection, and
+  no-redraw behavior.
+- Web form validation and accessible pending/error/success states.
+- Worker task handler decisions with injected fakes.
+- Worker Bot feedback message selection through localization keys.
+
+## PostgreSQL Integration Validation
+
+```powershell
+npm run test:integration
+```
+
+Expected coverage:
+
+- Product migrations apply from an empty database.
+- Unique target-post/event constraints enforce one event per target post.
+- Creation-link token digests, expiration, and used-state constraints work.
+- Durable task claim, lease, retry, and idempotency behavior uses PostgreSQL
+  semantics.
+- Candidate snapshot, candidate rows, randomness records, and result rows are
+  persisted consistently.
+
+## Compose System E2E Validation
+
+```powershell
+npm run test:system
+```
+
+Expected coverage:
+
+- The isolated Compose harness builds production web, Worker, and external-fake
+  images.
+- The fake Mastodon service emits a supported public mention.
+- The Worker persists the mention and publishes one direct organizer-only
+  creation-link reply through the fake.
+- Playwright opens the creation link, completes same-instance authorization,
+  manually submits deadline, timezone, winner count, and favorite-only rule.
+- The Worker publishes the event notification, freezes favorites after the
+  controlled deadline, applies organizer block exclusions, locks/fetches fake
+  drand-compatible public randomness for a greater-than-winner candidate case,
+  determines winners, and publishes the result notification.
+- A representative required post-creation external-service failure moves the
+  event to `failed` with a structured `failureCode` without requiring a
+  branch-specific failure matrix.
+- The public details page shows no live candidates before freeze and shows full
+  reproducibility material after drawing, including candidates in draw order
+  and the application-version draw rule label.
+- The system flow uses only disposable generated state and local fakes.
+
+## Full Local Gate
+
+```powershell
+npm run test:all
+```
+
+Expected outcome:
+
+- Static checks, coverage-producing Vitest projects, and the Compose system
+  workflow all pass.
+
+## References
+
+- Data model: [data-model.md](data-model.md)
+- Web contracts: [contracts/web.md](contracts/web.md)
+- Worker task contracts: [contracts/worker-tasks.md](contracts/worker-tasks.md)
+- External service contracts: [contracts/external-services.md](contracts/external-services.md)
