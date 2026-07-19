@@ -9,6 +9,20 @@ import {
   createMemoryPendingGrantStore,
 } from "@/app/[locale]/create/[token]/create-flow";
 import { createMastodonOAuthClient } from "@/lib/mastodon-oauth-client";
+import {
+  getModelAssistanceCapability,
+  parseModelServiceConfiguration,
+} from "./model-service-config";
+
+export type {
+  ModelAssistanceCapability,
+  ModelConfigurationField,
+  ModelServiceConfiguration,
+} from "./model-service-config";
+export {
+  getModelAssistanceCapability,
+  parseModelServiceConfiguration,
+} from "./model-service-config";
 
 const globalRuntime = globalThis as typeof globalThis & {
   luckyMastodonWebRuntime?: ReturnType<typeof createRuntime>;
@@ -42,6 +56,7 @@ function createRuntime() {
     process.env.MASTODON_API_ORIGIN?.trim() || mastodonOrigin,
   ).origin;
   const readRuntime = getPublicGiveawayReadRuntime();
+  const modelServiceConfiguration = parseModelServiceConfiguration();
 
   return {
     appOrigin,
@@ -57,6 +72,8 @@ function createRuntime() {
       clientSecret: requiredEnvironment("MASTODON_CLIENT_SECRET"),
       redirectUri: new URL("/api/auth/mastodon/callback", appOrigin).toString(),
     }),
+    modelServiceConfiguration,
+    modelAssistance: getModelAssistanceCapability(),
   };
 }
 

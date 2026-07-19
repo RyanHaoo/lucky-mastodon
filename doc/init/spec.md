@@ -8,11 +8,12 @@ This document defines the MVP's user-visible behavior and business rules and ser
 
 - **Target post A**: The post in which the user directly mentions `@bot`, and the sole object to which the event is bound.
 - **Creation notification B**: The Bot's direct reply to A. It mentions only the organizer and contains the creation link.
-- **Event notification C**: The Bot notification sent after successful creation. It replies to A for a public event and directly replies to A for a private event.
+- **Event notification C**: The Bot notification sent after successful creation. It replies to A using A's public or unlisted visibility.
 - **Result notification D**: The Bot notification sent after a draw or failure.
-- **Organizer**: The author of target post A and the only user who can create, edit, or cancel the event. The organizer may belong to a Mastodon instance other than the Bot's instance.
+- **Organizer**: The author of target post A and the only user who can create
+  the event. The implemented path requires the organizer to belong to the Bot's
+  instance.
 - **Public event**: An event whose target post A has `public` or `unlisted` visibility.
-- **Private event**: An event whose target post A has `private` visibility.
 
 ## Supported Scope
 
@@ -20,14 +21,14 @@ This document defines the MVP's user-visible behavior and business rules and ser
 | --- | --- | --- |
 | `public` | Yes | Public event |
 | `unlisted` | Yes | Public event |
-| `private` | Yes | Private event |
+| `private` | No | The Bot sends the localized unsupported-path notice |
 | `direct` | No | The Bot sends a direct unsupported-message notice |
 
 At most one event may be created for the same target post. The target post may reply to another post, but the event still applies only to the target post itself.
 
-An organizer from a remote Mastodon instance has the same supported event capabilities as an organizer on the Bot's instance. If the organizer's home instance cannot complete the required identity verification or authorization flow, the system must present a clear failure rather than silently treating remote organizers as unsupported.
-
-A private event does not require the Bot and organizer to follow each other. Once A directly mentions the Bot, the Bot is an explicit recipient of that `private` post. B, C, and D are direct replies to the organizer and explicitly mention the organizer. Account-level or client-level notification filtering may affect whether the user sees a notification immediately, but it does not change the post's access scope.
+Remote organizers and private events retain the localized unsupported behavior.
+They do not enter authorization, confirmation, model assistance, or event
+creation in the current implementation.
 
 ## Localization
 
@@ -51,7 +52,10 @@ The MVP has one predefined locale: `zh-CN`. Every user-visible string in the fro
 3. B contains a high-entropy, one-time creation link bound to A and valid for 24 hours.
 4. After opening the link, the user signs in through the target post author's Mastodon instance and authorizes the permissions required to create this event.
 5. The system must verify that the authorized account is the author of A; otherwise, it refuses to continue.
-6. If the link is expired or already used, the user must publish a new post mentioning `@bot`. An old link cannot be renewed.
+6. If an unused link is expired, the user must publish a new post mentioning
+   `@bot`; it cannot be renewed. A used link does not start another event, but
+   the matching organizer session may recover the already-created event after
+   a lost confirmation response.
 
 If the Bot cannot send B, the system records the failure and retries a limited number of times. It does not expose a separate public creation entry point.
 
@@ -65,35 +69,67 @@ The organizer must explicitly confirm:
 - The number of winners, from 1 to 20.
 - The interaction requirement for a public event.
 - An optional title.
-- The timezone used to display the deadline externally.
+- The timezone used to display the deadline externally. The browser-reported
+  supported region-aware timezone is selected as presentation context, with a
+  disclosed `Asia/Shanghai` fallback, and remains editable.
 
 When the title is empty, the product uses the localized `zh-CN` default giveaway title from the message catalog. The deadline is displayed in the timezone selected during organizer confirmation and is handled internally in UTC.
 
-For both initial confirmation and later edits, the submitted deadline must be at least five minutes later than the current server time when the request is validated. Client-side validation may provide immediate feedback but is not authoritative.
+The submitted deadline must be at least five minutes later than the current
+server time when the request is validated. Client-side validation may provide
+immediate feedback but is not authoritative.
 
-The page initially provides no business defaults. The user may explicitly select the LLM-assisted parsing action. The system then sends only the target post body to the model service, attempts to fill content that the model identifies clearly, and marks the automatically populated fields. It does not send authorization tokens and does not confirm or submit on the user's behalf. If parsing fails, the user can still complete creation manually.
+The page initially leaves deadline, winner count, and eligibility blank. The
+timezone control is a searchable single selection over supported region-aware
+IANA zones and uses an offset-first label such as `UTC+08:00 · 上海`; it never
+accepts arbitrary text. The exact preview uses the selected zone's offset at
+the entered deadline. Server validation rejects unsupported zones, invalid
+calendar values, daylight-saving gaps or overlaps, and deadlines less than five
+minutes in the future.
+
+Model assistance is optional and never runs on page load. Before the first
+request, the page discloses that the normalized content warning and visible
+body will be sent as plain text, media and authorization material are excluded,
+and the hoster declares that the configured service neither retains submitted
+content nor uses it for training. One request may propose only title, deadline,
+winner count, and timezone. Clearly supported proposals are visibly marked;
+absent, ambiguous, unsupported, or invalid values leave the corresponding
+field unchanged. Organizer edits always take precedence, later or out-of-order
+responses cannot overwrite them, and assistance never selects eligibility or
+submits the form.
+
+The page distinguishes full, partial, no-usable-value, timeout, exhaustion,
+configuration-unavailable, and provider-failure outcomes with localized scoped
+feedback. None is represented as event creation, and unrelated fields remain
+reviewable and editable while the assistance action is pending.
+
+The hoster configures a per-link request maximum, defaulting to five, and a
+request timeout, defaulting to 15 seconds. A transmitted attempt consumes its
+durably reserved allowance regardless of outcome. Exhaustion, failure, invalid
+output, or timeout preserves the complete draft and leaves manual confirmation
+available; a response arriving after timeout is ignored.
+
+Confirmation is transactionally idempotent. The first valid request creates
+the event, consumes the creation link, stores its event-scoped authorization,
+and schedules the close and visibility-matched publication work. A concurrent
+submission or a retry after a committed but unacknowledged response returns the
+same event and public URL without creating or replacing authorization, event,
+or task records.
 
 ### Successful Creation Notification
 
 - Public event: The Bot replies to A with C. Its localized content includes a giveaway summary and a link to the public details page, and its reply visibility follows A.
-- Private event: The Bot directly replies to A with C, mentions only the organizer, and includes a localized giveaway summary and an organizer management link.
 
 ## Eligibility and Snapshot
 
 ### Public Event Interaction Requirements
 
-The organizer must choose one of four eligibility requirements:
+The organizer must use a structured eligibility selection list. Favorite only
+is currently the sole implemented option, is not preselected, and grants each
+eligible account exactly one candidacy. Missing, unknown, and not-yet-
+implemented rule identifiers are rejected before persistence.
 
-- Favorite only.
-- Boost only.
-- Favorite and boost.
-- Favorite or boost.
-
-Each eligible user receives exactly one candidacy, with no weighting or additional draw entries.
-
-### Private Event Interaction Requirements
-
-A private event always uses favorite-based participation. It cannot be selected or edited to use a boost requirement.
+Boost and combined eligibility rules remain deferred.
 
 ### Fixed Exclusions and Limits
 
@@ -110,29 +146,10 @@ A public event must not display the candidate list until after it is frozen. Whi
 
 ## Editing and Cancellation
 
-### Editable Fields
-
-While an event is active, the organizer may change:
-
-- The deadline.
-- The number of winners.
-- The title.
-- The interaction requirement for a public event.
-
-The favorite-only requirement of a private event is fixed and cannot be changed. The target post, organizer, event visibility, and event type cannot be changed. The system does not listen for or synchronize the target post's edit history.
-
-Deadline edits use the same server-authoritative five-minute minimum defined for initial confirmation.
-
-### Edit Notifications
-
-- After every successful edit to a public event, the Bot adds a new localized event update notification under A instead of silently modifying an earlier notification.
-- For a private event, the Bot sends the organizer a localized direct notification.
-
-The result notification for a public event always replies to the latest creation or edit event notification.
-
-### Cancellation
-
-The organizer may cancel the event before the deadline. Cancellation is unavailable after freezing begins. After cancellation, the system terminates the event, revokes the event-specific authorization, and publishes a localized cancellation notification that matches the event's visibility.
+Editing and cancellation are not exposed by the current product. A confirmed
+event proceeds through the existing durable close, freeze, draw, and
+publication flow. These organizer-management capabilities require a separate
+feature specification before implementation.
 
 ## Draw and Results
 
@@ -144,7 +161,10 @@ The event follows the logical state sequence below. These are internal state key
 pending_confirmation -> active -> freezing -> awaiting_randomness -> drawn -> result_published
 ```
 
-An expired creation link, organizer cancellation, freeze failure, randomness-source failure, or result-notification failure must appear as an explicit terminal or retry-pending state. A determined result is never redrawn because notification delivery failed.
+An expired creation link, freeze failure, randomness-source failure, or
+result-notification failure must appear as an explicit terminal or retry-pending
+state. A determined result is never redrawn because notification delivery
+failed.
 
 ### Candidate Count Handling
 
@@ -156,12 +176,11 @@ After the candidate list is frozen, deletion or renaming of a candidate account,
 
 ### Draw Reproducibility
 
-A public event provides a reproducible draw from its published frozen candidate list: only after the candidate list is frozen does the system select a future drand round. The public details page displays the complete candidate list, candidate count, candidate snapshot digest, drand information, selection-rule version, and winner result so that a third party can reproduce the selection result. Candidate-list construction remains a trust boundary: the public material does not independently prove the completeness of Mastodon API responses or the application of the organizer's private block data. A private event does not publish this verification material.
+A public event provides a reproducible draw from its published frozen candidate list: only after the candidate list is frozen does the system select a future drand round. The public details page displays the complete candidate list, candidate count, candidate snapshot digest, drand information, selection-rule version, and winner result so that a third party can reproduce the selection result. Candidate-list construction remains a trust boundary: the public material does not independently prove the completeness of Mastodon API responses or the application of the organizer's private block data.
 
 ### Result Notifications
 
 - Public event: The Bot publishes D under the latest event notification and mentions the organizer and winners. When there is no winner, it mentions only the organizer.
-- Private event: The Bot publishes D directly under A, mentions the organizer and winners, and includes no event link.
 - The Bot does not mention non-winning participants or send additional direct messages to winners.
 
 All result-notification content resolves from the predefined `zh-CN` localization resources.
@@ -174,21 +193,31 @@ Only a user who holds a valid creation link and is signed in as the author of A 
 
 ### Public Details Page
 
-This page applies only to public events and is accessible to anyone. It displays event rules, the target-post link, deadline, number of winners, and change history. After freezing, it displays candidates and verification material; after the draw, it displays the result. For a failed or canceled event, it displays only the necessary localized status and reason and does not display a candidate list for a canceled event.
+This page is accessible to anyone. It displays event rules, the target-post
+link, deadline, and number of winners. After freezing, it displays candidates
+and verification material; after the draw, it displays the result. A failed
+event displays only the necessary localized status and reason.
 
 ### Organizer Management Page and My Events List
 
-These views require sign-in with minimum permissions. Organizers can view events they created and edit or cancel events that remain actionable. Private event data is available only through the organizer management page; no public details page is generated.
+Organizer management, editing, cancellation, and a personal event list remain
+deferred. Confirmation success links directly to the public event details page.
 
 ## Authorization and Failure Handling
 
-Each MVP event uses separate authorization and provides no persistent-storage toggle. The credential is attached to that event and is not shared with other events created by the same organizer. After cancellation, draw completion, or freeze failure, the system revokes and deletes the event-specific authorization.
+Each event uses separate authorization and provides no persistent-storage
+toggle. The credential is attached to that event and is not shared with other
+events created by the same organizer. After draw completion or freeze failure,
+the system revokes and deletes the event-specific authorization.
 
-When an event has at least 24 hours remaining, the system schedules one authorization-health check for 24 hours before its deadline. Creating or editing an event reschedules this check against the current deadline. If an event has less than 24 hours remaining after creation or editing, the system removes any pending pre-freeze check and does not perform a replacement check; authorization is validated during freezing instead.
+When an event has at least 24 hours remaining, the system schedules one
+authorization-health check for 24 hours before its deadline. If an event has
+less than 24 hours remaining at creation, authorization is validated during
+freezing instead.
 
 If the scheduled check finds that authorization is invalid, the Bot sends the organizer one localized direct notification containing an event-bound, one-time reauthorization link. Successful reauthorization replaces the event's stored credential. The freezing operation always validates authorization again. If authorization is invalid when freezing begins, the existing freeze-failure behavior applies and no winner is produced.
 
-If authorization is revoked, the target post becomes inaccessible, an instance API remains unhealthy, or the candidate limit is exceeded, the event fails and produces no winner. For a public event, the Bot posts a localized public explanation under the latest event notification and mentions the organizer. For a private event, the Bot directly sends the organizer a localized explanation. A notification-stream interruption is a recoverable ingestion failure: after reconnecting, the system first recovers missed events and does not interpret the interruption itself as event failure. If the randomness source or post publication fails temporarily, the system retains the frozen list and determined result and retries without changing the list, changing the locked randomness round, or redrawing.
+If authorization is revoked, the target post becomes inaccessible, an instance API remains unhealthy, or the candidate limit is exceeded, the event fails and produces no winner. The Bot posts a localized public explanation under the latest event notification and mentions the organizer. A notification-stream interruption is a recoverable ingestion failure: after reconnecting, the system first recovers missed events and does not interpret the interruption itself as event failure. If the randomness source or post publication fails temporarily, the system retains the frozen list and determined result and retries without changing the list, changing the locked randomness round, or redrawing.
 
 ## Abuse Controls
 
@@ -202,9 +231,10 @@ If authorization is revoked, the target post becomes inaccessible, an instance A
 
 ## Explicitly Deferred Capabilities
 
+- Private target posts, remote organizers, boost or combined eligibility rules,
+  editing, and cancellation.
 - User defaults and a list of giveaways in which the user participated.
 - Persistent user-level authorization and authorization management.
 - Voting, weighting, follow requirements, and muted-account filtering.
-- A public verification page or participant-wide notifications for private events.
 - An administrator dashboard and a complete dispute arbitration process.
 - Locales other than the predefined MVP `zh-CN` locale.

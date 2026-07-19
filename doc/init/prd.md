@@ -12,17 +12,23 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 
 ## Target Audience
 
-- Mastodon users with lightweight giveaway needs, including organizers whose accounts are hosted on an instance other than the Bot's instance.
+- Mastodon users with lightweight giveaway needs. The implemented creation path
+  currently serves organizers on the Bot's own instance; remote-organizer
+  support remains a future capability.
 - Participants in public events who want clear rules and explainable results.
 - Users primarily served in Simplified Chinese for the MVP, while the product structure should support additional languages at low cost.
 
 ## Product Goals
 
-- Allow organizers to complete a giveaway without manually compiling favorite or boost lists.
+- Allow organizers to complete a giveaway without manually compiling favorite
+  interaction lists.
 - Make the frozen candidate list of public events publicly inspectable and allow the random selection result to be independently reproduced.
 - Avoid persistent user-level authorization beyond the lifetime of an active event.
-- Support both public events and small-group events based on `private` posts.
+- Support transparent public and unlisted events while deferring private-event
+  privacy and organizer-management design.
 - Treat open source, self-hosting, and community maintainability as first-class goals; a standard deployment must not depend on a specific cloud platform.
+- Keep giveaway creation fully usable as a manual form while allowing a hoster
+  to offer optional, provider-neutral model assistance.
 
 ## Non-Goals
 
@@ -30,8 +36,13 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 - It does not support paid activities, gambling, or events centered on monetary gain.
 - It does not support voting, weighting, multiple entries, or eligibility determined precisely by interaction timestamps.
 - The MVP does not include user defaults, participation history, persistent user-level authorization, or an administrator dashboard.
-- Each deployment serves only one Bot account on a fixed Mastodon instance and supports organizers from remote Mastodon instances; Lucky Mastodon deployments still operate independently.
+- Each deployment serves only one Bot account on a fixed Mastodon instance;
+  Lucky Mastodon deployments operate independently. Remote organizers are not
+  supported by the current creation path.
 - The MVP does not ship additional locales beyond the predefined `zh-CN` locale.
+- The project does not choose or certify a model provider, enforce an external
+  provider's retention policy, or analyze images, audio, video, or other media
+  through model assistance.
 
 ## Core Experience
 
@@ -41,11 +52,21 @@ The post in which a user directly mentions `@bot` is the target post. The Bot re
 
 ### Public Events
 
-`public` and `unlisted` posts create public events. After an event is confirmed, the Bot publishes a creation or update notification that links to a public details page. After the deadline, the details page publishes the complete candidate list, randomness information, and result. Public visibility exists to establish trust, not to provide real-time participation counts.
+`public` and `unlisted` posts from same-instance organizers create public
+events. The organizer authorizes an event-scoped credential, reviews an
+explicit form, selects the currently implemented favorite/star eligibility
+rule, and confirms the inherited visibility. Confirmation is idempotent: a
+retry after a committed response returns the same event and cannot enqueue
+duplicate publication work. After confirmation, the Bot publishes a
+visibility-matched notification linking to a public details page. After the
+deadline, the details page publishes the complete candidate list, randomness
+information, and result. Public visibility exists to establish trust, not to
+provide real-time participation counts.
 
 ### Private Events
 
-A `private` post creates a private event and supports participation by favorite only. Creation, update, and result notifications from the Bot are sent directly to the organizer. The result mentions only the organizer and winners and contains no public link. Here, private refers to participation visibility on the Fediverse; it does not mean the system stores no event record.
+Private-event creation is deferred. A `private` or `direct` target post receives
+the existing localized unsupported-path response and does not create an event.
 
 `direct` posts cannot create events.
 
@@ -61,24 +82,31 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 
 | Principle | Confirmed Decision |
 | --- | --- |
-| Explainable rules | Interaction requirements determine eligibility only and do not add weight. Public events support favorite, boost, and their AND/OR combinations. |
+| Explainable rules | Interaction requirements determine eligibility only and do not add weight. The current creation form exposes a real selection list with favorite/star as its sole implemented option, leaving an explicit extension point for later rules. |
 | Privacy first | Accounts blocked by the organizer are always excluded. Muted status is not used as a giveaway filter, preventing disclosure of mutes. |
 | Collection pass, not reconstruction | The system performs one post-deadline collection pass and freezes its result. It does not maintain interaction history or filter by favorite or boost timestamps. Eligibility-relevant interaction and block-state changes made during the pass are outside the MVP's guaranteed behavior. |
-| Minimum authorization | In the MVP, each event has separate authorization retained only for that event's active lifetime. It is not shared across the organizer's events and is revoked and deleted after completion, cancellation, or freeze failure. |
+| Minimum authorization | Each event has separate authorization retained only for that event's active lifetime. It is not shared across the organizer's events and is revoked and deleted after completion or freeze failure. |
 | Visibility determined by the original post | The event mode follows the target post's visibility and cannot be changed by the organizer on the page. |
-| Explicit confirmation first | The form has no business defaults. LLM parsing only assists with field completion after an explicit user action and cannot replace confirmation. |
-| Bounded automation | The system advances creation, editing, freezing, drawing, and notifications. Manual recovery after exceptional failures relies on operational documentation and code-level entry points, not an administrator dashboard. |
+| Explicit confirmation first | Deadline, winner count, and eligibility start blank. Browser timezone selection supplies presentation context only. Model parsing runs only after disclosure and an explicit user action, preserves organizer edits, marks its proposals, and cannot replace confirmation. |
+| Hoster-owned model policy | The open-source project accepts a hoster-configured OpenAI-compatible endpoint, credential, and model. Assistance is enabled only when the hoster declares zero retention and no training use; the project does not claim to verify the external service. |
+| Bounded automation | The system advances creation, freezing, drawing, and notifications. Manual recovery after exceptional failures relies on operational documentation and code-level entry points, not an administrator dashboard. |
 | Autonomous deployment | Each community can deploy independently, bind its own Bot, and retain its own data. A hosted platform is not a runtime prerequisite. |
 | Locale-aware presentation | MVP frontend copy and Bot messages resolve from the predefined `zh-CN` localization resources; user-visible text is not embedded in application logic. |
 
-## MVP Scope
+## Implemented Core Scope
 
-- Event creation triggered by a direct mention and confirmed through a private creation link.
-- Separate event-scoped Mastodon OAuth authorization and organizer identity verification for both local and remote-instance organizers.
-- Favorite, boost, AND, and OR eligibility conditions for public and unlisted events; favorite eligibility for private events.
-- Limited editing and cancellation before the deadline.
+- Event creation triggered by a direct mention and confirmed through a
+  protected creation link.
+- Separate event-scoped Mastodon OAuth authorization and organizer identity verification for same-instance organizers of public and unlisted posts.
+- A polished manual confirmation form with an explicit favorite/star selection,
+  strict winner and deadline validation, automatic region-aware timezone
+  selection, offset-first timezone search, and exact deadline preview.
+- Optional model-assisted proposals for title, deadline, winner count, and
+  timezone, using only the normalized content warning and visible post body.
+  Manual creation remains available when assistance is disabled, exhausted,
+  timed out, invalid, or unavailable.
 - Candidate snapshotting after the deadline, insufficient-candidate handling, random selection through drand, and result notifications.
-- A details page, change history, and verification material for public events; an organizer management view for private events.
+- A public details page with frozen candidate and verification material.
 - Frontend copy and Bot messages rendered with the predefined `zh-CN` locale through localization resources or catalogs, without hard-coded user-visible strings.
 - Final outbound safety limits for both the initiating account and the Bot as a whole, enforced immediately before Mastodon status-publication requests.
 
@@ -88,13 +116,30 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 
 The product does not display real-time participation counts while an event is active. It publishes the complete candidate list only after it is frozen, preventing users from mistaking changing interaction state for final eligibility.
 
-### Private Mode Is Not a Degraded Public Mode
+### Public Scope Is Deliberately Narrow
 
-Private mode intentionally has fewer capabilities: no public details page, no boost-based participation, and no public candidate list or verification material. This respects the visibility boundary of the original post and is not a technical limitation.
+The current release accepts only same-instance public and unlisted target posts
+and favorite/star eligibility. Private events, remote organizers, boost rules,
+editing, and cancellation require their own privacy, authorization, and
+interaction design; they are not partially enabled through the current form.
 
 ### The LLM Is a Convenience, Not an Arbiter
 
-The target post body is sent to the model service only after the user explicitly requests parsing. The model fills only form content it can identify clearly, never receives authorization tokens, and does not participate in candidate selection, randomness, or the draw.
+The normalized target-post content warning and visible body are sent to the
+hoster-configured model service only after the organizer accepts the disclosure
+and explicitly requests assistance. Media and authorization material are
+excluded. The model may propose only clearly stated form values, never submits
+the form, and does not participate in eligibility, candidate selection,
+randomness, or the draw. Attempts are durably bounded per creation link, while
+prompts, completions, drafts, and field provenance remain transient.
+
+### Retry Safety over Client-Side Assumptions
+
+Button disabling provides feedback but is not the creation correctness
+boundary. The creation link and target post form a transactional idempotency
+boundary, so concurrent confirmation or recovery after a lost response returns
+the one committed event without replacing its credential or duplicating its
+durable tasks.
 
 ### One Bot per Deployment, Not an Application-Layer Federated Network
 
@@ -103,17 +148,20 @@ Each deployment uses a single Bot hosted on a fixed Mastodon instance while acce
 ## Success Criteria
 
 - An organizer can complete a common giveaway configuration in one web confirmation flow and receive a clear event notification.
+- An organizer can complete creation without model assistance, and model
+  failure or exhaustion never destroys their draft or blocks manual
+  confirmation.
 - After a public result is published, a third party can inspect the frozen candidate list, understand whether a randomness source was used, and independently reproduce the result from the published inputs and selection rules.
-- A private event does not accidentally expose participants, candidate lists, or management links.
 - When authorization, target-post access, an external API, or post publication fails, the system does not redraw or fabricate success and presents the correct status to the organizer.
 - A single-host Docker Compose deployment can run continuously and, after a process or network interruption, automatically reconnect, recover missed notifications, and resume work.
 - Every user-visible frontend string and Bot message is served from the predefined `zh-CN` localization resources rather than hard-coded in implementation logic.
 
 ## Future Directions
 
+- Private events, remote-organizer authorization, boost-based eligibility,
+  editing, and cancellation.
 - Persistent user-level authorization, with corresponding authorization review and revocation controls.
 - English and additional locales for the interface and Bot messages, together with timezone-friendly names.
 - Adapters for additional Fediverse platforms.
-- More complete winner notification strategies for private events.
 - An administrator operations dashboard, dispute handling, and audit views.
 - After product value is validated, evaluate lower-latency event ingestion without sacrificing low operational overhead.

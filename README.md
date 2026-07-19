@@ -6,10 +6,11 @@ without manually collecting favorites, boosts, or eligible accounts.
 
 > [!WARNING]
 > Lucky Mastodon is in early development. The repository implements and tests
-> the narrow public, favorite-only core path against local service fakes and has
-> completed a live staging exercise against Mastodon and verified Quicknet
-> randomness. The broader MVP and live compatibility matrix remain incomplete,
-> so it must not be used for real giveaways yet.
+> the narrow public/unlisted, favorite-only core path against local service
+> fakes, including optional host-configured AI form suggestions and idempotent
+> confirmation. It has also completed a live staging exercise against Mastodon
+> and verified Quicknet randomness. The broader MVP and live compatibility
+> matrix remain incomplete, so it must not be used for real giveaways yet.
 
 ## How It Is Intended to Work
 
@@ -58,15 +59,18 @@ complete user-visible behavior and required verification are available.
 
 - [x] Start a public, favorite-only giveaway from a supported Bot mention and
       issue an expiring direct creation link.
-- [x] Complete same-instance OAuth and a manual confirmation form without LLM
-      parsing or deferred controls.
+- [x] Complete same-instance OAuth and an explicit confirmation form with a
+      searchable offset-first timezone selector, favorite-rule selection, and
+      optional host-configured AI suggestions that never submit the form.
+- [x] Keep public/unlisted creation idempotent across concurrent confirmation,
+      lost responses, and retries of a consumed creation link.
 - [x] Freeze immutable candidates, draw from controlled public randomness, and
       publish the result through durable Worker tasks.
 - [x] Show active-state candidate privacy and a localized completed timeline
       with candidates, winners, reproducibility data, and the result-toot link.
 - [x] Report deferred mention paths through reusable localized Bot feedback.
 - [x] Verify the complete path in disposable production containers with local
-      Mastodon and randomness fakes.
+      Mastodon, model-service, and randomness fakes.
 - [x] Validate the same-instance core path in staging against live Mastodon and
       the pinned, verified Quicknet chain.
 
@@ -77,7 +81,7 @@ complete user-visible behavior and required verification are available.
 - [ ] Verify local and remote-instance organizers through event-scoped Mastodon
       authorization, warn when it needs renewal, and remove it when the event
       ends.
-- [ ] Provide an explicit confirmation flow for title, deadline, winners,
+- [x] Provide an explicit confirmation flow for title, deadline, winners,
       timezone, and interaction rules, with optional user-requested AI form help.
 - [ ] Support public and unlisted events using favorite, boost, AND, or OR
       eligibility requirements.

@@ -28,16 +28,18 @@ user-visible behavior and its required verification are implemented. Files in
 
 ## Current State
 
-The repository implements the public, favorite-only giveaway core path: local
-organizer mention ingestion, event-scoped OAuth, manual confirmation, durable
-freeze/draw/publication work, a public timeline, and reusable unsupported-path
-feedback. PostgreSQL and the web/Worker Compose deployment are exercised by one
-production-container E2E flow against deterministic local fakes. The
-same-instance core path has also completed a manual staging exercise against
-live Mastodon and the pinned, verified Quicknet chain. Private or
-remote-organizer events, boost rules, editing, cancellation, LLM parsing, the
-broader live compatibility matrix, and the remaining final specification are
-deferred.
+The repository implements the same-instance public/unlisted, favorite-only
+giveaway core path: local organizer mention ingestion, complete target-post
+source snapshots, event-scoped OAuth, polished manual confirmation, automatic
+offset-first timezone selection, optional hoster-configured model assistance,
+transactional confirmation recovery, durable freeze/draw/publication work, a
+public timeline, and reusable unsupported-path feedback. PostgreSQL and the
+web/Worker Compose deployment are exercised by production-container E2E flows
+against deterministic local fakes. The same-instance core path has also
+completed a manual staging exercise against live Mastodon and the pinned,
+verified Quicknet chain. Private or remote-organizer events, boost rules,
+editing, cancellation, the broader live compatibility matrix, and the
+remaining final specification are deferred.
 
 ## Repository Shape
 
@@ -90,6 +92,10 @@ table below and the nearest component guide before making changes.
   Masto.js types, and localization catalogs.
 - Keep app-specific Mastodon workflows in their owning app. Streaming and
   recovery belong to the Worker; OAuth routes and browser sessions belong to web.
+- Keep synchronous organizer-requested model assistance, production prompts,
+  structured-output validation, and transient form merge state in web. Worker
+  ingestion may persist the source snapshots web later reads, but the Worker
+  must not call the model service.
 - Run exactly one Worker process per deployment. Web and Worker use separate
   images from the same application version and source revision.
 - Compose healthchecks represent process liveness. Do not add readiness or
@@ -143,6 +149,17 @@ Install the pinned Chromium revision once with
 `npm run test:browser:install`; use `npm run test:all` for the complete local
 verification workflow.
 
+### Configured Model Compatibility
+
+```powershell
+npm run evaluate:model --workspace @lucky-mastodon/web
+```
+
+This opt-in command contacts the hoster-configured model service with exactly
+ten synthetic cases through the production prompt/schema/adapter. It is not an
+ordinary test or CI step. Never run it unintentionally, and never add real post
+content, prompts, completions, or credentials to its fixtures or reports.
+
 ## Global Code and File Requirements
 
 - Write source code, comments, identifiers, developer documentation, and
@@ -163,3 +180,6 @@ verification workflow.
   production package's ambient types.
 - Never commit secrets, `.env`, generated build output, dependency directories,
   or local verification artifacts.
+- Treat model endpoints, credentials, prompts, completions, and provider errors
+  as server-only operational data. Only content-free stable codes and aggregate
+  compatibility results may enter diagnostics.

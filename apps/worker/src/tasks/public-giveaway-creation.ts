@@ -86,6 +86,8 @@ export interface PublicGiveawayCreationRepository {
     visibility: SupportedTargetVisibility;
     authorAccountId: string;
     contentSnapshot: string;
+    contentWarningSnapshot: string;
+    publishedAt: Date;
     observedAt: Date;
   }): Promise<TargetPostReference>;
   recordInboundNotification(input: {
@@ -253,6 +255,9 @@ export function createProcessMentionNotificationHandler(
     }
 
     const status = classification.targetStatus;
+    if (Number.isNaN(status.publishedAt.getTime())) {
+      throw new TaskHandlerError("target_status_publication_time_invalid");
+    }
     const targetUrl = status.url ?? status.uri;
     if (!targetUrl) {
       throw new TaskHandlerError("target_status_url_missing");
@@ -271,6 +276,8 @@ export function createProcessMentionNotificationHandler(
       visibility: status.visibility,
       authorAccountId: organizer.accountId,
       contentSnapshot: status.content,
+      contentWarningSnapshot: status.contentWarning,
+      publishedAt: status.publishedAt,
       observedAt: receivedAt,
     });
     await dependencies.repository.recordInboundNotification({

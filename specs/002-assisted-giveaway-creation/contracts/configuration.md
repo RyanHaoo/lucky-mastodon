@@ -8,7 +8,7 @@ remain healthy and complete for every disabled or invalid configuration state.
 | Variable | Required to enable | Default | Validation and purpose |
 | --- | --- | --- | --- |
 | `LLM_API_BASE_URL` | Yes | none | Absolute `https:` or `http:` URL. It is the OpenAI-compatible API base URL, not a full completion URL. User information and fragments are rejected. HTTPS is required by operations guidance across untrusted networks; HTTP is reserved for loopback or a hoster-controlled private deployment network, including the isolated Compose fake. |
-| `LLM_API_KEY` | Yes | none | Non-empty server-only bearer credential. It must never reach client code, logs, health output, diagnostics, or model-visible content. |
+| `LLM_API_TOKEN` | Yes | none | Non-empty server-only bearer credential. It must never reach client code, logs, health output, diagnostics, or model-visible content. |
 | `LLM_MODEL` | Yes | none | Non-empty provider model identifier passed to the compatible provider adapter. |
 | `LLM_ZERO_RETENTION_DECLARED` | Yes | none | Must parse as the exact affirmative value `true`. It means the hoster declares that the configured service does not retain submitted content or use it for training. |
 | `LLM_MAX_REQUESTS_PER_CREATION_LINK` | No | `5` | Positive PostgreSQL 32-bit integer. It is evaluated when an attempt is reserved and is not persisted on a link. |

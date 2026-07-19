@@ -12,6 +12,7 @@ import {
 import {
   candidateSnapshots,
   candidates,
+  creationLinks,
   durableTasks,
   eventAuthorizations,
   publicGiveaways,
@@ -65,12 +66,13 @@ async function createEvent(suffix = randomUUID()) {
     expiresAt: new Date("2030-01-02T00:00:00.000Z"),
   });
 
-  const event = await repository.createEventWithAuthorization({
+  const { event } = await repository.createEventWithAuthorization({
     creationLinkId: link.creationLinkId,
     publicId: `public-${suffix}`,
     deadlineAt,
     displayTimezone: "Asia/Shanghai",
     winnerCount: 1,
+    eligibilityRule: "favorite_only",
     scopeSet: ["read:accounts", "read:statuses", "read:favourites"],
     encryptedCredential: "v1.encrypted",
     closeTaskIdempotencyKey: `close-${suffix}`,
@@ -84,7 +86,7 @@ describe("public giveaway product migration", () => {
   it("uses the baseline and additive persistence migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(2);
+    ).resolves.toBe(3);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -132,18 +134,21 @@ describe("event creation transaction", () => {
       expect.objectContaining({ organizerAccountId: account.accountId }),
     );
 
-    const event = await repository.createEventWithAuthorization({
+    const result = await repository.createEventWithAuthorization({
       creationLinkId: link.creationLinkId,
       publicId: `public-${suffix}`,
       deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
       displayTimezone: "Asia/Shanghai",
       winnerCount: 2,
+      eligibilityRule: "favorite_only",
       scopeSet: ["read:accounts", "read:statuses", "read:favourites"],
       encryptedCredential: "v1.encrypted",
       closeTaskIdempotencyKey: `close-${suffix}`,
       eventPublicationTaskIdempotencyKey: `event-publication-${suffix}`,
       now: new Date("2030-01-01T00:00:00.000Z"),
     });
+    expect(result.kind).toBe("created");
+    const event = result.event;
 
     const authorizations = await database
       .select()
@@ -159,19 +164,229 @@ describe("event creation transaction", () => {
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
         displayTimezone: "Asia/Shanghai",
         winnerCount: 2,
+        eligibilityRule: "favorite_only",
         scopeSet: ["read:accounts"],
         encryptedCredential: "must-not-persist",
         closeTaskIdempotencyKey: `duplicate-close-${suffix}`,
         eventPublicationTaskIdempotencyKey: `duplicate-event-publication-${suffix}`,
         now: new Date("2030-01-01T00:05:00.000Z"),
       }),
-    ).rejects.toThrow("CREATION_LINK_INVALID");
+    ).resolves.toMatchObject({
+      kind: "already_created",
+      event: { eventId: event.eventId, publicId: event.publicId },
+    });
 
     const events = await database
       .select()
       .from(publicGiveaways)
       .where(eq(publicGiveaways.targetPostId, targetPost.targetPostId));
     expect(events).toHaveLength(1);
+  });
+
+  it("serializes concurrent confirmations into one created and one already-created result", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `concurrent-digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+    const createInput = (variant: "first" | "second") => ({
+      creationLinkId: link.creationLinkId,
+      publicId: `${variant}-public-${suffix}`,
+      title: `${variant} title`,
+      deadlineAt: new Date(
+        variant === "first"
+          ? "2030-01-01T01:00:00.000Z"
+          : "2030-01-01T02:00:00.000Z",
+      ),
+      displayTimezone: variant === "first" ? "Asia/Shanghai" : "UTC",
+      winnerCount: variant === "first" ? 1 : 20,
+      eligibilityRule: "favorite_only" as const,
+      scopeSet: [variant],
+      encryptedCredential: `credential-${variant}`,
+      closeTaskIdempotencyKey: `close-${variant}-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `publish-${variant}-${suffix}`,
+      now: new Date("2030-01-01T00:00:00.000Z"),
+    });
+
+    const results = await Promise.all([
+      repository.createEventWithAuthorization(createInput("first")),
+      repository.createEventWithAuthorization(createInput("second")),
+    ]);
+    expect(results.map((result) => result.kind).sort()).toEqual([
+      "already_created",
+      "created",
+    ]);
+    expect(new Set(results.map((result) => result.event.eventId)).size).toBe(1);
+
+    const created = results.find((result) => result.kind === "created");
+    expect(created).toBeDefined();
+    const storedEvent = created?.event;
+    if (!storedEvent) {
+      throw new Error("Expected a created event result.");
+    }
+    const winningVariant = storedEvent.publicId.startsWith("first-")
+      ? "first"
+      : "second";
+    const expectedInput = createInput(winningVariant);
+    expect(storedEvent).toMatchObject({
+      publicId: expectedInput.publicId,
+      title: expectedInput.title,
+      deadlineAt: expectedInput.deadlineAt,
+      displayTimezone: expectedInput.displayTimezone,
+      winnerCount: expectedInput.winnerCount,
+      eligibilityRule: "favorite_only",
+    });
+
+    const [events, authorizations, tasks] = await Promise.all([
+      database
+        .select()
+        .from(publicGiveaways)
+        .where(eq(publicGiveaways.targetPostId, targetPost.targetPostId)),
+      database
+        .select()
+        .from(eventAuthorizations)
+        .where(eq(eventAuthorizations.eventId, storedEvent.eventId)),
+      database
+        .select()
+        .from(durableTasks)
+        .where(
+          sql`${durableTasks.payload}->>'eventId' = ${storedEvent.eventId}`,
+        ),
+    ]);
+    expect(events).toHaveLength(1);
+    expect(authorizations).toHaveLength(1);
+    expect(authorizations[0]).toMatchObject({
+      encryptedCredential: expectedInput.encryptedCredential,
+      scopeSet: expectedInput.scopeSet,
+    });
+    expect(tasks.map((task) => task.taskType).sort()).toEqual([
+      "close_public_giveaway",
+      "publish_event_notification",
+    ]);
+  });
+
+  it("requires authorization material only for the first creation", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `missing-authorization-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+
+    await expect(
+      repository.createEventWithAuthorization({
+        creationLinkId: link.creationLinkId,
+        publicId: `missing-authorization-${suffix}`,
+        deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        displayTimezone: "UTC",
+        winnerCount: 1,
+        eligibilityRule: "favorite_only",
+        closeTaskIdempotencyKey: `missing-authorization-close-${suffix}`,
+        eventPublicationTaskIdempotencyKey: `missing-authorization-publish-${suffix}`,
+        now: new Date("2030-01-01T00:00:00.000Z"),
+      }),
+    ).rejects.toThrow("CREATION_AUTHORIZATION_REQUIRED");
+    await expect(
+      repository.findCreationLink(link.creationLinkId),
+    ).resolves.toMatchObject({ usedAt: null });
+  });
+
+  it("returns the committed event on a changed-payload retry without replacing credentials or tasks", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `retry-digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+    const first = await repository.createEventWithAuthorization({
+      creationLinkId: link.creationLinkId,
+      publicId: `original-${suffix}`,
+      title: "Original title",
+      deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+      displayTimezone: "Asia/Shanghai",
+      winnerCount: 2,
+      eligibilityRule: "favorite_only",
+      scopeSet: ["original-scope"],
+      encryptedCredential: "original-credential",
+      closeTaskIdempotencyKey: `original-close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `original-publish-${suffix}`,
+      now: new Date("2030-01-01T00:00:00.000Z"),
+    });
+    const retry = await repository.createEventWithAuthorization({
+      creationLinkId: link.creationLinkId,
+      publicId: `changed-${suffix}`,
+      title: "Changed title",
+      deadlineAt: new Date("2030-01-01T03:00:00.000Z"),
+      displayTimezone: "UTC",
+      winnerCount: 20,
+      eligibilityRule: "favorite_only",
+      scopeSet: ["changed-scope"],
+      encryptedCredential: "changed-credential",
+      closeTaskIdempotencyKey: `changed-close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `changed-publish-${suffix}`,
+      now: new Date("2030-01-01T00:05:00.000Z"),
+    });
+
+    expect(first.kind).toBe("created");
+    expect(retry).toEqual({ kind: "already_created", event: first.event });
+    const [authorization] = await database
+      .select()
+      .from(eventAuthorizations)
+      .where(eq(eventAuthorizations.eventId, first.event.eventId));
+    expect(authorization).toMatchObject({
+      encryptedCredential: "original-credential",
+      scopeSet: ["original-scope"],
+    });
+    const tasks = await database
+      .select()
+      .from(durableTasks)
+      .where(sql`${durableTasks.payload}->>'eventId' = ${first.event.eventId}`);
+    expect(tasks).toHaveLength(2);
+    expect(tasks.map((task) => task.idempotencyKey).sort()).toEqual(
+      [`original-close-${suffix}`, `original-publish-${suffix}`].sort(),
+    );
+  });
+
+  it("fails closed when a used creation link has no associated event", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `orphan-digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+    await database
+      .update(creationLinks)
+      .set({ usedAt: new Date("2030-01-01T00:00:00.000Z") })
+      .where(eq(creationLinks.creationLinkId, link.creationLinkId));
+
+    await expect(
+      repository.createEventWithAuthorization({
+        creationLinkId: link.creationLinkId,
+        publicId: `orphan-${suffix}`,
+        deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        displayTimezone: "UTC",
+        winnerCount: 1,
+        eligibilityRule: "favorite_only",
+        scopeSet: ["read:statuses"],
+        encryptedCredential: "must-not-persist",
+        closeTaskIdempotencyKey: `orphan-close-${suffix}`,
+        eventPublicationTaskIdempotencyKey: `orphan-publish-${suffix}`,
+        now: new Date("2030-01-01T00:05:00.000Z"),
+      }),
+    ).rejects.toThrow("CREATION_LINK_INTEGRITY_ERROR");
   });
 
   it("keeps ingestion conflicts idempotent and returns null for missing records", async () => {
@@ -281,6 +496,159 @@ describe("event creation transaction", () => {
     await expect(
       repository.findWebSession(`missing-${suffix}`, new Date("2030-01-01")),
     ).resolves.toBeNull();
+  });
+});
+
+describe("assisted-creation persistence", () => {
+  it("defaults legacy snapshots and attempt counts while preserving complete new snapshots", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    expect(targetPost).toMatchObject({
+      contentWarningSnapshot: "",
+      publishedAt: null,
+    });
+
+    const publishedAt = new Date("2026-07-18T08:00:00.000Z");
+    const updated = await repository.upsertTargetPost({
+      instanceOrigin: targetPost.instanceOrigin,
+      mastodonStatusId: targetPost.mastodonStatusId,
+      url: targetPost.url,
+      visibility: "unlisted",
+      authorAccountId: account.accountId,
+      contentSnapshot: "Updated visible body",
+      contentWarningSnapshot: "Prize details",
+      publishedAt,
+    });
+    expect(updated).toMatchObject({
+      targetPostId: targetPost.targetPostId,
+      contentSnapshot: "Updated visible body",
+      contentWarningSnapshot: "Prize details",
+      publishedAt,
+    });
+
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `snapshot-digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+    expect(link.aiAssistanceAttemptCount).toBe(0);
+    await expect(
+      repository.findCreationLinkByTokenDigest(link.tokenDigest),
+    ).resolves.toEqual(link);
+    await expect(
+      repository.findCreationLink(link.creationLinkId),
+    ).resolves.toEqual(link);
+  });
+
+  it("enforces a non-negative assistance-attempt count", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    await expect(
+      repository.createCreationLink({
+        targetPostId: targetPost.targetPostId,
+        organizerAccountId: account.accountId,
+        tokenDigest: `negative-attempt-digest-${suffix}`,
+        encryptedToken: "v1.encrypted-link-token",
+        expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+        aiAssistanceAttemptCount: -1,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("atomically reserves a configured maximum and persists consumed attempts across reloads", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `attempt-digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+    const now = new Date("2030-01-01T00:00:00.000Z");
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        repository.reserveAiAssistanceAttempt(link.tokenDigest, now, 5),
+      ),
+    );
+    const reserved = results.filter((result) => result.kind === "reserved");
+    expect(reserved).toHaveLength(5);
+    expect(
+      reserved
+        .map((result) => result.attemptNumber)
+        .sort((left, right) => left - right),
+    ).toEqual([1, 2, 3, 4, 5]);
+    expect(
+      reserved
+        .map((result) => result.attemptsRemaining)
+        .sort((left, right) => left - right),
+    ).toEqual([0, 1, 2, 3, 4]);
+    expect(
+      results.filter((result) => result.kind === "limit_reached"),
+    ).toHaveLength(3);
+
+    const reloadedRepository = new PublicGiveawayRepository(
+      createPublicGiveawayDatabase(pool),
+    );
+    const persisted = await reloadedRepository.findCreationLink(
+      link.creationLinkId,
+    );
+    expect(persisted?.aiAssistanceAttemptCount).toBe(5);
+    await expect(
+      reloadedRepository.reserveAiAssistanceAttempt(link.tokenDigest, now, 5),
+    ).resolves.toEqual({ kind: "limit_reached" });
+    expect(
+      (await reloadedRepository.findCreationLink(link.creationLinkId))
+        ?.aiAssistanceAttemptCount,
+    ).toBe(5);
+  });
+
+  it("classifies missing, expired, and used links without consuming an attempt", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      tokenDigest: `invalid-attempt-digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+    });
+    await expect(
+      repository.reserveAiAssistanceAttempt(
+        `missing-${suffix}`,
+        new Date("2029-12-31T23:00:00.000Z"),
+        5,
+      ),
+    ).resolves.toEqual({ kind: "invalid_link" });
+    await expect(
+      repository.reserveAiAssistanceAttempt(
+        link.tokenDigest,
+        new Date("2030-01-01T00:00:00.000Z"),
+        5,
+      ),
+    ).resolves.toEqual({ kind: "invalid_link" });
+
+    await database
+      .update(creationLinks)
+      .set({
+        expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+        usedAt: new Date("2030-01-01T00:00:00.000Z"),
+      })
+      .where(eq(creationLinks.creationLinkId, link.creationLinkId));
+    await expect(
+      repository.reserveAiAssistanceAttempt(
+        link.tokenDigest,
+        new Date("2030-01-01T00:05:00.000Z"),
+        5,
+      ),
+    ).resolves.toEqual({ kind: "invalid_link" });
+    expect(
+      (await repository.findCreationLink(link.creationLinkId))
+        ?.aiAssistanceAttemptCount,
+    ).toBe(0);
   });
 });
 

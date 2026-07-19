@@ -1,14 +1,33 @@
 "use client";
 
 import type { PublicGiveawayConfirmationMessages } from "@lucky-mastodon/i18n/web";
-import { Gift, LoaderCircle } from "lucide-react";
-import { useActionState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  Gift,
+  LoaderCircle,
+  Radio,
+  Sparkles,
+} from "lucide-react";
+import { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import type {
+  AssistanceActionResult,
+  AssistanceFieldSnapshot,
+  AssistanceRequestInput,
   ConfirmationActionState,
   ConfirmationErrorCode,
+  ConfirmationValues,
+  DraftProvenance,
 } from "@/app/[locale]/create/[token]/create-flow";
+import { TimezoneCombobox } from "@/components/public-giveaway/timezone-combobox";
 import { Button } from "@/components/ui/button";
+import {
+  buildTimezoneChoices,
+  getInitialTimezone,
+  resolveWallTime,
+  type TimezoneChoice,
+} from "@/lib/timezones";
 
 export type ConfirmationMessages = PublicGiveawayConfirmationMessages;
 
@@ -17,28 +36,72 @@ export type ConfirmationAction = (
   formData: FormData,
 ) => Promise<ConfirmationActionState>;
 
-interface ConfirmationFormProps {
-  action: ConfirmationAction;
-  messages: ConfirmationMessages;
-  timezoneSuggestions: readonly string[];
+export type AssistanceAction = (
+  request: AssistanceRequestInput,
+) => Promise<AssistanceActionResult>;
+
+export type AssistanceCapability =
+  | { state: "not_configured" | "invalid_configuration" | "unavailable" }
+  | {
+      state: "enabled";
+      remainingAttempts: number;
+      timeoutMs: number;
+    };
+
+type AssistanceUiStatus =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: AssistanceActionResult["kind"]; code?: string };
+
+interface DraftField {
+  value: string;
+  provenance: DraftProvenance;
+  revision: number;
 }
 
-const initialState = {
+type Draft = Record<keyof ConfirmationValues, DraftField>;
+
+interface ConfirmationContext {
+  organizerAcct: string;
+  targetPostUrl: string;
+  visibility: "public" | "unlisted";
+}
+
+interface ConfirmationFormProps {
+  action: ConfirmationAction;
+  assistanceAction: AssistanceAction;
+  assistance: AssistanceCapability;
+  context: ConfirmationContext;
+  messages: ConfirmationMessages;
+  timezoneChoices: readonly TimezoneChoice[];
+}
+
+const initialValues: ConfirmationValues = {
+  title: "",
+  deadline: "",
+  displayTimezone: "",
+  winnerCount: "",
+  eligibilityRule: "",
+};
+
+const initialActionState = {
   status: "idle",
-  values: {
-    title: "",
-    deadline: "",
-    displayTimezone: "",
-    winnerCount: "1",
-  },
+  values: initialValues,
 } satisfies ConfirmationActionState;
 
 const errorMessageKeys = {
+  title_too_long: "titleTooLong",
+  deadline_required: "deadlineRequired",
+  timezone_required: "timezoneRequired",
+  invalid_timezone: "invalidTimezone",
+  winner_count_required: "winnerCountRequired",
+  eligibility_required: "eligibilityRequired",
   deadline_too_soon: "deadlineTooSoon",
   invalid_deadline: "invalidDeadline",
   winner_count_out_of_range: "winnerCountOutOfRange",
   unauthorized: "unauthorized",
   invalid_link: "invalidLink",
+  integrity_failure: "integrityFailure",
   unsupported_input: "unsupportedInput",
   submission_failed: "submissionFailed",
 } as const satisfies Record<
@@ -48,136 +111,715 @@ const errorMessageKeys = {
 
 export function ConfirmationForm({
   action,
+  assistanceAction,
+  assistance,
+  context,
   messages,
-  timezoneSuggestions,
+  timezoneChoices,
 }: ConfirmationFormProps) {
-  const [state, formAction] = useActionState(action, initialState);
-  const values = "values" in state ? state.values : initialState.values;
-  const winnerError =
-    state.status === "error" && state.code === "winner_count_out_of_range";
-  const deadlineError =
-    state.status === "error" &&
-    (state.code === "deadline_too_soon" || state.code === "invalid_deadline");
+  const [state, formAction] = useActionState(action, initialActionState);
+  const [draft, setDraft] = useState<Draft>(() => createInitialDraft());
+  const [disclosureAccepted, setDisclosureAccepted] = useState(false);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(
+    assistance.state === "enabled" ? assistance.remainingAttempts : 0,
+  );
+  const [assistanceStatus, setAssistanceStatus] = useState<AssistanceUiStatus>({
+    kind: "idle",
+  });
+  const [timezoneOrigin, setTimezoneOrigin] = useState<
+    "detected" | "fallback" | null
+  >(null);
+  const detectedTimezone = useRef(false);
+  const validationSummary = useRef<HTMLDivElement>(null);
+  const nextRequestId = useRef(0);
+  const terminalConfirmation = useRef(false);
+  const activeRequest = useRef<{
+    requestId: number;
+    deadline: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (detectedTimezone.current || state.status === "success") return;
+    detectedTimezone.current = true;
+    let reported: string | undefined;
+    try {
+      reported = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      reported = undefined;
+    }
+    const initial = getInitialTimezone(reported);
+    setDraft((current) => {
+      if (current.displayTimezone.provenance !== "empty") return current;
+      return {
+        ...current,
+        displayTimezone: {
+          value: initial.id,
+          provenance: "automatic",
+          revision: current.displayTimezone.revision + 1,
+        },
+      };
+    });
+    setTimezoneOrigin(initial.usedFallback ? "fallback" : "detected");
+  }, [state.status]);
+
+  useEffect(() => {
+    if (state.status === "error") validationSummary.current?.focus();
+    if (state.status === "success") {
+      terminalConfirmation.current = true;
+      if (activeRequest.current) clearTimeout(activeRequest.current.timer);
+      activeRequest.current = null;
+    }
+  }, [state]);
+
+  useEffect(
+    () => () => {
+      if (activeRequest.current) clearTimeout(activeRequest.current.timer);
+    },
+    [],
+  );
+
+  const wallTime = useMemo(
+    () =>
+      draft.deadline.value && draft.displayTimezone.value
+        ? resolveWallTime(draft.deadline.value, draft.displayTimezone.value)
+        : null,
+    [draft.deadline.value, draft.displayTimezone.value],
+  );
+  const displayedTimezoneChoices = useMemo(
+    () =>
+      wallTime?.ok
+        ? buildTimezoneChoices(wallTime.instant)
+        : [...timezoneChoices],
+    [timezoneChoices, wallTime],
+  );
+
+  function updateField(
+    field: keyof ConfirmationValues,
+    value: string,
+    provenance: DraftProvenance = "organizer",
+  ) {
+    setDraft((current) => ({
+      ...current,
+      [field]: {
+        value,
+        provenance,
+        revision: current[field].revision + 1,
+      },
+    }));
+  }
+
+  async function requestAssistance() {
+    if (
+      assistance.state !== "enabled" ||
+      !disclosureAccepted ||
+      attemptsRemaining < 1 ||
+      assistanceStatus.kind === "pending" ||
+      terminalConfirmation.current
+    ) {
+      return;
+    }
+
+    const requestId = ++nextRequestId.current;
+    const request: AssistanceRequestInput = {
+      requestId,
+      disclosureAccepted: true,
+      selectedTimezone: draft.displayTimezone.value,
+      fields: {
+        title: snapshotField(draft.title),
+        deadline: snapshotField(draft.deadline),
+        winnerCount: snapshotField(draft.winnerCount),
+        displayTimezone: snapshotField(draft.displayTimezone),
+      },
+    };
+    const deadline = performance.now() + assistance.timeoutMs;
+    const timer = setTimeout(() => {
+      if (activeRequest.current?.requestId !== requestId) return;
+      activeRequest.current = null;
+      setAttemptsRemaining((current) => Math.max(0, current - 1));
+      setAssistanceStatus({ kind: "failed", code: "timeout" });
+    }, assistance.timeoutMs);
+    activeRequest.current = { requestId, deadline, timer };
+    setAssistanceStatus({ kind: "pending" });
+
+    try {
+      const result = await assistanceAction(request);
+      const active = activeRequest.current;
+      if (
+        terminalConfirmation.current ||
+        !active ||
+        active.requestId !== requestId ||
+        result.requestId !== requestId ||
+        performance.now() >= active.deadline
+      ) {
+        return;
+      }
+      clearTimeout(active.timer);
+      activeRequest.current = null;
+      if ("attemptsRemaining" in result) {
+        setAttemptsRemaining(result.attemptsRemaining);
+      }
+      if (
+        result.kind === "full" ||
+        result.kind === "partial" ||
+        result.kind === "no_usable_value"
+      ) {
+        mergeAssistanceResult(result);
+      }
+      setAssistanceStatus({
+        kind: result.kind,
+        code: "code" in result ? result.code : undefined,
+      });
+    } catch {
+      const active = activeRequest.current;
+      if (!active || active.requestId !== requestId) return;
+      clearTimeout(active.timer);
+      activeRequest.current = null;
+      setAssistanceStatus({ kind: "failed", code: "failed" });
+    }
+  }
+
+  function mergeAssistanceResult(
+    result: Extract<
+      AssistanceActionResult,
+      { kind: "full" | "partial" | "no_usable_value" }
+    >,
+  ) {
+    setDraft((current) => {
+      const next = { ...current };
+      mergeIndependentField(next, "title", result.proposals.title, result);
+      mergeIndependentField(
+        next,
+        "winnerCount",
+        result.proposals.winnerCount?.toString(),
+        result,
+      );
+
+      const timezoneMatches = fieldMatchesSnapshot(
+        current.displayTimezone,
+        result.snapshot.fields.displayTimezone,
+      );
+      const deadlineMatches = fieldMatchesSnapshot(
+        current.deadline,
+        result.snapshot.fields.deadline,
+      );
+      if (timezoneMatches && deadlineMatches) {
+        const canApplyTimezone =
+          result.proposals.timezone !== undefined &&
+          current.displayTimezone.provenance !== "organizer" &&
+          current.deadline.provenance !== "organizer";
+        const canApplyDeadline =
+          result.proposals.deadline !== undefined &&
+          current.deadline.provenance !== "organizer" &&
+          (result.proposals.timezone !== undefined ||
+            current.displayTimezone.value === result.snapshot.selectedTimezone);
+        if (canApplyTimezone) {
+          next.displayTimezone = aiField(
+            result.proposals.timezone as string,
+            current.displayTimezone.revision,
+          );
+        }
+        if (canApplyDeadline) {
+          next.deadline = aiField(
+            result.proposals.deadline as string,
+            current.deadline.revision,
+          );
+        }
+      }
+      return next;
+    });
+  }
 
   if (state.status === "success") {
+    const successMessage =
+      state.kind === "created"
+        ? messages.success.created
+        : messages.success.alreadyCreated;
     return (
-      <output className="block space-y-4 rounded-md border p-6">
-        <div className="flex size-10 items-center justify-center rounded-md bg-primary text-primary-foreground">
-          <Gift aria-hidden="true" className="size-5" />
+      <output className="block space-y-5 rounded-xl border bg-card p-6 shadow-sm">
+        <div className="flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground">
+          <Check aria-hidden="true" className="size-5" />
         </div>
-        <p className="text-lg font-medium">{messages.success}</p>
+        <div className="space-y-2">
+          <p className="text-lg font-semibold">{successMessage}</p>
+          <a
+            className="inline-flex items-center gap-1 text-sm font-medium text-sky-700 underline underline-offset-4"
+            href={state.publicUrl}
+          >
+            {messages.success.view}
+            <ArrowUpRight aria-hidden="true" className="size-4" />
+          </a>
+        </div>
       </output>
     );
   }
 
+  const fieldErrors = state.status === "error" ? state.fieldErrors : undefined;
+  const preview = createDeadlinePreview(
+    draft.deadline.value,
+    draft.displayTimezone.value,
+    wallTime,
+    displayedTimezoneChoices,
+    messages,
+  );
+
   return (
-    <form action={formAction} className="space-y-7" noValidate>
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">{messages.title}</h1>
-        <p className="leading-7 text-muted-foreground">
+    <form action={formAction} className="space-y-8" noValidate>
+      <header className="space-y-3">
+        <p className="text-xs font-semibold tracking-[0.16em] text-muted-foreground uppercase">
+          {messages.eyebrow}
+        </p>
+        <h1 className="text-3xl font-semibold tracking-tight">
+          {messages.title}
+        </h1>
+        <p className="max-w-2xl leading-7 text-muted-foreground">
           {messages.description}
         </p>
       </header>
 
-      {state.status === "error" ? (
-        <p
-          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
-          id="confirmation-error"
-          role="alert"
+      <section className="grid gap-4 rounded-xl border bg-muted/30 p-5 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="space-y-3">
+          <ContextRow
+            label={messages.context.organizer}
+            value={`@${context.organizerAcct}`}
+          />
+          <ContextRow
+            label={messages.context.visibility}
+            value={
+              context.visibility === "public"
+                ? messages.context.public
+                : messages.context.unlisted
+            }
+          />
+        </div>
+        <a
+          className="inline-flex h-fit items-center gap-1 text-sm font-medium text-sky-700 underline underline-offset-4"
+          href={context.targetPostUrl}
         >
-          {messages.errors[errorMessageKeys[state.code]]}
-        </p>
+          {messages.context.targetPost}
+          <ArrowUpRight aria-hidden="true" className="size-4" />
+        </a>
+      </section>
+
+      <AssistancePanel
+        capability={assistance}
+        consent={disclosureAccepted}
+        messages={messages}
+        onConsentChange={setDisclosureAccepted}
+        onRequest={requestAssistance}
+        remaining={attemptsRemaining}
+        status={assistanceStatus}
+      />
+
+      {state.status === "error" ? (
+        <div
+          className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+          ref={validationSummary}
+          role="alert"
+          tabIndex={-1}
+        >
+          <p className="font-semibold">{messages.validationSummary}</p>
+          <ul className="list-disc space-y-1 pl-5">
+            {Object.entries(fieldErrors ?? { form: state.code }).map(
+              ([field, code]) => (
+                <li key={field}>{messages.errors[errorMessageKeys[code]]}</li>
+              ),
+            )}
+          </ul>
+        </div>
       ) : null}
 
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-6 sm:grid-cols-2">
         <Field
           className="sm:col-span-2"
+          description={messages.fields.titleDescription}
+          error={
+            fieldErrors?.title &&
+            messages.errors[errorMessageKeys[fieldErrors.title]]
+          }
           label={messages.fields.title}
           name="title"
         >
           <input
+            aria-invalid={Boolean(fieldErrors?.title) || undefined}
             className={inputClassName}
-            defaultValue={values.title}
             id="title"
             maxLength={200}
             name="title"
+            onChange={(event) => updateField("title", event.target.value)}
             type="text"
+            value={draft.title.value}
           />
+          <ProvenanceMarker field={draft.title} messages={messages} />
         </Field>
 
-        <Field label={messages.fields.deadline} name="deadline">
+        <Field
+          description={messages.fields.deadlineDescription}
+          error={
+            fieldErrors?.deadline &&
+            messages.errors[errorMessageKeys[fieldErrors.deadline]]
+          }
+          label={messages.fields.deadline}
+          name="deadline"
+        >
           <input
-            aria-describedby={deadlineError ? "confirmation-error" : undefined}
-            aria-invalid={deadlineError || undefined}
+            aria-invalid={Boolean(fieldErrors?.deadline) || undefined}
             className={inputClassName}
-            defaultValue={values.deadline}
             id="deadline"
             name="deadline"
+            onChange={(event) => updateField("deadline", event.target.value)}
             required
             type="datetime-local"
+            value={draft.deadline.value}
           />
+          <ProvenanceMarker field={draft.deadline} messages={messages} />
         </Field>
 
-        <Field label={messages.fields.displayTimezone} name="displayTimezone">
-          <input
-            aria-describedby={deadlineError ? "confirmation-error" : undefined}
-            aria-invalid={deadlineError || undefined}
-            className={inputClassName}
-            defaultValue={values.displayTimezone}
-            id="displayTimezone"
-            list="timezone-suggestions"
+        <Field
+          description={messages.timezone.help}
+          error={
+            fieldErrors?.displayTimezone &&
+            messages.errors[errorMessageKeys[fieldErrors.displayTimezone]]
+          }
+          label={messages.fields.displayTimezone}
+          name="displayTimezone"
+        >
+          <TimezoneCombobox
+            choices={displayedTimezoneChoices}
+            invalid={Boolean(fieldErrors?.displayTimezone)}
+            messages={{
+              label: messages.fields.displayTimezone,
+              placeholder: messages.timezone.placeholder,
+              searchPlaceholder: messages.timezone.searchPlaceholder,
+              empty: messages.timezone.noResults,
+              resultCount: (count) =>
+                messages.timezone.results.replace("{count}", String(count)),
+            }}
             name="displayTimezone"
-            required
-            type="text"
+            onValueChange={(value) => updateField("displayTimezone", value)}
+            value={draft.displayTimezone.value}
           />
-          <datalist id="timezone-suggestions">
-            {timezoneSuggestions.map((timezone) => (
-              <option key={timezone} value={timezone} />
-            ))}
-          </datalist>
+          {timezoneOrigin &&
+          draft.displayTimezone.provenance === "automatic" ? (
+            <p className="text-xs text-muted-foreground">
+              {messages.timezone[timezoneOrigin]}
+            </p>
+          ) : null}
+          <ProvenanceMarker field={draft.displayTimezone} messages={messages} />
         </Field>
 
-        <Field label={messages.fields.winnerCount} name="winnerCount">
+        <Field
+          description={messages.fields.winnerCountDescription}
+          error={
+            fieldErrors?.winnerCount &&
+            messages.errors[errorMessageKeys[fieldErrors.winnerCount]]
+          }
+          label={messages.fields.winnerCount}
+          name="winnerCount"
+        >
           <input
-            aria-describedby={winnerError ? "confirmation-error" : undefined}
-            aria-invalid={winnerError || undefined}
+            aria-invalid={Boolean(fieldErrors?.winnerCount) || undefined}
             className={inputClassName}
-            defaultValue={values.winnerCount}
             id="winnerCount"
             inputMode="numeric"
             max={20}
             min={1}
             name="winnerCount"
+            onChange={(event) => updateField("winnerCount", event.target.value)}
             required
             step={1}
             type="number"
+            value={draft.winnerCount.value}
           />
+          <ProvenanceMarker field={draft.winnerCount} messages={messages} />
         </Field>
 
-        <div className="space-y-2">
-          <span className="block text-sm font-medium">
+        <fieldset className="space-y-3 sm:col-span-2">
+          <legend className="text-sm font-medium">
             {messages.fields.eligibilityRule}
-          </span>
-          <p className="flex h-10 items-center rounded-md border bg-muted/40 px-3 text-sm">
-            {messages.fields.favoriteOnly}
+          </legend>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {messages.fields.eligibilityDescription}
           </p>
-          <input name="eligibilityRule" type="hidden" value="favorite_only" />
-        </div>
+          <label className="flex cursor-pointer gap-3 rounded-lg border bg-background p-4 transition-colors has-checked:border-foreground has-checked:bg-muted/40">
+            <input
+              checked={draft.eligibilityRule.value === "favorite_only"}
+              className="mt-1 size-4 accent-current"
+              name="eligibilityRule"
+              onChange={() => updateField("eligibilityRule", "favorite_only")}
+              type="radio"
+              value="favorite_only"
+            />
+            <span className="space-y-1">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <Radio aria-hidden="true" className="size-4" />
+                {messages.fields.favoriteOnly}
+              </span>
+              <span className="block text-xs leading-5 text-muted-foreground">
+                {messages.fields.favoriteOnlyDescription}
+              </span>
+            </span>
+          </label>
+          {fieldErrors?.eligibilityRule ? (
+            <p className="text-xs text-destructive">
+              {messages.errors[errorMessageKeys[fieldErrors.eligibilityRule]]}
+            </p>
+          ) : null}
+        </fieldset>
       </div>
+
+      <section className="rounded-lg border-l-4 border-l-sky-600 bg-sky-50/60 p-4 dark:bg-sky-950/20">
+        <p className="text-sm font-semibold">{messages.preview.title}</p>
+        <p
+          className="mt-1 text-sm leading-6 text-muted-foreground"
+          aria-live="polite"
+        >
+          {preview}
+        </p>
+      </section>
 
       <SubmitButton messages={messages} />
     </form>
   );
 }
 
+function createInitialDraft(): Draft {
+  return Object.fromEntries(
+    Object.entries(initialValues).map(([field, value]) => [
+      field,
+      { value, provenance: "empty", revision: 0 },
+    ]),
+  ) as Draft;
+}
+
+function createDeadlinePreview(
+  deadline: string,
+  timezone: string,
+  wallTime: ReturnType<typeof resolveWallTime> | null,
+  choices: readonly TimezoneChoice[],
+  messages: ConfirmationMessages,
+): string {
+  if (!deadline || !timezone) return messages.preview.empty;
+  if (!wallTime?.ok) return messages.preview.invalid;
+  const zone = choices.find((choice) => choice.id === timezone);
+  const local = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: timezone,
+  }).format(wallTime.instant);
+  return `${local} · ${zone?.displayLabel ?? timezone}`;
+}
+
+function ContextRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="grid grid-cols-[7rem_1fr] gap-3 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-medium">{value}</span>
+    </div>
+  );
+}
+
+function AssistancePanel({
+  capability,
+  consent,
+  messages,
+  onConsentChange,
+  onRequest,
+  remaining,
+  status,
+}: {
+  capability: AssistanceCapability;
+  consent: boolean;
+  messages: ConfirmationMessages;
+  onConsentChange: (accepted: boolean) => void;
+  onRequest: () => void;
+  remaining: number;
+  status: AssistanceUiStatus;
+}) {
+  const ai = messages.ai;
+  if (capability.state === "unavailable") return null;
+  if (capability.state !== "enabled") {
+    return (
+      <section className="space-y-2 rounded-xl border bg-muted/20 p-5">
+        <div className="flex items-center gap-2">
+          <Sparkles aria-hidden="true" className="size-4" />
+          <h2 className="font-semibold">{ai.title}</h2>
+        </div>
+        <p className="text-sm leading-6 text-muted-foreground">
+          {capability.state === "not_configured"
+            ? ai.notConfigured
+            : ai.invalidConfiguration}
+        </p>
+      </section>
+    );
+  }
+
+  const feedback = assistanceFeedback(status, messages);
+  const exhausted = remaining < 1;
+  return (
+    <section className="space-y-5 rounded-xl border bg-card p-5 shadow-sm">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+          <Sparkles aria-hidden="true" className="size-4" />
+        </span>
+        <div className="space-y-1">
+          <h2 className="font-semibold">{ai.title}</h2>
+          <p className="text-sm leading-6 text-muted-foreground">
+            {ai.description}
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border bg-muted/25 p-4 text-sm">
+        <p className="font-medium">{ai.disclosureTitle}</p>
+        <p className="leading-6 text-muted-foreground">
+          {ai.disclosureDescription}
+        </p>
+        <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+          <li>{ai.sentContentWarning}</li>
+          <li>{ai.sentVisibleBody}</li>
+          <li>{ai.excluded}</li>
+          <li>{ai.purpose}</li>
+        </ul>
+        <p className="rounded-md border-l-2 border-l-sky-600 pl-3 leading-6">
+          {ai.hostDeclaration}
+        </p>
+        <label className="flex cursor-pointer items-start gap-3 pt-1">
+          <input
+            checked={consent}
+            className="mt-1 size-4 accent-current"
+            onChange={(event) => onConsentChange(event.target.checked)}
+            type="checkbox"
+          />
+          <span className="leading-6">{ai.consent}</span>
+        </label>
+      </div>
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs text-muted-foreground">
+          {ai.attemptsRemaining.replace("{count}", String(remaining))}
+        </p>
+        <Button
+          disabled={!consent || exhausted || status.kind === "pending"}
+          onClick={onRequest}
+          type="button"
+          variant="outline"
+        >
+          {status.kind === "pending" ? (
+            <LoaderCircle aria-hidden="true" className="animate-spin" />
+          ) : (
+            <Sparkles aria-hidden="true" />
+          )}
+          {status.kind === "pending"
+            ? ai.requesting
+            : status.kind === "idle"
+              ? ai.request
+              : ai.retry}
+        </Button>
+      </div>
+      {exhausted || feedback ? (
+        <output className="block text-sm leading-6" aria-live="polite">
+          {exhausted ? ai.limitReached : feedback}
+        </output>
+      ) : null}
+    </section>
+  );
+}
+
+function assistanceFeedback(
+  status: AssistanceUiStatus,
+  messages: ConfirmationMessages,
+): string | null {
+  const ai = messages.ai;
+  if (status.kind === "idle") return null;
+  if (status.kind === "pending") return ai.requesting;
+  if (status.kind === "full") return ai.full;
+  if (status.kind === "partial") return ai.partial;
+  if (status.kind === "no_usable_value") return ai.noUsableValue;
+  if (status.kind === "limit_reached") return ai.limitReached;
+  if (status.kind === "no_source_content") return ai.noSourceContent;
+  if (status.kind === "failed") {
+    const key = {
+      timeout: "timeout",
+      rate_limited: "rateLimited",
+      provider_auth_failed: "providerAuthFailed",
+      provider_unavailable: "providerUnavailable",
+      request_rejected: "requestRejected",
+      invalid_output: "invalidOutput",
+      failed: "failed",
+    }[status.code ?? "failed"] as keyof typeof ai | undefined;
+    return key ? ai[key] : ai.failed;
+  }
+  return ai.failed;
+}
+
+function ProvenanceMarker({
+  field,
+  messages,
+}: {
+  field: DraftField;
+  messages: ConfirmationMessages;
+}) {
+  return field.provenance === "ai" ? (
+    <p className="inline-flex items-center gap-1 text-xs font-medium text-sky-700">
+      <Sparkles aria-hidden="true" className="size-3" />
+      {messages.ai.provenance}
+    </p>
+  ) : null;
+}
+
+function snapshotField(field: DraftField): AssistanceFieldSnapshot {
+  return { revision: field.revision, provenance: field.provenance };
+}
+
+function fieldMatchesSnapshot(
+  field: DraftField,
+  snapshot: AssistanceFieldSnapshot,
+): boolean {
+  return field.revision === snapshot.revision;
+}
+
+function aiField(value: string, currentRevision: number): DraftField {
+  return { value, provenance: "ai", revision: currentRevision + 1 };
+}
+
+function mergeIndependentField(
+  draft: Draft,
+  field: "title" | "winnerCount",
+  value: string | undefined,
+  result: Extract<
+    AssistanceActionResult,
+    { kind: "full" | "partial" | "no_usable_value" }
+  >,
+) {
+  if (value === undefined) return;
+  const current = draft[field];
+  if (
+    current.provenance === "organizer" ||
+    !fieldMatchesSnapshot(current, result.snapshot.fields[field])
+  ) {
+    return;
+  }
+  draft[field] = aiField(value, current.revision);
+}
+
 function Field({
   children,
   className,
+  description,
+  error,
   label,
   name,
 }: {
   children: React.ReactNode;
   className?: string;
+  description: string;
+  error?: string | false;
   label: string;
   name: string;
 }) {
@@ -186,7 +828,18 @@ function Field({
       <label className="block text-sm font-medium" htmlFor={name}>
         {label}
       </label>
+      <p
+        className="text-xs leading-5 text-muted-foreground"
+        id={`${name}-help`}
+      >
+        {description}
+      </p>
       {children}
+      {error ? (
+        <p className="text-xs text-destructive" id={`${name}-error`}>
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -194,10 +847,8 @@ function Field({
 function SubmitButton({ messages }: { messages: ConfirmationMessages }) {
   const { pending } = useFormStatus();
   return (
-    <>
-      {pending ? (
-        <output className="sr-only">{messages.submitting}</output>
-      ) : null}
+    <div className="flex flex-col-reverse items-stretch gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-end">
+      {pending ? <output>{messages.submitting}</output> : null}
       <Button disabled={pending} size="lg" type="submit">
         {pending ? (
           <LoaderCircle aria-hidden="true" className="animate-spin" />
@@ -206,7 +857,7 @@ function SubmitButton({ messages }: { messages: ConfirmationMessages }) {
         )}
         {pending ? messages.submitting : messages.submit}
       </Button>
-    </>
+    </div>
   );
 }
 

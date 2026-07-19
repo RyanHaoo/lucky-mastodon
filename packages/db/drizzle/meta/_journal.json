@@ -15,6 +15,13 @@
       "when": 1784358198297,
       "tag": "0001_block_4_persistence_plumbing",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1784465906590,
+      "tag": "0002_assisted_giveaway_creation",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,12 @@ This guide applies to `apps/web`. Read the repository-level [agent guide](../../
 
 ## Responsibility
 
-The web application owns browser-facing behavior: the Next.js App Router, pages, layouts, components, public assets, web request handlers, and web-specific internationalization integration. It provides localized organizer authorization and confirmation plus the read-only public giveaway timeline.
+The web application owns browser-facing behavior: the Next.js App Router,
+pages, layouts, components, public assets, web request handlers, and web-specific
+internationalization integration. It provides localized organizer
+authorization and confirmation, automatic timezone selection, synchronous
+organizer-requested model assistance, and the read-only public giveaway
+timeline.
 
 ## Local Map
 
@@ -13,6 +18,8 @@ The web application owns browser-facing behavior: the Next.js App Router, pages,
 | `app/` | App Router pages, layouts, metadata, and route handlers |
 | `components/` | Web-only React and shadcn/ui components |
 | `i18n/` | `next-intl` routing, navigation, and request configuration |
+| `lib/` | Web runtime composition, model adapter/prompt, and timezone semantics |
+| `scripts/` | Explicit web-owned operational tools such as configured-model evaluation |
 | `public/` | Static web assets |
 | `next.config.ts` | Next.js build and workspace transpilation configuration |
 
@@ -37,6 +44,28 @@ The web application owns browser-facing behavior: the Next.js App Router, pages,
 - Keep deferred giveaway controls absent from the confirmation form. The server
   action must reject unknown fields and any eligibility rule other than the
   implemented favorite-only rule before persistence.
+- Keep model configuration and transport server-only. `LLM_API_TOKEN`, endpoint,
+  model identifier, raw provider failures, prompts, and completions must never
+  enter Client Component props, browser bundles, health output, or logs.
+- The assistance Server Action loads the stored target-post content warning and
+  visible-body snapshots. Never accept model source text from the browser or
+  send publication time, selected timezone, media, authorization, session, link,
+  account, or interaction data to the model.
+- Treat model output as untrusted. Reuse the production closed schema and
+  semantic filter, return only stable codes and allowlisted proposals, and keep
+  prompts, completions, drafts, field provenance, and provider errors transient.
+- Keep form revisions and provenance in the confirmation Client Component.
+  Organizer edits win over AI proposals; timezone/deadline dependencies merge
+  atomically; timed-out, superseded, or post-confirmation responses are ignored;
+  assistance must never submit the form.
+- Confirmation correctness belongs to the repository transaction, not button
+  state. After validating the protected token and matching organizer session,
+  a used link may return its stored event without a pending OAuth grant; it must
+  not create a second authorization, event, or durable task.
+- Use the shared web timezone helper for catalog membership, offset-first
+  labels, browser fallback, strict calendar parsing, DST gap/overlap rejection,
+  and the five-minute deadline boundary. Do not parse civil time independently
+  in components or actions.
 
 ## Commands
 
@@ -46,10 +75,15 @@ Run from the repository root:
 npm run dev
 npm run typecheck --workspace @lucky-mastodon/web
 npm run build --workspace @lucky-mastodon/web
+npm run evaluate:model --workspace @lucky-mastodon/web
 npm test
 npm run test:system
 ```
 
 Web unit and component tests are colocated with their subjects. Complete pages,
 App Router behavior, and accessibility scans run through the repository-level
-Playwright system workflow.
+Playwright system workflow. The model evaluator imports the production
+prompt/schema/adapter and consumes only the ten project-owned synthetic cases;
+it is an explicit live-service check, not part of ordinary tests or CI. Manual
+visual checks use the integrated browser against the local production flow and
+must not be replaced with a one-off Playwright script.

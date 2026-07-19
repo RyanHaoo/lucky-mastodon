@@ -60,9 +60,11 @@ export interface MastodonMentionDto {
 
 export interface MastodonStatusDto {
   readonly id: string;
+  readonly created_at: string;
   readonly uri?: string | null;
   readonly url?: string | null;
   readonly visibility: string;
+  readonly spoiler_text: string;
   readonly content: string;
   readonly account: MastodonAccountDto;
   readonly mentions?: readonly MastodonMentionDto[];
@@ -97,7 +99,9 @@ export interface NormalizedMastodonStatus {
   readonly uri: string | null;
   readonly url: string | null;
   readonly visibility: string;
+  readonly contentWarning: string;
   readonly content: string;
+  readonly publishedAt: Date;
   readonly author: NormalizedMastodonAccount;
   readonly mentions: readonly NormalizedMastodonMention[];
 }
@@ -383,6 +387,11 @@ export function normalizeMastodonStatus(
   status: MastodonStatusDto,
   sourceInstanceOrigin: string,
 ): NormalizedMastodonStatus {
+  const publishedAt = new Date(status.created_at);
+  if (Number.isNaN(publishedAt.getTime())) {
+    throw new TypeError("Status publication timestamp is invalid");
+  }
+
   return Object.freeze({
     mastodonStatusId: requireNonEmpty(status.id, "Status id"),
     uri: normalizeOptionalText(status.uri),
@@ -391,7 +400,9 @@ export function normalizeMastodonStatus(
       status.visibility,
       "Status visibility",
     ).toLowerCase(),
+    contentWarning: status.spoiler_text,
     content: status.content,
+    publishedAt,
     author: normalizeMastodonAccount(status.account, sourceInstanceOrigin),
     mentions: Object.freeze(
       (status.mentions ?? []).map((mention) =>

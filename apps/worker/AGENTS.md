@@ -25,6 +25,20 @@ operational liveness interface only.
   unsupported interaction.
 - Use `MASTODON_ORIGIN` for canonical status/account URLs and
   `MASTODON_API_ORIGIN` only as an optional REST/WebSocket transport override.
+- During supported mention ingestion, map the project-owned target-status DTO
+  into one complete immutable source snapshot: upstream status content,
+  content warning, and validated publication instant. Persist those values with
+  the target post in the same ingestion path; do not defer a live target-post
+  refetch to the web request. Stored status content remains untrusted HTML and
+  is normalized or sanitized by its web consumer.
+- Reject an invalid Mastodon publication timestamp before persistence. Preserve
+  an empty content warning as an empty snapshot rather than substituting body or
+  media content, and never add media descriptions or attachments to the source
+  snapshot.
+- The Worker does not own model configuration, prompts, requests, attempt
+  reservation, or form-draft merge behavior. No `LLM_*` environment value may
+  be wired into the Worker; bounded organizer-requested assistance belongs to
+  web.
 
 ## Commands
 

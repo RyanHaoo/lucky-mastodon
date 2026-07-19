@@ -1,4 +1,15 @@
-import { and, asc, count, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, type PoolClient } from "pg";
 import * as schema from "./schema.js";
@@ -19,6 +30,24 @@ export type EventAuthorizationRecord =
   typeof schema.eventAuthorizations.$inferSelect;
 export type BotPublicationRecord = typeof schema.botPublications.$inferSelect;
 export type DurableTaskRecord = typeof schema.durableTasks.$inferSelect;
+
+export type CreateEventWithAuthorizationResult =
+  | { readonly kind: "created"; readonly event: PublicGiveawayRecord }
+  | {
+      readonly kind: "already_created";
+      readonly event: PublicGiveawayRecord;
+    };
+
+export type ReserveAiAssistanceAttemptResult =
+  | {
+      readonly kind: "reserved";
+      readonly creationLinkId: string;
+      readonly targetPostId: string;
+      readonly attemptNumber: number;
+      readonly attemptsRemaining: number;
+    }
+  | { readonly kind: "limit_reached" }
+  | { readonly kind: "invalid_link" };
 
 export interface PublicGiveawayDatabaseConnection {
   database: PublicGiveawayDatabase;
@@ -92,6 +121,8 @@ export class PublicGiveawayRepository {
         ],
         set: {
           contentSnapshot: input.contentSnapshot,
+          contentWarningSnapshot: input.contentWarningSnapshot,
+          publishedAt: input.publishedAt,
           url: input.url,
           visibility: input.visibility,
         },
@@ -200,6 +231,66 @@ export class PublicGiveawayRepository {
     return link ?? null;
   }
 
+  async findCreationLinkByTokenDigest(
+    tokenDigest: string,
+  ): Promise<CreationLinkRecord | null> {
+    const [link] = await this.database
+      .select()
+      .from(schema.creationLinks)
+      .where(eq(schema.creationLinks.tokenDigest, tokenDigest))
+      .limit(1);
+    return link ?? null;
+  }
+
+  async reserveAiAssistanceAttempt(
+    tokenDigest: string,
+    now: Date,
+    maximum: number,
+  ): Promise<ReserveAiAssistanceAttemptResult> {
+    if (!Number.isSafeInteger(maximum) || maximum < 0) {
+      throw new RangeError(
+        "AI assistance attempt maximum must be non-negative.",
+      );
+    }
+
+    const [reserved] = await this.database
+      .update(schema.creationLinks)
+      .set({
+        aiAssistanceAttemptCount: sql`${schema.creationLinks.aiAssistanceAttemptCount} + 1`,
+      })
+      .where(
+        and(
+          eq(schema.creationLinks.tokenDigest, tokenDigest),
+          isNull(schema.creationLinks.usedAt),
+          gt(schema.creationLinks.expiresAt, now),
+          sql`${schema.creationLinks.aiAssistanceAttemptCount} < ${maximum}`,
+        ),
+      )
+      .returning({
+        creationLinkId: schema.creationLinks.creationLinkId,
+        targetPostId: schema.creationLinks.targetPostId,
+        attemptNumber: schema.creationLinks.aiAssistanceAttemptCount,
+      });
+
+    if (reserved) {
+      return {
+        kind: "reserved",
+        ...reserved,
+        attemptsRemaining: maximum - reserved.attemptNumber,
+      };
+    }
+
+    const link = await this.findCreationLinkByTokenDigest(tokenDigest);
+    if (
+      !link ||
+      link.usedAt !== null ||
+      link.expiresAt.getTime() <= now.getTime()
+    ) {
+      return { kind: "invalid_link" };
+    }
+    return { kind: "limit_reached" };
+  }
+
   async createWebSession(
     input: typeof schema.webSessions.$inferInsert,
   ): Promise<WebSessionRecord> {
@@ -240,28 +331,46 @@ export class PublicGiveawayRepository {
     deadlineAt: Date;
     displayTimezone: string;
     winnerCount: number;
-    scopeSet: string[];
-    encryptedCredential: string;
+    eligibilityRule: "favorite_only";
+    scopeSet?: string[] | null;
+    encryptedCredential?: string | null;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
-  }): Promise<PublicGiveawayRecord> {
+  }): Promise<CreateEventWithAuthorizationResult> {
     return this.database.transaction(async (transaction) => {
       const [link] = await transaction
         .select()
         .from(schema.creationLinks)
-        .where(
-          and(
-            eq(schema.creationLinks.creationLinkId, input.creationLinkId),
-            isNull(schema.creationLinks.usedAt),
-            gt(schema.creationLinks.expiresAt, input.now),
-          ),
-        )
+        .where(eq(schema.creationLinks.creationLinkId, input.creationLinkId))
         .for("update")
         .limit(1);
 
       if (!link) {
         throw new Error("CREATION_LINK_INVALID");
+      }
+
+      if (link.usedAt) {
+        const [existingEvent] = await transaction
+          .select()
+          .from(schema.publicGiveaways)
+          .where(eq(schema.publicGiveaways.targetPostId, link.targetPostId))
+          .limit(1);
+        if (!existingEvent) {
+          throw new Error("CREATION_LINK_INTEGRITY_ERROR");
+        }
+        return { kind: "already_created", event: existingEvent };
+      }
+
+      if (link.expiresAt.getTime() <= input.now.getTime()) {
+        throw new Error("CREATION_LINK_INVALID");
+      }
+      if (
+        !input.encryptedCredential ||
+        !input.scopeSet ||
+        input.scopeSet.length === 0
+      ) {
+        throw new Error("CREATION_AUTHORIZATION_REQUIRED");
       }
 
       const [event] = await transaction
@@ -274,6 +383,7 @@ export class PublicGiveawayRepository {
           deadlineAt: input.deadlineAt,
           displayTimezone: input.displayTimezone,
           winnerCount: input.winnerCount,
+          eligibilityRule: input.eligibilityRule,
         })
         .returning();
 
@@ -307,7 +417,7 @@ export class PublicGiveawayRepository {
         runAt: input.now,
       });
 
-      return event;
+      return { kind: "created", event };
     });
   }
 

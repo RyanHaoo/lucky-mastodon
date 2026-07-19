@@ -42,15 +42,19 @@ const botMention = {
 function createStatus(
   visibility: string = "public",
   account = organizerAccount,
+  overrides: Record<string, unknown> = {},
 ) {
   return {
     id: "status-1",
+    created_at: "2026-07-18T08:00:00.000Z",
     uri: "https://social.example/users/organizer/statuses/status-1",
     url: "https://social.example/@organizer/status-1",
     visibility,
+    spoiler_text: "Prize details",
     content: '<p><span class="h-card">@lucky</span> giveaway</p>',
     account,
     mentions: [botMention],
+    ...overrides,
   };
 }
 
@@ -74,7 +78,9 @@ describe("Mastodon DTO normalization", () => {
       uri: "https://social.example/users/organizer/statuses/status-1",
       url: "https://social.example/@organizer/status-1",
       visibility: "public",
+      contentWarning: "Prize details",
       content: '<p><span class="h-card">@lucky</span> giveaway</p>',
+      publishedAt: new Date("2026-07-18T08:00:00.000Z"),
       author: {
         mastodonAccountId: "organizer-1",
         instanceOrigin,
@@ -93,6 +99,17 @@ describe("Mastodon DTO normalization", () => {
         },
       ],
     });
+  });
+
+  it("rejects an invalid Mastodon publication timestamp", () => {
+    expect(() =>
+      normalizeMastodonStatus(
+        createStatus("public", organizerAccount, {
+          created_at: "not-a-timestamp",
+        }),
+        instanceOrigin,
+      ),
+    ).toThrow("Status publication timestamp is invalid");
   });
 
   it("uses a remote acct domain when normalizing federated accounts", () => {

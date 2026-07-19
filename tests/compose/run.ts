@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   runMigrationAndVerify,
+  verifyModelFakePrivacyState,
   verifyOperationalStack,
   verifyServiceDefinitions,
   verifyWorkerLifecycle,
@@ -127,6 +128,7 @@ async function main(): Promise<void> {
         },
       },
     );
+    await verifyModelFakePrivacyState(context.externalFakeOrigin, 0);
     await verifyWorkerLifecycle(runner);
     console.info("Compose system verification passed.");
   } catch (error) {

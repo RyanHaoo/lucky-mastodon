@@ -3,7 +3,7 @@
 ## Decision: Provider-Neutral OpenAI-Compatible Model Transport
 
 Use AI SDK Core with `@ai-sdk/openai-compatible` inside `apps/web`. Configure
-one server-only provider instance from a hoster-supplied base URL, API key, and
+one server-only provider instance from a hoster-supplied base URL, API token, and
 model identifier. The deployment remains vendor-neutral but deliberately
 requires an OpenAI-compatible Chat Completions endpoint with JSON Schema
 structured-output support. Do not add `@ai-sdk/react`, a provider-native SDK,
@@ -388,7 +388,7 @@ not timing assumptions, guarantees one event and one set of work items.
 
 ## Decision: Fail-Closed Optional Configuration and Deterministic Fake
 
-Define six web-only environment values: compatible API base URL, API key, model
+Define six web-only environment values: compatible API base URL, API token, model
 identifier, hoster zero-retention/no-training declaration, maximum attempts per
 creation link, and timeout milliseconds. The numeric defaults are five attempts
 and 15,000 milliseconds. Assistance is enabled only when the endpoint, key,

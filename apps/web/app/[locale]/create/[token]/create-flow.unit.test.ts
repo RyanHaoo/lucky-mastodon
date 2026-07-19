@@ -9,6 +9,7 @@ import {
   createMemoryPendingGrantStore,
   loadCreationFlow,
   type MastodonOAuthClient,
+  requestGiveawayAssistanceWithDependencies,
   startMastodonOAuth,
 } from "./create-flow";
 
@@ -24,6 +25,15 @@ function createRepository(): CreationFlowRepository {
       organizerAccountId: "account-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    }),
+    findCreationLinkByTokenDigest: vi.fn().mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
     }),
     findTargetPost: vi.fn().mockResolvedValue({
       targetPostId: "post-1",
@@ -32,6 +42,8 @@ function createRepository(): CreationFlowRepository {
       url: "https://social.example/@organizer/1",
       authorAccountId: "account-1",
       contentSnapshot: "Giveaway post",
+      contentWarningSnapshot: "",
+      publishedAt: new Date("2026-07-18T01:00:00.000Z"),
       visibility: "public",
     }),
     findAccount: vi.fn().mockResolvedValue({
@@ -43,9 +55,13 @@ function createRepository(): CreationFlowRepository {
     findWebSession: vi.fn().mockResolvedValue(null),
     createWebSession: vi.fn().mockResolvedValue({ sessionId: "session-1" }),
     createEventWithAuthorization: vi.fn().mockResolvedValue({
-      eventId: "event-1",
-      publicId: "public-1",
+      kind: "created",
+      event: {
+        eventId: "event-1",
+        publicId: "public-1",
+      },
     }),
+    reserveAiAssistanceAttempt: vi.fn(),
   };
 }
 
@@ -82,15 +98,14 @@ describe("creation-link loading", () => {
       }),
     ).resolves.toMatchObject({ status: "authorization_required" });
 
-    expect(repository.findValidCreationLink).toHaveBeenCalledWith(
+    expect(repository.findCreationLinkByTokenDigest).toHaveBeenCalledWith(
       expect.not.stringContaining(TOKEN),
-      NOW,
     );
   });
 
   it("rejects expired, used, or unknown tokens without exposing ownership", async () => {
     const repository = createRepository();
-    vi.mocked(repository.findValidCreationLink).mockResolvedValue(null);
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue(null);
 
     await expect(
       loadCreationFlow({
@@ -245,6 +260,236 @@ describe("same-instance OAuth", () => {
   });
 });
 
+describe("AI assistance action", () => {
+  it("requires disclosure and the complete revision/provenance envelope before reservation", async () => {
+    const repository = authorizedAssistanceRepository();
+    const pendingGrants = authorizedPendingGrants();
+
+    const result = await requestGiveawayAssistanceWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        request: { ...validAssistanceRequest(), disclosureAccepted: false },
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants,
+        modelConfiguration: enabledModelConfiguration(),
+        requestProposal: vi.fn(),
+      },
+    );
+
+    expect(result).toMatchObject({
+      kind: "unavailable",
+      code: "invalid_request",
+      requestId: 1,
+    });
+    expect(repository.reserveAiAssistanceAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each(["public", "unlisted"])(
+    "sends only normalized stored warning/body for a %s post after reserving",
+    async (visibility) => {
+      const repository = authorizedAssistanceRepository();
+      vi.mocked(repository.findTargetPost).mockResolvedValue({
+        targetPostId: "post-1",
+        instanceOrigin: "https://social.example",
+        mastodonStatusId: "status-1",
+        url: "https://social.example/@organizer/1",
+        authorAccountId: "account-1",
+        contentSnapshot: "<p>抽 <strong>奖</strong>  正文</p>",
+        contentWarningSnapshot: "<span>奖品说明</span>",
+        publishedAt: new Date("2026-07-18T01:00:00.000Z"),
+        visibility,
+      });
+      const requestProposal = vi.fn().mockResolvedValue({
+        kind: "success",
+        proposal: fullProposal(),
+      });
+
+      const result = await requestGiveawayAssistanceWithDependencies(
+        {
+          token: TOKEN,
+          sessionReference: SESSION_REFERENCE,
+          request: validAssistanceRequest(),
+          now: NOW,
+        },
+        {
+          repository,
+          pendingGrants: authorizedPendingGrants(),
+          modelConfiguration: enabledModelConfiguration(),
+          requestProposal,
+        },
+      );
+
+      expect(result).toMatchObject({
+        kind: "full",
+        requestId: 1,
+        attemptsRemaining: 4,
+        proposals: {
+          title: "周末抽奖",
+          deadline: "2026-07-19T12:00",
+          winnerCount: 2,
+          timezone: "Asia/Shanghai",
+        },
+        snapshot: {
+          selectedTimezone: "Asia/Shanghai",
+          fields: validAssistanceRequest().fields,
+        },
+      });
+      expect(requestProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ token: "secret-token" }),
+        {
+          contentWarning: "奖品说明",
+          visibleBody: "抽 奖 正文",
+        },
+      );
+      expect(
+        vi.mocked(repository.reserveAiAssistanceAttempt).mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(requestProposal.mock.invocationCallOrder[0] ?? 0);
+      expect(JSON.stringify(result)).not.toContain("secret-token");
+      expect(JSON.stringify(result)).not.toContain("抽 奖 正文");
+    },
+  );
+
+  it("does not reserve or call the provider when both stored source sections are empty", async () => {
+    const repository = authorizedAssistanceRepository();
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      ...(await repository.findTargetPost("post-1")),
+      contentSnapshot: "<p> </p>",
+      contentWarningSnapshot: "",
+    } as NonNullable<Awaited<ReturnType<typeof repository.findTargetPost>>>);
+    const requestProposal = vi.fn();
+
+    const result = await requestGiveawayAssistanceWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        request: validAssistanceRequest(),
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: authorizedPendingGrants(),
+        modelConfiguration: enabledModelConfiguration(),
+        requestProposal,
+      },
+    );
+
+    expect(result).toMatchObject({ kind: "no_source_content", requestId: 1 });
+    expect(repository.reserveAiAssistanceAttempt).not.toHaveBeenCalled();
+    expect(requestProposal).not.toHaveBeenCalled();
+  });
+
+  it("returns persisted remaining attempts for failures and enforces the atomic limit", async () => {
+    const repository = authorizedAssistanceRepository();
+    vi.mocked(repository.reserveAiAssistanceAttempt)
+      .mockResolvedValueOnce({
+        kind: "reserved",
+        creationLinkId: "link-1",
+        targetPostId: "post-1",
+        attemptNumber: 5,
+        attemptsRemaining: 0,
+      })
+      .mockResolvedValueOnce({ kind: "limit_reached" });
+    const requestProposal = vi.fn().mockResolvedValue({
+      kind: "failed",
+      code: "timeout",
+    });
+    const dependencies = {
+      repository,
+      pendingGrants: authorizedPendingGrants(),
+      modelConfiguration: enabledModelConfiguration(),
+      requestProposal,
+    };
+
+    await expect(
+      requestGiveawayAssistanceWithDependencies(
+        {
+          token: TOKEN,
+          sessionReference: SESSION_REFERENCE,
+          request: validAssistanceRequest(),
+          now: NOW,
+        },
+        dependencies,
+      ),
+    ).resolves.toMatchObject({
+      kind: "failed",
+      code: "timeout",
+      attemptsRemaining: 0,
+    });
+    await expect(
+      requestGiveawayAssistanceWithDependencies(
+        {
+          token: TOKEN,
+          sessionReference: SESSION_REFERENCE,
+          request: { ...validAssistanceRequest(), requestId: 2 },
+          now: NOW,
+        },
+        dependencies,
+      ),
+    ).resolves.toMatchObject({
+      kind: "limit_reached",
+      requestId: 2,
+      attemptsRemaining: 0,
+    });
+    expect(requestProposal).toHaveBeenCalledOnce();
+  });
+
+  it("resolves relative deadlines locally while protecting organizer timezone/deadline context", async () => {
+    const repository = authorizedAssistanceRepository();
+    const baseRequest = validAssistanceRequest();
+    const request = {
+      ...baseRequest,
+      fields: {
+        ...baseRequest.fields,
+        displayTimezone: { revision: 1, provenance: "organizer" as const },
+      },
+    };
+    const proposal = {
+      ...fullProposal(),
+      deadline: {
+        disposition: "explicit" as const,
+        value: {
+          kind: "elapsed_from_publication" as const,
+          days: 1,
+          hours: 2,
+          minutes: 0,
+        },
+      },
+      timezone: { disposition: "explicit" as const, value: "Asia/Tokyo" },
+    };
+
+    const result = await requestGiveawayAssistanceWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        request,
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: authorizedPendingGrants(),
+        modelConfiguration: enabledModelConfiguration(),
+        requestProposal: vi
+          .fn()
+          .mockResolvedValue({ kind: "success", proposal }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      kind: "partial",
+      proposals: { deadline: "2026-07-19T11:00" },
+      omissions: { timezone: "absent" },
+    });
+    if (result.kind === "partial") {
+      expect(result.proposals.timezone).toBeUndefined();
+    }
+  });
+});
+
 describe("confirmation action", () => {
   it.each([
     ["0", "winner_count_out_of_range"],
@@ -271,6 +516,32 @@ describe("confirmation action", () => {
       status: "error",
       code: "deadline_too_soon",
       values: { deadline: "2026-07-18T10:04" },
+    });
+  });
+
+  it("requires explicit supported selections and preserves every submitted value", async () => {
+    const formData = validFormData();
+    formData.set("title", "x".repeat(201));
+    formData.set("displayTimezone", "Not/A-Timezone");
+    formData.set("winnerCount", "");
+    formData.delete("eligibilityRule");
+
+    const result = await confirm(formData);
+
+    expect(result).toMatchObject({
+      status: "error",
+      values: {
+        title: "x".repeat(201),
+        displayTimezone: "Not/A-Timezone",
+        winnerCount: "",
+        eligibilityRule: "",
+      },
+      fieldErrors: {
+        title: "title_too_long",
+        displayTimezone: "invalid_timezone",
+        winnerCount: "winner_count_required",
+        eligibilityRule: "eligibility_required",
+      },
     });
   });
 
@@ -305,10 +576,16 @@ describe("confirmation action", () => {
         pendingGrants,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         createPublicId: () => "public-1",
+        createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
       },
     );
 
-    expect(result).toEqual({ status: "success", publicId: "public-1" });
+    expect(result).toEqual({
+      status: "success",
+      kind: "created",
+      publicId: "public-1",
+      publicUrl: "/zh-CN/giveaways/public-1",
+    });
     expect(repository.createEventWithAuthorization).toHaveBeenCalledWith(
       expect.objectContaining({
         encryptedCredential: expect.not.stringContaining(
@@ -316,10 +593,150 @@ describe("confirmation action", () => {
         ),
         creationLinkId: "link-1",
         eventPublicationTaskIdempotencyKey: "publish_event_notification:link-1",
+        eligibilityRule: "favorite_only",
         winnerCount: 1,
       }),
     );
     expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toBeNull();
+  });
+
+  it("recovers the stored event after a committed response loss without a pending grant", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: new Date("2026-07-18T02:01:00.000Z"),
+      aiAssistanceAttemptCount: 0,
+    });
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    vi.mocked(repository.createEventWithAuthorization).mockResolvedValue({
+      kind: "already_created",
+      event: { eventId: "event-1", publicId: "stored-public-id" },
+    });
+    const changed = validFormData();
+    changed.set("title", "Changed retry title");
+    changed.set("winnerCount", "20");
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        formData: changed,
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: createMemoryPendingGrantStore(),
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        createPublicId: () => "retry-public-id",
+        createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
+      },
+    );
+
+    expect(result).toEqual({
+      status: "success",
+      kind: "already_created",
+      publicId: "stored-public-id",
+      publicUrl: "/zh-CN/giveaways/stored-public-id",
+    });
+    expect(repository.createEventWithAuthorization).toHaveBeenCalledWith(
+      expect.objectContaining({
+        encryptedCredential: null,
+        scopeSet: null,
+      }),
+    );
+  });
+
+  it("ignores blank, invalid, and unsupported retry payload values after a committed creation", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: new Date("2026-07-18T02:01:00.000Z"),
+      aiAssistanceAttemptCount: 2,
+    });
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    vi.mocked(repository.createEventWithAuthorization).mockResolvedValue({
+      kind: "already_created",
+      event: { eventId: "event-1", publicId: "stored-public-id" },
+    });
+    const retry = new FormData();
+    retry.set("winnerCount", "not-a-number");
+    retry.set("displayTimezone", "invalid/zone");
+    retry.set("unsupportedRule", "ignored-on-recovery");
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        formData: retry,
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: createMemoryPendingGrantStore(),
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "success",
+      kind: "already_created",
+      publicId: "stored-public-id",
+    });
+    expect(repository.createEventWithAuthorization).toHaveBeenCalledWith(
+      expect.objectContaining({
+        encryptedCredential: null,
+        scopeSet: null,
+      }),
+    );
+  });
+
+  it("maps a used link without its event to an integrity failure", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: new Date("2026-07-18T02:01:00.000Z"),
+      aiAssistanceAttemptCount: 0,
+    });
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    vi.mocked(repository.createEventWithAuthorization).mockRejectedValue(
+      new Error("CREATION_LINK_INTEGRITY_ERROR"),
+    );
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        formData: validFormData(),
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: createMemoryPendingGrantStore(),
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "error",
+      code: "integrity_failure",
+    });
   });
 });
 
@@ -364,6 +781,79 @@ async function confirm(formData: FormData) {
       pendingGrants,
       credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       createPublicId: () => "public-1",
+      createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
     },
   );
+}
+
+function authorizedAssistanceRepository(): CreationFlowRepository {
+  const repository = createRepository();
+  vi.mocked(repository.findWebSession).mockResolvedValue({
+    organizerAccountId: "account-1",
+  });
+  vi.mocked(repository.reserveAiAssistanceAttempt).mockResolvedValue({
+    kind: "reserved",
+    creationLinkId: "link-1",
+    targetPostId: "post-1",
+    attemptNumber: 1,
+    attemptsRemaining: 4,
+  });
+  return repository;
+}
+
+function authorizedPendingGrants() {
+  const pendingGrants = createMemoryPendingGrantStore();
+  pendingGrants.set(SESSION_REFERENCE, {
+    creationLinkId: "link-1",
+    organizerAccountId: "account-1",
+    credential: "organizer-access-token",
+    scopes: [
+      "read:accounts",
+      "read:statuses",
+      "read:favourites",
+      "read:blocks",
+    ],
+    expiresAt: new Date("2026-07-18T02:30:00.000Z"),
+  });
+  return pendingGrants;
+}
+
+function enabledModelConfiguration() {
+  return {
+    state: "enabled" as const,
+    baseUrl: "https://model.example/v1",
+    token: "secret-token",
+    model: "model-name",
+    maxRequestsPerCreationLink: 5,
+    timeoutMs: 15_000,
+  };
+}
+
+function validAssistanceRequest() {
+  return {
+    requestId: 1,
+    disclosureAccepted: true,
+    selectedTimezone: "Asia/Shanghai",
+    fields: {
+      title: { revision: 0, provenance: "empty" as const },
+      deadline: { revision: 0, provenance: "empty" as const },
+      winnerCount: { revision: 0, provenance: "empty" as const },
+      displayTimezone: { revision: 1, provenance: "automatic" as const },
+    },
+  };
+}
+
+function fullProposal() {
+  return {
+    title: { disposition: "explicit" as const, value: "周末抽奖" },
+    deadline: {
+      disposition: "explicit" as const,
+      value: {
+        kind: "absolute_local" as const,
+        localDateTime: "2026-07-19T12:00",
+      },
+    },
+    winnerCount: { disposition: "explicit" as const, value: 2 },
+    timezone: { disposition: "explicit" as const, value: "Asia/Shanghai" },
+  };
 }

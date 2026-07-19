@@ -21,7 +21,9 @@ const notification: WorkerMastodonNotification = {
     uri: "https://mastodon.example/users/ryan/statuses/1",
     url: "https://mastodon.example/@ryan/1",
     visibility: "public",
+    contentWarning: "",
     content: "@lucky draw",
+    publishedAt: new Date("2026-07-18T03:55:00.000Z"),
     author: {
       mastodonAccountId: "organizer-1",
       username: "ryan",

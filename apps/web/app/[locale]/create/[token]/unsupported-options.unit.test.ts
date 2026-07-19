@@ -10,7 +10,7 @@ const NOW = new Date("2026-07-18T02:00:00.000Z");
 
 describe("unsupported confirmation options", () => {
   it.each(["llmPrompt", "boostEligibility", "editEvent", "cancelEvent"])(
-    "rejects the deferred %s field before repository access",
+    "rejects the deferred %s field before event creation",
     async (field) => {
       const repository = createRepository();
       const formData = validFormData();
@@ -35,7 +35,7 @@ describe("unsupported confirmation options", () => {
         status: "error",
         code: "unsupported_input",
       });
-      expect(repository.findValidCreationLink).not.toHaveBeenCalled();
+      expect(repository.findCreationLinkByTokenDigest).toHaveBeenCalledOnce();
       expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
     },
   );
@@ -84,10 +84,21 @@ function validFormData(): FormData {
 function createRepository(): CreationFlowRepository {
   return {
     findValidCreationLink: vi.fn(),
+    findCreationLinkByTokenDigest: vi.fn().mockResolvedValue({
+      creationLinkId: "creation-link",
+      targetPostId: "target-post",
+      organizerAccountId: "organizer-account",
+      expiresAt: new Date("2026-07-18T03:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    }),
     findTargetPost: vi.fn(),
     findAccount: vi.fn(),
-    findWebSession: vi.fn(),
+    findWebSession: vi.fn().mockResolvedValue({
+      organizerAccountId: "organizer-account",
+    }),
     createWebSession: vi.fn(),
     createEventWithAuthorization: vi.fn(),
+    reserveAiAssistanceAttempt: vi.fn(),
   };
 }

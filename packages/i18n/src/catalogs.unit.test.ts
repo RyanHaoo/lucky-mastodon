@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { defaultLocale, type Locale, locales } from "./index";
-import { getWebMessages } from "./web";
+import {
+  getWebMessages,
+  getZhCnTimezoneExemplarCity,
+  zhCnTimezoneExemplarCities,
+} from "./web";
 import { getWorkerMessages } from "./worker";
 
 function keysOf(value: object, prefix = ""): string[] {
@@ -48,5 +52,68 @@ describe("catalog accessors", () => {
       expect(keysOf(getWebMessages(locale))).toEqual(baselineWebKeys);
       expect(keysOf(getWorkerMessages(locale))).toEqual(baselineWorkerKeys);
     }
+  });
+
+  it("exposes the complete manual and assisted giveaway-creation copy", () => {
+    expect(getWebMessages("zh-CN").PublicGiveaway.confirmation).toMatchObject({
+      context: {
+        organizer: expect.any(String),
+        targetPost: expect.any(String),
+        visibility: expect.any(String),
+      },
+      fields: {
+        title: expect.any(String),
+        deadline: expect.any(String),
+        displayTimezone: expect.any(String),
+        winnerCount: expect.any(String),
+        eligibilityRule: expect.any(String),
+        favoriteOnly: expect.any(String),
+      },
+      timezone: {
+        searchPlaceholder: expect.any(String),
+        fallback: expect.any(String),
+        results: expect.stringContaining("{count}"),
+      },
+      ai: {
+        disclosureTitle: expect.any(String),
+        hostDeclaration: expect.any(String),
+        provenance: expect.any(String),
+        limitReached: expect.any(String),
+        timeout: expect.any(String),
+        providerUnavailable: expect.any(String),
+      },
+      success: {
+        created: expect.any(String),
+        alreadyCreated: expect.any(String),
+        view: expect.any(String),
+      },
+      errors: {
+        eligibilityRequired: expect.any(String),
+        invalidTimezone: expect.any(String),
+        integrityFailure: expect.any(String),
+      },
+    });
+  });
+});
+
+describe("zh-CN timezone exemplar cities", () => {
+  it("covers the supported region-aware IANA catalog with localized cities", () => {
+    const supported = Intl.supportedValuesOf("timeZone").filter((timeZone) =>
+      timeZone.includes("/"),
+    );
+
+    expect(Object.keys(zhCnTimezoneExemplarCities).length).toBeGreaterThan(400);
+    for (const timeZone of supported) {
+      expect(getZhCnTimezoneExemplarCity(timeZone)).not.toBeNull();
+    }
+    expect(getZhCnTimezoneExemplarCity("Asia/Shanghai")).toBe("上海");
+    expect(getZhCnTimezoneExemplarCity("America/New_York")).toBe("纽约");
+  });
+
+  it("uses a deterministic identifier fallback outside the pinned catalog", () => {
+    expect(getZhCnTimezoneExemplarCity("Example/North_Test_City")).toBe(
+      "North Test City",
+    );
+    expect(getZhCnTimezoneExemplarCity("UTC")).toBe("UTC");
   });
 });

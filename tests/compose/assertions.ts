@@ -9,6 +9,14 @@ const healthyServices = [
   "web",
   "worker",
 ] as const;
+const modelEnvironmentNames = [
+  "LLM_API_BASE_URL",
+  "LLM_API_TOKEN",
+  "LLM_MODEL",
+  "LLM_ZERO_RETENTION_DECLARED",
+  "LLM_MAX_REQUESTS_PER_CREATION_LINK",
+  "LLM_REQUEST_TIMEOUT_MS",
+] as const;
 
 type ApplicationService = "web" | "worker";
 
@@ -17,7 +25,9 @@ interface ComposeConfig {
     string,
     {
       readonly command?: unknown;
+      readonly depends_on?: Record<string, unknown>;
       readonly environment?: Record<string, string>;
+      readonly healthcheck?: unknown;
     }
   >;
 }
@@ -125,6 +135,56 @@ export async function verifyServiceDefinitions(
       );
     }
   }
+  for (const [description, config] of [
+    ["Production Compose", baseConfig],
+    ["System test Compose", systemConfig],
+  ] as const) {
+    const webEnvironment = config.services?.web?.environment ?? {};
+    const missingWebSetting = modelEnvironmentNames.find(
+      (name) => !(name in webEnvironment),
+    );
+    if (missingWebSetting) {
+      throw new Error(
+        `${description} web service is missing ${missingWebSetting}.`,
+      );
+    }
+
+    for (const [service, definition] of Object.entries(config.services ?? {})) {
+      if (service === "web") continue;
+      const exposedSetting = modelEnvironmentNames.find(
+        (name) => name in (definition.environment ?? {}),
+      );
+      if (exposedSetting) {
+        throw new Error(
+          `${description} ${service} service unexpectedly receives ${exposedSetting}.`,
+        );
+      }
+    }
+
+    for (const service of ["web", "worker", "postgres"] as const) {
+      const healthcheck = JSON.stringify(
+        config.services?.[service]?.healthcheck ?? null,
+      );
+      if (/LLM_|model|external-fakes|MASTODON_API_ORIGIN/i.test(healthcheck)) {
+        throw new Error(
+          `${description} ${service} healthcheck unexpectedly probes a business dependency.`,
+        );
+      }
+    }
+  }
+  if (
+    systemConfig.services?.web?.environment?.LLM_API_BASE_URL !==
+    "http://external-fakes:4000/model/v1"
+  ) {
+    throw new Error(
+      "System test web service does not use the private model fake origin.",
+    );
+  }
+  if ("external-fakes" in (systemConfig.services?.web?.depends_on ?? {})) {
+    throw new Error(
+      "System test web service unexpectedly treats the model fake as a startup dependency.",
+    );
+  }
   if (baseWorker.command !== null && baseWorker.command !== undefined) {
     throw new Error(
       "Production Compose unexpectedly overrides the Worker command.",
@@ -141,6 +201,41 @@ export async function verifyServiceDefinitions(
   ) {
     throw new Error(
       `System test Worker command is ${JSON.stringify(systemWorker.command)}; expected ${JSON.stringify(expectedSystemCommand)}.`,
+    );
+  }
+}
+
+export async function verifyModelFakePrivacyState(
+  externalFakeOrigin: string,
+  expectedRequestCount: number,
+): Promise<void> {
+  const response = await fetch(
+    new URL("/model/__test/state", externalFakeOrigin),
+  );
+  if (!response.ok) {
+    throw new Error(`Model fake state returned ${response.status}.`);
+  }
+  const state = (await response.json()) as Record<string, unknown>;
+  const keys = Object.keys(state).sort();
+  const expectedKeys = [
+    "delayMs",
+    "invalidEnvelopeCount",
+    "requestCount",
+    "scenario",
+  ];
+  if (JSON.stringify(keys) !== JSON.stringify(expectedKeys)) {
+    throw new Error(
+      `Model fake state exposes unexpected retained fields: ${keys.join(", ")}.`,
+    );
+  }
+  if (state.requestCount !== expectedRequestCount) {
+    throw new Error(
+      `Model fake recorded ${String(state.requestCount)} requests; expected ${expectedRequestCount}.`,
+    );
+  }
+  if (state.invalidEnvelopeCount !== 0) {
+    throw new Error(
+      `Model fake rejected ${String(state.invalidEnvelopeCount)} request envelopes.`,
     );
   }
 }

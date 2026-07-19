@@ -6,12 +6,18 @@ import {
   digestSessionReference,
   encryptCredential,
 } from "@lucky-mastodon/db";
-import {
-  PUBLIC_GIVEAWAY_RESULT_CODES,
-  validatePublicGiveawayDeadline,
-  validateWinnerCount,
-} from "@lucky-mastodon/domain";
+import { validateWinnerCount } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
+import sanitizeHtml from "sanitize-html";
+import {
+  type FilteredModelProposalResult,
+  filterModelProposal,
+  type ModelFailureCode,
+  type ModelProposal,
+  requestModelProposal,
+} from "@/lib/model-service";
+import type { ModelServiceConfiguration } from "@/lib/model-service-config";
+import { isSupportedTimezone, validateDeadline } from "@/lib/timezones";
 
 export const WEB_SESSION_COOKIE = "lucky_mastodon_session";
 export const REQUIRED_OAUTH_SCOPES = [
@@ -31,6 +37,7 @@ interface CreationLinkView {
   organizerAccountId: string;
   expiresAt: Date;
   usedAt: Date | null;
+  aiAssistanceAttemptCount: number;
 }
 
 interface TargetPostView {
@@ -40,6 +47,8 @@ interface TargetPostView {
   url: string;
   authorAccountId: string;
   contentSnapshot: string;
+  contentWarningSnapshot: string;
+  publishedAt: Date | null;
   visibility: string;
 }
 
@@ -58,6 +67,9 @@ export interface CreationFlowRepository {
   findValidCreationLink(
     tokenDigest: string,
     now: Date,
+  ): Promise<CreationLinkView | null>;
+  findCreationLinkByTokenDigest(
+    tokenDigest: string,
   ): Promise<CreationLinkView | null>;
   findTargetPost(targetPostId: string): Promise<TargetPostView | null>;
   findAccount(accountId: string): Promise<AccountView | null>;
@@ -79,12 +91,31 @@ export interface CreationFlowRepository {
     deadlineAt: Date;
     displayTimezone: string;
     winnerCount: number;
-    scopeSet: string[];
-    encryptedCredential: string;
+    eligibilityRule: "favorite_only";
+    scopeSet?: string[] | null;
+    encryptedCredential?: string | null;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
-  }): Promise<{ eventId: string; publicId: string }>;
+  }): Promise<{
+    kind: "created" | "already_created";
+    event: { eventId: string; publicId: string };
+  }>;
+  reserveAiAssistanceAttempt(
+    tokenDigest: string,
+    now: Date,
+    maximum: number,
+  ): Promise<
+    | {
+        kind: "reserved";
+        creationLinkId: string;
+        targetPostId: string;
+        attemptNumber: number;
+        attemptsRemaining: number;
+      }
+    | { kind: "limit_reached" }
+    | { kind: "invalid_link" }
+  >;
 }
 
 export interface MastodonOAuthClient {
@@ -179,6 +210,8 @@ export type CreationFlowState =
       status: "confirmation";
       targetPost: TargetPostView;
       organizer: AccountView;
+      aiAssistanceAttemptCount: number;
+      creationLinkUsed: boolean;
     };
 
 export async function loadCreationFlow(input: {
@@ -188,7 +221,11 @@ export async function loadCreationFlow(input: {
   repository: CreationFlowRepository;
   pendingGrants: PendingGrantStore;
 }): Promise<CreationFlowState> {
-  const link = await findCreationLink(input.token, input.now, input.repository);
+  const link = await findCreationLinkIncludingUsed(
+    input.token,
+    input.now,
+    input.repository,
+  );
   if (!link) {
     return { status: "invalid_link" };
   }
@@ -206,6 +243,7 @@ export async function loadCreationFlow(input: {
   }
 
   if (!input.sessionReference) {
+    if (link.usedAt) return { status: "invalid_link" };
     return { status: "authorization_required", targetPost, organizer };
   }
 
@@ -213,18 +251,261 @@ export async function loadCreationFlow(input: {
     digestSessionReference(input.sessionReference),
     input.now,
   );
+  if (!session || session.organizerAccountId !== link.organizerAccountId) {
+    return link.usedAt
+      ? { status: "invalid_link" }
+      : { status: "authorization_required", targetPost, organizer };
+  }
+
+  if (link.usedAt) {
+    return {
+      status: "confirmation",
+      targetPost,
+      organizer,
+      aiAssistanceAttemptCount: link.aiAssistanceAttemptCount,
+      creationLinkUsed: true,
+    };
+  }
+
   const grant = input.pendingGrants.get(input.sessionReference, input.now);
   if (
-    !session ||
     !grant ||
-    session.organizerAccountId !== link.organizerAccountId ||
     grant.organizerAccountId !== link.organizerAccountId ||
     grant.creationLinkId !== link.creationLinkId
   ) {
     return { status: "authorization_required", targetPost, organizer };
   }
 
-  return { status: "confirmation", targetPost, organizer };
+  return {
+    status: "confirmation",
+    targetPost,
+    organizer,
+    aiAssistanceAttemptCount: link.aiAssistanceAttemptCount,
+    creationLinkUsed: false,
+  };
+}
+
+export type DraftProvenance = "empty" | "automatic" | "ai" | "organizer";
+
+export interface AssistanceFieldSnapshot {
+  readonly revision: number;
+  readonly provenance: DraftProvenance;
+}
+
+export interface AssistanceMergeSnapshot {
+  readonly selectedTimezone: string;
+  readonly fields: {
+    readonly title: AssistanceFieldSnapshot;
+    readonly deadline: AssistanceFieldSnapshot;
+    readonly winnerCount: AssistanceFieldSnapshot;
+    readonly displayTimezone: AssistanceFieldSnapshot;
+  };
+}
+
+export interface AssistanceRequestInput extends AssistanceMergeSnapshot {
+  readonly requestId: number;
+  readonly disclosureAccepted: boolean;
+}
+
+export type AssistanceUnavailableCode =
+  | "invalid_request"
+  | "unauthorized"
+  | "not_configured"
+  | "invalid_configuration";
+
+type AssistanceResultBase = {
+  readonly requestId: number;
+};
+
+type ReservedAssistanceResultBase = AssistanceResultBase & {
+  readonly snapshot: AssistanceMergeSnapshot;
+  readonly attemptsRemaining: number;
+};
+
+export type AssistanceActionResult =
+  | (ReservedAssistanceResultBase & FilteredModelProposalResult)
+  | (ReservedAssistanceResultBase & {
+      readonly kind: "failed";
+      readonly code: ModelFailureCode;
+    })
+  | (AssistanceResultBase & {
+      readonly kind: "limit_reached";
+      readonly attemptsRemaining: 0;
+      readonly snapshot: AssistanceMergeSnapshot;
+    })
+  | (AssistanceResultBase & {
+      readonly kind: "no_source_content" | "invalid_link";
+      readonly snapshot?: AssistanceMergeSnapshot;
+    })
+  | (AssistanceResultBase & {
+      readonly kind: "unavailable";
+      readonly code: AssistanceUnavailableCode;
+      readonly snapshot?: AssistanceMergeSnapshot;
+    });
+
+export async function requestGiveawayAssistanceWithDependencies(
+  input: {
+    readonly token: string;
+    readonly sessionReference?: string;
+    readonly request: unknown;
+    readonly now: Date;
+  },
+  dependencies: {
+    readonly repository: CreationFlowRepository;
+    readonly pendingGrants: PendingGrantStore;
+    readonly modelConfiguration: ModelServiceConfiguration;
+    readonly requestProposal?: typeof requestModelProposal;
+  },
+): Promise<AssistanceActionResult> {
+  const parsedRequest = parseAssistanceRequest(input.request);
+  const requestId =
+    parsedRequest?.requestId ?? readSafeRequestId(input.request);
+  if (!parsedRequest) {
+    return { kind: "unavailable", code: "invalid_request", requestId };
+  }
+  const snapshot = createMergeSnapshot(parsedRequest);
+  if (!parsedRequest.disclosureAccepted) {
+    return {
+      kind: "unavailable",
+      code: "invalid_request",
+      requestId,
+      snapshot,
+    };
+  }
+  if (dependencies.modelConfiguration.state !== "enabled") {
+    return {
+      kind: "unavailable",
+      code: dependencies.modelConfiguration.state,
+      requestId,
+      snapshot,
+    };
+  }
+  if (!isSupportedTimezone(parsedRequest.selectedTimezone)) {
+    return {
+      kind: "unavailable",
+      code: "invalid_request",
+      requestId,
+      snapshot,
+    };
+  }
+  if (!input.sessionReference) {
+    return { kind: "unavailable", code: "unauthorized", requestId, snapshot };
+  }
+
+  const link = await findCreationLink(
+    input.token,
+    input.now,
+    dependencies.repository,
+  );
+  if (!link) return { kind: "invalid_link", requestId, snapshot };
+
+  const [session, targetPost] = await Promise.all([
+    dependencies.repository.findWebSession(
+      digestSessionReference(input.sessionReference),
+      input.now,
+    ),
+    dependencies.repository.findTargetPost(link.targetPostId),
+  ]);
+  const grant = dependencies.pendingGrants.get(
+    input.sessionReference,
+    input.now,
+  );
+  if (
+    !session ||
+    session.organizerAccountId !== link.organizerAccountId ||
+    !grant ||
+    grant.creationLinkId !== link.creationLinkId ||
+    grant.organizerAccountId !== link.organizerAccountId
+  ) {
+    return { kind: "unavailable", code: "unauthorized", requestId, snapshot };
+  }
+  if (
+    !targetPost ||
+    targetPost.authorAccountId !== link.organizerAccountId ||
+    (targetPost.visibility !== "public" && targetPost.visibility !== "unlisted")
+  ) {
+    return { kind: "invalid_link", requestId, snapshot };
+  }
+
+  const source = {
+    contentWarning: normalizeStoredSourceText(
+      targetPost.contentWarningSnapshot,
+    ),
+    visibleBody: normalizeStoredSourceText(targetPost.contentSnapshot),
+  };
+  if (!source.contentWarning && !source.visibleBody) {
+    return { kind: "no_source_content", requestId, snapshot };
+  }
+
+  const reservation = await dependencies.repository.reserveAiAssistanceAttempt(
+    digestCreationToken(input.token),
+    input.now,
+    dependencies.modelConfiguration.maxRequestsPerCreationLink,
+  );
+  if (reservation.kind === "limit_reached") {
+    return {
+      kind: "limit_reached",
+      requestId,
+      attemptsRemaining: 0,
+      snapshot,
+    };
+  }
+  if (
+    reservation.kind === "invalid_link" ||
+    reservation.creationLinkId !== link.creationLinkId ||
+    reservation.targetPostId !== targetPost.targetPostId
+  ) {
+    return { kind: "invalid_link", requestId, snapshot };
+  }
+
+  const requestProposal = dependencies.requestProposal ?? requestModelProposal;
+  const proposalResult = await requestProposal(
+    {
+      baseUrl: dependencies.modelConfiguration.baseUrl,
+      token: dependencies.modelConfiguration.token,
+      model: dependencies.modelConfiguration.model,
+      timeoutMs: dependencies.modelConfiguration.timeoutMs,
+    },
+    source,
+  );
+  if (proposalResult.kind === "failed") {
+    return {
+      kind: "failed",
+      code: proposalResult.code,
+      requestId,
+      attemptsRemaining: reservation.attemptsRemaining,
+      snapshot,
+    };
+  }
+
+  const filtered = filterModelProposal(
+    applyTimezoneMergeEligibility(proposalResult.proposal, snapshot),
+    {
+      selectedTimezone: parsedRequest.selectedTimezone,
+      publicationInstant: targetPost.publishedAt,
+      now: input.now,
+      source,
+    },
+  );
+  return {
+    ...filtered,
+    requestId,
+    attemptsRemaining: reservation.attemptsRemaining,
+    snapshot,
+  };
+}
+
+function readSafeRequestId(value: unknown): number {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "requestId" in value &&
+    Number.isSafeInteger(value.requestId) &&
+    (value.requestId as number) >= 1
+  ) {
+    return value.requestId as number;
+  }
+  return 0;
 }
 
 export type OAuthFailureCode =
@@ -404,14 +685,22 @@ export interface ConfirmationValues {
   deadline: string;
   displayTimezone: string;
   winnerCount: string;
+  eligibilityRule: string;
 }
 
 export type ConfirmationErrorCode =
+  | "title_too_long"
+  | "deadline_required"
+  | "timezone_required"
+  | "invalid_timezone"
+  | "winner_count_required"
+  | "eligibility_required"
   | "deadline_too_soon"
   | "invalid_deadline"
   | "winner_count_out_of_range"
   | "unauthorized"
   | "invalid_link"
+  | "integrity_failure"
   | "unsupported_input"
   | "submission_failed";
 
@@ -421,8 +710,16 @@ export type ConfirmationActionState =
       status: "error";
       code: ConfirmationErrorCode;
       values: ConfirmationValues;
+      fieldErrors?: Partial<
+        Record<keyof ConfirmationValues, ConfirmationErrorCode>
+      >;
     }
-  | { status: "success"; publicId: string };
+  | {
+      status: "success";
+      kind: "created" | "already_created";
+      publicId: string;
+      publicUrl: string;
+    };
 
 export async function confirmPublicGiveawayWithDependencies(
   input: {
@@ -437,63 +734,14 @@ export async function confirmPublicGiveawayWithDependencies(
     credentialEncryptionKey: string;
     defaultTitle?: string;
     createPublicId?: () => string;
+    createPublicUrl?: (publicId: string) => string;
   },
 ): Promise<ConfirmationActionState> {
   const values = readConfirmationValues(input.formData);
-  const unsupportedInput = [...input.formData.keys()].some(
-    (key) =>
-      !key.startsWith("$ACTION_") &&
-      ![
-        "title",
-        "deadline",
-        "displayTimezone",
-        "winnerCount",
-        "eligibilityRule",
-      ].includes(key),
-  );
-  if (
-    unsupportedInput ||
-    input.formData.get("eligibilityRule") !== "favorite_only"
-  ) {
-    return { status: "error", code: "unsupported_input", values };
-  }
-
-  const winnerCount = Number(values.winnerCount);
-  const winnerCountValidation = validateWinnerCount(winnerCount);
-  if (!winnerCountValidation.ok) {
-    return {
-      status: "error",
-      code: "winner_count_out_of_range",
-      values,
-    };
-  }
-
-  const deadlineAt = parseZonedDateTime(
-    values.deadline,
-    values.displayTimezone,
-  );
-  if (!deadlineAt) {
-    return { status: "error", code: "invalid_deadline", values };
-  }
-  const deadlineValidation = validatePublicGiveawayDeadline(
-    deadlineAt,
-    input.now,
-  );
-  if (!deadlineValidation.ok) {
-    return {
-      status: "error",
-      code:
-        deadlineValidation.code === PUBLIC_GIVEAWAY_RESULT_CODES.deadlineTooSoon
-          ? "deadline_too_soon"
-          : "invalid_deadline",
-      values,
-    };
-  }
-
   if (!input.sessionReference) {
     return { status: "error", code: "unauthorized", values };
   }
-  const link = await findCreationLink(
+  const link = await findCreationLinkIncludingUsed(
     input.token,
     input.now,
     dependencies.repository,
@@ -505,52 +753,188 @@ export async function confirmPublicGiveawayWithDependencies(
     digestSessionReference(input.sessionReference),
     input.now,
   );
+  if (!session || session.organizerAccountId !== link.organizerAccountId) {
+    return { status: "error", code: "unauthorized", values };
+  }
+
+  const publicId = dependencies.createPublicId?.() ?? randomUUID();
+  if (link.usedAt) {
+    try {
+      const recovered =
+        await dependencies.repository.createEventWithAuthorization({
+          creationLinkId: link.creationLinkId,
+          publicId,
+          title: null,
+          deadlineAt: input.now,
+          displayTimezone: "Asia/Shanghai",
+          winnerCount: 1,
+          eligibilityRule: "favorite_only",
+          scopeSet: null,
+          encryptedCredential: null,
+          closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
+          eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
+          now: input.now,
+        });
+      return confirmationSuccess(recovered, dependencies.createPublicUrl);
+    } catch (error) {
+      return {
+        status: "error",
+        code: confirmationErrorFrom(error),
+        values,
+      };
+    }
+  }
+
+  const unsupportedInput = [...input.formData.keys()].some(
+    (key) =>
+      !key.startsWith("$ACTION_") &&
+      ![
+        "title",
+        "deadline",
+        "displayTimezone",
+        "winnerCount",
+        "eligibilityRule",
+      ].includes(key),
+  );
+  if (unsupportedInput) {
+    return { status: "error", code: "unsupported_input", values };
+  }
+
+  const fieldErrors: Partial<
+    Record<keyof ConfirmationValues, ConfirmationErrorCode>
+  > = {};
+  if (values.title.trim().length > 200) {
+    fieldErrors.title = "title_too_long";
+  }
+
+  if (!values.deadline) fieldErrors.deadline = "deadline_required";
+  if (!values.displayTimezone) {
+    fieldErrors.displayTimezone = "timezone_required";
+  } else if (!isSupportedTimezone(values.displayTimezone)) {
+    fieldErrors.displayTimezone = "invalid_timezone";
+  }
+
+  if (!values.winnerCount) {
+    fieldErrors.winnerCount = "winner_count_required";
+  }
+  const winnerCount = Number(values.winnerCount);
+  const winnerCountValidation = validateWinnerCount(winnerCount);
+  if (values.winnerCount && !winnerCountValidation.ok) {
+    fieldErrors.winnerCount = "winner_count_out_of_range";
+  }
+
+  if (!values.eligibilityRule) {
+    fieldErrors.eligibilityRule = "eligibility_required";
+  } else if (values.eligibilityRule !== "favorite_only") {
+    fieldErrors.eligibilityRule = "unsupported_input";
+  }
+
+  let deadlineAt: Date | null = null;
+  if (!fieldErrors.deadline && !fieldErrors.displayTimezone) {
+    const deadlineValidation = validateDeadline(
+      values.deadline,
+      values.displayTimezone,
+      input.now,
+    );
+    if (!deadlineValidation.ok) {
+      fieldErrors.deadline =
+        deadlineValidation.reason === "too_soon"
+          ? "deadline_too_soon"
+          : "invalid_deadline";
+    } else {
+      deadlineAt = deadlineValidation.instant;
+    }
+  }
+
+  const firstFieldError = Object.values(fieldErrors)[0];
+  if (firstFieldError || !deadlineAt || !winnerCountValidation.ok) {
+    return {
+      status: "error",
+      code: firstFieldError ?? "invalid_deadline",
+      values,
+      fieldErrors,
+    };
+  }
+
   const grant = dependencies.pendingGrants.get(
     input.sessionReference,
     input.now,
   );
   if (
-    !session ||
     !grant ||
-    session.organizerAccountId !== link.organizerAccountId ||
     grant.organizerAccountId !== link.organizerAccountId ||
     grant.creationLinkId !== link.creationLinkId
   ) {
     return { status: "error", code: "unauthorized", values };
   }
 
-  const encryptedCredential = JSON.stringify(
-    encryptCredential(grant.credential, dependencies.credentialEncryptionKey),
-  );
-  const publicId = dependencies.createPublicId?.() ?? randomUUID();
-
+  const encryptedCredential = grant
+    ? JSON.stringify(
+        encryptCredential(
+          grant.credential,
+          dependencies.credentialEncryptionKey,
+        ),
+      )
+    : null;
+  let creationResult: Awaited<
+    ReturnType<CreationFlowRepository["createEventWithAuthorization"]>
+  >;
   try {
-    await dependencies.repository.createEventWithAuthorization({
-      creationLinkId: link.creationLinkId,
-      publicId,
-      title: values.title.trim() || dependencies.defaultTitle || null,
-      deadlineAt,
-      displayTimezone: values.displayTimezone,
-      winnerCount,
-      scopeSet: [...grant.scopes],
-      encryptedCredential,
-      closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
-      eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
-      now: input.now,
-    });
+    creationResult = await dependencies.repository.createEventWithAuthorization(
+      {
+        creationLinkId: link.creationLinkId,
+        publicId,
+        title: values.title.trim() || dependencies.defaultTitle || null,
+        deadlineAt,
+        displayTimezone: values.displayTimezone,
+        winnerCount,
+        eligibilityRule: "favorite_only",
+        scopeSet: grant ? [...grant.scopes] : null,
+        encryptedCredential,
+        closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
+        eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
+        now: input.now,
+      },
+    );
   } catch (error) {
     return {
       status: "error",
-      code:
-        error instanceof Error && error.message === "CREATION_LINK_INVALID"
-          ? "invalid_link"
-          : "submission_failed",
+      code: confirmationErrorFrom(error),
       values,
     };
   }
 
   dependencies.pendingGrants.delete(input.sessionReference);
-  return { status: "success", publicId };
+  return confirmationSuccess(creationResult, dependencies.createPublicUrl);
+}
+
+function confirmationErrorFrom(error: unknown): ConfirmationErrorCode {
+  if (!(error instanceof Error)) return "submission_failed";
+  if (error.message === "CREATION_LINK_INVALID") return "invalid_link";
+  if (error.message === "CREATION_LINK_INTEGRITY_ERROR") {
+    return "integrity_failure";
+  }
+  if (error.message === "CREATION_AUTHORIZATION_REQUIRED") {
+    return "unauthorized";
+  }
+  return "submission_failed";
+}
+
+function confirmationSuccess(
+  result: Awaited<
+    ReturnType<CreationFlowRepository["createEventWithAuthorization"]>
+  >,
+  createPublicUrl?: (publicId: string) => string,
+): ConfirmationActionState {
+  const publicId = result.event.publicId;
+  return {
+    status: "success",
+    kind: result.kind,
+    publicId,
+    publicUrl:
+      createPublicUrl?.(publicId) ??
+      `/giveaways/${encodeURIComponent(publicId)}`,
+  };
 }
 
 function readConfirmationValues(formData: FormData): ConfirmationValues {
@@ -559,6 +943,7 @@ function readConfirmationValues(formData: FormData): ConfirmationValues {
     deadline: readString(formData, "deadline"),
     displayTimezone: readString(formData, "displayTimezone"),
     winnerCount: readString(formData, "winnerCount"),
+    eligibilityRule: readString(formData, "eligibilityRule"),
   };
 }
 
@@ -583,6 +968,24 @@ async function findCreationLink(
   }
 }
 
+async function findCreationLinkIncludingUsed(
+  token: string,
+  now: Date,
+  repository: CreationFlowRepository,
+): Promise<CreationLinkView | null> {
+  if (!token) return null;
+  try {
+    const link = await repository.findCreationLinkByTokenDigest(
+      digestCreationToken(token),
+    );
+    if (!link) return null;
+    if (!link.usedAt && link.expiresAt.getTime() <= now.getTime()) return null;
+    return link;
+  } catch {
+    return null;
+  }
+}
+
 function createRedirectPath(locale: Locale, creationToken: string): string {
   return `/${locale}/create/${encodeURIComponent(creationToken)}`;
 }
@@ -602,97 +1005,117 @@ function hasRequiredScopes(scopes: readonly string[]): boolean {
   return REQUIRED_OAUTH_SCOPES.every((scope) => granted.has(scope));
 }
 
-function parseZonedDateTime(value: string, timeZone: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!match || !timeZone) return null;
+const assistanceFieldNames = [
+  "title",
+  "deadline",
+  "winnerCount",
+  "displayTimezone",
+] as const;
+const draftProvenances = new Set<DraftProvenance>([
+  "empty",
+  "automatic",
+  "ai",
+  "organizer",
+]);
 
-  const parts = match.slice(1).map(Number);
-  const [year, month, day, hour, minute] = parts;
+function parseAssistanceRequest(value: unknown): AssistanceRequestInput | null {
   if (
-    year === undefined ||
-    month === undefined ||
-    day === undefined ||
-    hour === undefined ||
-    minute === undefined
+    !isExactRecord(value, [
+      "requestId",
+      "selectedTimezone",
+      "disclosureAccepted",
+      "fields",
+    ])
+  ) {
+    return null;
+  }
+  if (
+    !Number.isSafeInteger(value.requestId) ||
+    (value.requestId as number) < 1 ||
+    typeof value.selectedTimezone !== "string" ||
+    value.disclosureAccepted !== true ||
+    !isExactRecord(value.fields, assistanceFieldNames)
   ) {
     return null;
   }
 
-  let formatter: Intl.DateTimeFormat;
-  try {
-    formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
-  } catch {
-    return null;
+  const parsedFields: Partial<
+    Record<(typeof assistanceFieldNames)[number], AssistanceFieldSnapshot>
+  > = {};
+  for (const field of assistanceFieldNames) {
+    const candidate = value.fields[field];
+    if (
+      !isExactRecord(candidate, ["revision", "provenance"]) ||
+      !Number.isSafeInteger(candidate.revision) ||
+      (candidate.revision as number) < 0 ||
+      typeof candidate.provenance !== "string" ||
+      !draftProvenances.has(candidate.provenance as DraftProvenance)
+    ) {
+      return null;
+    }
+    parsedFields[field] = {
+      revision: candidate.revision as number,
+      provenance: candidate.provenance as DraftProvenance,
+    };
   }
 
-  const wallTimeAsUtc = Date.UTC(year, month - 1, day, hour, minute);
-  let candidate = wallTimeAsUtc;
-  for (let iteration = 0; iteration < 2; iteration += 1) {
-    const displayed = dateTimeParts(formatter, new Date(candidate));
-    if (!displayed) return null;
-    const displayedAsUtc = Date.UTC(
-      displayed.year,
-      displayed.month - 1,
-      displayed.day,
-      displayed.hour,
-      displayed.minute,
-    );
-    candidate -= displayedAsUtc - wallTimeAsUtc;
-  }
-
-  const result = new Date(candidate);
-  const verified = dateTimeParts(formatter, result);
-  if (
-    !verified ||
-    verified.year !== year ||
-    verified.month !== month ||
-    verified.day !== day ||
-    verified.hour !== hour ||
-    verified.minute !== minute
-  ) {
-    return null;
-  }
-  return result;
+  return {
+    requestId: value.requestId as number,
+    selectedTimezone: value.selectedTimezone,
+    disclosureAccepted: true,
+    fields: parsedFields as AssistanceRequestInput["fields"],
+  };
 }
 
-function dateTimeParts(
-  formatter: Intl.DateTimeFormat,
-  value: Date,
-): {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-} | null {
-  const parts = Object.fromEntries(
-    formatter
-      .formatToParts(value)
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, Number(part.value)]),
-  );
-  if (
-    !Number.isInteger(parts.year) ||
-    !Number.isInteger(parts.month) ||
-    !Number.isInteger(parts.day) ||
-    !Number.isInteger(parts.hour) ||
-    !Number.isInteger(parts.minute)
-  ) {
-    return null;
+function isExactRecord(
+  value: unknown,
+  keys: readonly string[],
+): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
   }
-  return parts as {
-    year: number;
-    month: number;
-    day: number;
-    hour: number;
-    minute: number;
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return (
+    actual.length === expected.length &&
+    actual.every((key, index) => key === expected[index])
+  );
+}
+
+function createMergeSnapshot(
+  request: AssistanceRequestInput,
+): AssistanceMergeSnapshot {
+  return {
+    selectedTimezone: request.selectedTimezone,
+    fields: {
+      title: { ...request.fields.title },
+      deadline: { ...request.fields.deadline },
+      winnerCount: { ...request.fields.winnerCount },
+      displayTimezone: { ...request.fields.displayTimezone },
+    },
+  };
+}
+
+function normalizeStoredSourceText(value: string): string {
+  return sanitizeHtml(value, {
+    allowedTags: [],
+    allowedAttributes: {},
+  })
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function applyTimezoneMergeEligibility(
+  proposal: ModelProposal,
+  snapshot: AssistanceMergeSnapshot,
+): ModelProposal {
+  const timezoneEligible =
+    snapshot.fields.displayTimezone.provenance !== "organizer" &&
+    snapshot.fields.deadline.provenance !== "organizer";
+  if (timezoneEligible) return proposal;
+
+  return {
+    ...proposal,
+    timezone: { disposition: "absent", value: null },
   };
 }

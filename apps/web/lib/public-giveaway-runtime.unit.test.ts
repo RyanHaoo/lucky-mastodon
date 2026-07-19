@@ -38,6 +38,13 @@ const environment = {
   MASTODON_ORIGIN: "https://social.example/path",
 };
 
+const modelEnvironment = {
+  LLM_API_BASE_URL: "https://openrouter.example/api/v1",
+  LLM_API_TOKEN: "super-secret-model-token",
+  LLM_MODEL: "example/model",
+  LLM_ZERO_RETENTION_DECLARED: "true",
+};
+
 describe("public giveaway web runtime", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -50,7 +57,13 @@ describe("public giveaway web runtime", () => {
   });
 
   afterEach(() => {
-    for (const name of [...Object.keys(environment), "MASTODON_API_ORIGIN"]) {
+    for (const name of [
+      ...Object.keys(environment),
+      ...Object.keys(modelEnvironment),
+      "LLM_MAX_REQUESTS_PER_CREATION_LINK",
+      "LLM_REQUEST_TIMEOUT_MS",
+      "MASTODON_API_ORIGIN",
+    ]) {
       delete process.env[name];
     }
   });
@@ -113,5 +126,163 @@ describe("public giveaway web runtime", () => {
       "DATABASE_URL is required",
     );
     expect(mocks.openDatabase).not.toHaveBeenCalled();
+  });
+});
+
+describe("optional model-service configuration", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    delete (globalThis as Record<string, unknown>).luckyMastodonWebRuntime;
+    delete (globalThis as Record<string, unknown>).luckyMastodonReadRuntime;
+    mocks.openDatabase.mockReturnValue(mocks.connection);
+    mocks.oauthFactory.mockReturnValue(mocks.oauthClient);
+  });
+
+  afterEach(() => {
+    for (const name of [
+      ...Object.keys(environment),
+      ...Object.keys(modelEnvironment),
+      "LLM_MAX_REQUESTS_PER_CREATION_LINK",
+      "LLM_REQUEST_TIMEOUT_MS",
+    ]) {
+      delete process.env[name];
+    }
+  });
+
+  it("is disabled when no model values are present", async () => {
+    const { parseModelServiceConfiguration } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    expect(parseModelServiceConfiguration({})).toEqual({
+      state: "not_configured",
+    });
+  });
+
+  it("enables a complete configuration with safe defaults", async () => {
+    const { getModelAssistanceCapability, parseModelServiceConfiguration } =
+      await import("./public-giveaway-runtime");
+
+    const parsed = parseModelServiceConfiguration(modelEnvironment);
+    expect(parsed).toEqual({
+      state: "enabled",
+      baseUrl: "https://openrouter.example/api/v1",
+      token: "super-secret-model-token",
+      model: "example/model",
+      maxRequestsPerCreationLink: 5,
+      timeoutMs: 15_000,
+    });
+    expect(getModelAssistanceCapability(modelEnvironment)).toEqual({
+      state: "enabled",
+      maxRequestsPerCreationLink: 5,
+      timeoutMs: 15_000,
+    });
+    expect(
+      JSON.stringify(getModelAssistanceCapability(modelEnvironment)),
+    ).not.toContain("super-secret-model-token");
+  });
+
+  it("accepts loopback, private-address, and single-label HTTP services", async () => {
+    const { parseModelServiceConfiguration } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    for (const baseUrl of [
+      "http://localhost:4000/model",
+      "http://127.0.0.1:4000/model",
+      "http://10.2.3.4/model",
+      "http://172.20.0.8/model",
+      "http://192.168.1.8/model",
+      "http://external-fakes:4000/model",
+      "http://[::1]:4000/model",
+      "http://[fd00::1]:4000/model",
+    ]) {
+      expect(
+        parseModelServiceConfiguration({
+          ...modelEnvironment,
+          LLM_API_BASE_URL: baseUrl,
+        }).state,
+      ).toBe("enabled");
+    }
+  });
+
+  it.each([
+    [
+      "partial configuration",
+      { LLM_MODEL: "example/model" },
+      ["base_url", "token", "attestation"],
+    ],
+    [
+      "wrong attestation",
+      { ...modelEnvironment, LLM_ZERO_RETENTION_DECLARED: "TRUE" },
+      ["attestation"],
+    ],
+    [
+      "relative endpoint",
+      { ...modelEnvironment, LLM_API_BASE_URL: "/api/v1" },
+      ["base_url"],
+    ],
+    [
+      "userinfo",
+      {
+        ...modelEnvironment,
+        LLM_API_BASE_URL: "https://user@example.com/api/v1",
+      },
+      ["base_url"],
+    ],
+    [
+      "fragment",
+      {
+        ...modelEnvironment,
+        LLM_API_BASE_URL: "https://example.com/api/v1#secret",
+      },
+      ["base_url"],
+    ],
+    [
+      "public HTTP",
+      { ...modelEnvironment, LLM_API_BASE_URL: "http://example.com/api/v1" },
+      ["base_url"],
+    ],
+    [
+      "zero request limit",
+      { ...modelEnvironment, LLM_MAX_REQUESTS_PER_CREATION_LINK: "0" },
+      ["max_requests"],
+    ],
+    [
+      "fractional timeout",
+      { ...modelEnvironment, LLM_REQUEST_TIMEOUT_MS: "10.5" },
+      ["timeout"],
+    ],
+    [
+      "overflowing limit",
+      { ...modelEnvironment, LLM_MAX_REQUESTS_PER_CREATION_LINK: "2147483648" },
+      ["max_requests"],
+    ],
+  ])("fails closed for %s", async (_label, input, invalidFields) => {
+    const { parseModelServiceConfiguration } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    expect(parseModelServiceConfiguration(input)).toEqual({
+      state: "invalid_configuration",
+      invalidFields,
+    });
+  });
+
+  it("keeps model credentials out of the public web runtime projection", async () => {
+    Object.assign(process.env, environment, modelEnvironment);
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    const runtime = getPublicGiveawayWebRuntime();
+    expect(runtime.modelAssistance).toEqual({
+      state: "enabled",
+      maxRequestsPerCreationLink: 5,
+      timeoutMs: 15_000,
+    });
+    expect(JSON.stringify(runtime.modelAssistance)).not.toContain(
+      "super-secret-model-token",
+    );
   });
 });

@@ -1,6 +1,7 @@
 services:
   web:
     environment:
+      LLM_API_BASE_URL: http://external-fakes:4000/model/v1
       MASTODON_API_ORIGIN: http://external-fakes:4000
 
   worker:

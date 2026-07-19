@@ -54,12 +54,13 @@ async function createEvent(winnerCount = 1) {
     encryptedToken: "encrypted-link-token",
     expiresAt: new Date("2030-01-02T00:00:00.000Z"),
   });
-  const event = await repository.createEventWithAuthorization({
+  const { event } = await repository.createEventWithAuthorization({
     creationLinkId: link.creationLinkId,
     publicId: `public-${suffix}`,
     deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
     displayTimezone: "UTC",
     winnerCount,
+    eligibilityRule: "favorite_only",
     scopeSet: ["read:favourites", "read:blocks"],
     encryptedCredential: "encrypted-event-token",
     closeTaskIdempotencyKey: `close-${suffix}`,

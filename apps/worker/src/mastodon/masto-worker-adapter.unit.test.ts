@@ -28,9 +28,11 @@ const organizerAccount = {
 function createStatus(overrides: Record<string, unknown> = {}) {
   return {
     id: "status-1",
+    createdAt: "2026-07-18T08:00:00.000Z",
     uri: "https://social.example/users/organizer/statuses/status-1",
     url: "https://social.example/@organizer/status-1",
     visibility: "public",
+    spoilerText: "Prize details",
     content: "<p>Giveaway</p>",
     account: organizerAccount,
     mentions: [
@@ -131,6 +133,8 @@ describe("Masto Worker adapter", () => {
       status: expect.objectContaining({
         mastodonStatusId: "status-1",
         visibility: "public",
+        contentWarning: "Prize details",
+        publishedAt: new Date("2026-07-18T08:00:00.000Z"),
         author: expect.objectContaining({
           instanceOrigin: "https://social.example",
         }),
@@ -192,6 +196,19 @@ describe("Masto Worker adapter", () => {
     });
   });
 
+  it("rejects invalid publication timestamps from Mastodon", async () => {
+    const rest = createRestFixtures();
+    rest.notificationFetch.mockResolvedValue(
+      createNotification({
+        status: createStatus({ createdAt: "not-a-timestamp" }),
+      }),
+    );
+
+    await expect(
+      createAdapter().loadNotification("notification-1"),
+    ).rejects.toThrow("Status publication timestamp is invalid");
+  });
+
   it("publishes a reply with its idempotency key and normalizes the response", async () => {
     const rest = createRestFixtures();
     const adapter = createAdapter();
@@ -249,6 +266,8 @@ describe("Masto Worker adapter", () => {
     ).resolves.toEqual(
       expect.objectContaining({
         mastodonStatusId: "status-1",
+        contentWarning: "Prize details",
+        publishedAt: new Date("2026-07-18T08:00:00.000Z"),
         author: expect.objectContaining({
           instanceOrigin: "https://remote.example",
         }),

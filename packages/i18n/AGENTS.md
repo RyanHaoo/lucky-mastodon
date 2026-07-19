@@ -25,6 +25,11 @@ messages/<locale>/worker.json
 - Keep `next-intl` integration, routing, navigation wrappers, request configuration, and module augmentation in `apps/web`.
 - Do not add dependencies on Next.js, React, Express, or other application frameworks.
 - Domain code should return structured codes and data; applications select and render localized messages at their boundaries.
+- Keep timezone exemplar-city data pinned to a numbered Unicode CLDR release.
+  When refreshing it, reproduce the extraction documented in
+  `THIRD_PARTY_NOTICES.md`, update the pinned version and copyright notice, keep
+  deterministic identifier ordering, and preserve the complete Unicode-3.0
+  license notice.
 
 Run the package check from the repository root:
 

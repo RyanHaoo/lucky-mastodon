@@ -33,7 +33,30 @@ Review the values before starting the stack:
   `MASTODON_ORIGIN` is used for both transport and public links.
 - `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte server-side key for
   event-scoped credentials.
+- `LLM_API_BASE_URL`, `LLM_API_TOKEN`, `LLM_MODEL`, and
+  `LLM_ZERO_RETENTION_DECLARED` enable optional model assistance. The base URL
+  identifies an OpenAI-compatible API root, `LLM_API_TOKEN` is a server-only
+  bearer credential, and the declaration must be exactly `true` to state that
+  the selected service neither retains submitted content nor uses it for
+  training.
+- `LLM_MAX_REQUESTS_PER_CREATION_LINK` defaults to `5`, and
+  `LLM_REQUEST_TIMEOUT_MS` defaults to `15000`. Both must be positive signed
+  32-bit integers.
 - Compose constructs the matching `DATABASE_URL` and supplies it to both application containers.
+
+All four required model values must be valid before assistance is enabled.
+Leaving them unset disables assistance; partial or invalid configuration fails
+closed only for that capability and does not block manual creation, web startup,
+or liveness. Model settings are passed only to `web`, never to Worker,
+PostgreSQL, browser code, or health output.
+
+Use an `https:` model endpoint across public or otherwise untrusted networks.
+Plain `http:` is accepted only for loopback, a single-label internal service,
+or a hoster-controlled private network such as the isolated Compose fake. The
+application does not follow model-service redirects. The project does not
+verify an external provider's retention behavior: before setting
+`LLM_ZERO_RETENTION_DECLARED=true`, the hoster must select and review a service
+and model whose actual policy satisfies the declaration shown to organizers.
 
 Production randomness is not runtime-configurable. The Worker pins the complete
 Quicknet endpoint, chain hash, and public key in code and always verifies chain
@@ -57,9 +80,11 @@ $bytes = [byte[]]::new(32)
 [Convert]::ToBase64String($bytes)
 ```
 
-Mastodon client secrets, Bot tokens, and encryption keys are deployment
-secrets. Never commit populated values or reuse the tracked Compose validation
-placeholders outside isolated tests.
+Mastodon client secrets, Bot tokens, model API tokens, and encryption keys are
+deployment secrets. Never commit populated values or reuse the tracked Compose
+validation placeholders outside isolated tests. Do not place `LLM_API_TOKEN`,
+authorization headers, prompts, completions, source post text, or complete
+provider errors in shell output, tickets, screenshots, or diagnostics.
 
 Compose embeds the same value into `DATABASE_URL`, so do not use characters
 that require URL percent-encoding. Validate the resolved configuration before
@@ -82,6 +107,12 @@ Compose waits for PostgreSQL health, runs the one-shot `migrate` service, and
 starts web and Worker only after migration succeeds. Confirm that `migrate`
 exited with status `0` and that `web`, `worker`, and `postgres` report
 `healthy`.
+
+The assisted-creation migration adds stored content-warning/publication
+snapshots and the per-link assistance-attempt counter. It is additive and
+preserves legacy rows with an empty content warning, a nullable publication
+instant, and zero consumed attempts. Do not start an upgraded web or Worker
+image against an unmigrated database.
 
 The web service publishes the configured `WEB_PORT`. With the example settings, inspect the page and liveness interface at:
 
@@ -112,6 +143,49 @@ docker compose down
 
 The named PostgreSQL volume survives ordinary shutdown. `docker compose down --volumes` deletes it and is destructive.
 
+## Model Compatibility and Failure Inspection
+
+Before enabling a hoster-selected model for organizers, run the opt-in synthetic
+compatibility evaluation. If the six model values are already exported in the
+current process, use:
+
+```powershell
+npm run evaluate:model --workspace @lucky-mastodon/web
+```
+
+For the ignored staging file, Node.js 24 can load it without echoing its token:
+
+```powershell
+node --env-file=.env.staging --import tsx apps/web/scripts/evaluate-model.ts
+```
+
+The evaluator makes ten live requests using the production prompt, schema,
+adapter, and semantic filter. It prints versions, aggregate scores, and failing
+case IDs only, and exits nonzero when clear supported-field accuracy is below
+90% or any expected omitted value is accepted. It does not print or persist
+synthetic source text, prompts, completions, or the token. This command is
+explicitly opt-in and is not part of `npm test`, `npm run test:all`, or CI.
+
+For deployment failures, start with the localized page capability state and
+safe service status:
+
+```powershell
+docker compose ps --all
+docker compose logs migrate web
+```
+
+`not_configured` means all model settings are absent. `invalid_configuration`
+means one or more required categories, the URL, declaration, maximum, or
+timeout failed validation; correct the environment and recreate `web`.
+Provider authentication, quota, timeout, malformed-output, and availability
+failures consume the reserved attempt but preserve manual creation. Exhaustion
+is per creation link and is not reset by restarting or reloading the page.
+
+Keep diagnostics content-free. Do not enable provider/SDK body logging or share
+raw provider errors. `docker compose config --quiet` is safe for validation;
+the non-quiet form expands environment values and its output must be treated as
+secret because it can include `LLM_API_TOKEN` and other credentials.
+
 ## Automated System Test
 
 Install the pinned Chromium revision once after installing dependencies:
@@ -136,13 +210,20 @@ service, verifies network isolation and runtime hardening, runs Playwright and
 accessibility checks, then performs destructive Worker shutdown and restart
 checks.
 
-The external-fake image provides independently owned Mastodon HTTP/WebSocket and
-drand-compatible randomness modules plus `/health/live`. The system test uses
+The external-fake image provides independently owned Mastodon HTTP/WebSocket,
+drand-compatible randomness, and OpenAI-compatible model modules plus
+`/health/live`. The system test uses
 `MASTODON_ORIGIN` as a canonical host URL while `MASTODON_API_ORIGIN` points the
 containers at the internal fake transport. Its Compose overlay starts the same
 production Worker image with `--use-system-test-randomness`, selecting the fixed
 local randomness fake without exposing a production environment setting. It
 never contacts live services.
+
+The model fake supports deterministic successful, partial, empty, malformed,
+failure, and delayed responses. Its test controls retain scenario state and
+counters only; they do not retain submitted post text or authorization headers.
+Compose assertions verify that only `web` receives model configuration and that
+the fake remains on the private application network.
 
 Every run uses generated credentials, random web, fake-service, and PostgreSQL
 host ports, disposable storage, and a unique Compose project. PostgreSQL is

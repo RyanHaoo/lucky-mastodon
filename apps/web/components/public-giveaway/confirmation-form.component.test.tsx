@@ -1,103 +1,132 @@
+import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConfirmationActionState } from "@/app/[locale]/create/[token]/create-flow";
+import type { TimezoneChoice } from "@/lib/timezones";
 import {
+  type AssistanceAction,
+  type AssistanceCapability,
   type ConfirmationAction,
   ConfirmationForm,
-  type ConfirmationMessages,
 } from "./confirmation-form";
 
-const messages: ConfirmationMessages = {
-  title: "确认抽奖设置",
-  description: "确认后将创建公开抽奖。",
-  fields: {
-    title: "抽奖标题（可选）",
-    deadline: "截止时间",
-    displayTimezone: "显示时区",
-    winnerCount: "获奖人数",
-    eligibilityRule: "参与方式",
-    favoriteOnly: "收藏目标嘟文",
+const messages = getWebMessages("zh-CN").PublicGiveaway.confirmation;
+const timezoneChoices: TimezoneChoice[] = [
+  {
+    id: "America/New_York",
+    offsetMinutes: -240,
+    cityLabel: "纽约",
+    genericLabel: "北美东部时间",
+    displayLabel: "UTC-04:00 · 纽约",
+    searchText: "UTC-04:00 纽约 北美东部时间 America/New_York",
   },
-  submit: "创建抽奖",
-  submitting: "正在创建…",
-  success: "抽奖已创建。",
-  errors: {
-    deadlineTooSoon: "截止时间必须至少比当前时间晚 5 分钟。",
-    invalidDeadline: "请输入有效的截止时间和时区。",
-    winnerCountOutOfRange: "获奖人数必须是 1 到 20 之间的整数。",
-    unauthorized: "授权已失效，请重新授权。",
-    invalidLink: "创建链接无效或已过期。",
-    unsupportedInput: "提交内容包含暂不支持的设置。",
-    submissionFailed: "暂时无法创建抽奖，请稍后重试。",
+  {
+    id: "Asia/Shanghai",
+    offsetMinutes: 480,
+    cityLabel: "上海",
+    genericLabel: "中国标准时间",
+    displayLabel: "UTC+08:00 · 上海",
+    searchText: "UTC+08:00 上海 中国标准时间 Asia/Shanghai",
   },
-};
+];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("ConfirmationForm", () => {
-  it("has programmatic labels, descriptions, and fixed favorite-only eligibility", () => {
+  it("does not expose assistance controls for an already-used recovery link", () => {
+    renderForm(undefined, { assistance: { state: "unavailable" } });
+
+    expect(screen.queryByText(messages.ai.title)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: messages.ai.request }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("starts required business fields blank with favorite as an explicit one-option selection", () => {
     renderForm();
 
     expect(screen.getByRole("heading", { name: messages.title })).toBeVisible();
     expect(screen.getByLabelText(messages.fields.title)).toBeEnabled();
-    expect(screen.getByLabelText(messages.fields.deadline)).toBeRequired();
-    expect(
-      screen.getByLabelText(messages.fields.displayTimezone),
-    ).toBeRequired();
-    expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveAttribute(
-      "min",
-      "1",
+    expect(screen.getByLabelText(messages.fields.deadline)).toHaveValue("");
+    expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveValue(
+      null,
     );
-    expect(screen.getByText(messages.fields.favoriteOnly)).toBeVisible();
-    expect(screen.getByDisplayValue("favorite_only")).toHaveAttribute(
-      "type",
-      "hidden",
-    );
+    const favorite = screen.getByRole("radio", {
+      name: new RegExp(messages.fields.favoriteOnly),
+    });
+    expect(favorite).not.toBeChecked();
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
   });
 
-  it("exposes only the supported manual confirmation controls", () => {
-    const { container } = renderForm();
-
-    const controlNames = [...container.querySelectorAll("[name]")].map(
-      (control) => control.getAttribute("name"),
-    );
-    expect(controlNames).toEqual([
-      "title",
-      "deadline",
-      "displayTimezone",
-      "winnerCount",
-      "eligibilityRule",
-    ]);
-    expect(screen.queryByRole("button", { name: /edit|cancel/i })).toBeNull();
-  });
-
-  it("disables submission and announces pending state", async () => {
+  it("detects a supported browser timezone once and preserves organizer selection", async () => {
+    const resolvedOptions = vi
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({
+        locale: "zh-CN",
+        calendar: "gregory",
+        numberingSystem: "latn",
+        timeZone: "America/New_York",
+      });
     const user = userEvent.setup();
-    let resolveAction:
-      | ((value: { status: "success"; publicId: string }) => void)
-      | undefined;
-    const action: ConfirmationAction = vi.fn(
-      () =>
-        new Promise<ConfirmationActionState>((resolve) => {
-          resolveAction = resolve;
-        }),
-    );
-    renderForm(action);
-
-    await fillRequiredFields(user);
-    await user.click(screen.getByRole("button", { name: messages.submit }));
+    renderForm();
 
     expect(
-      await screen.findByRole("button", { name: messages.submitting }),
-    ).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(messages.submitting);
-
-    resolveAction?.({ status: "success", publicId: "public-1" });
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(messages.success),
+      await screen.findByRole("combobox", {
+        name: messages.fields.displayTimezone,
+      }),
+    ).toHaveTextContent("UTC-04:00 · 纽约");
+    await user.click(
+      screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
     );
+    await user.click(screen.getByRole("option", { name: "UTC+08:00 · 上海" }));
+
+    resolvedOptions.mockReturnValue({
+      locale: "zh-CN",
+      calendar: "gregory",
+      numberingSystem: "latn",
+      timeZone: "America/New_York",
+    });
+    expect(
+      screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
+    ).toHaveTextContent("UTC+08:00 · 上海");
   });
 
-  it("announces validation errors and preserves submitted input", async () => {
+  it("uses and discloses the Shanghai fallback for an unsupported browser zone", async () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({
+      locale: "zh-CN",
+      calendar: "gregory",
+      numberingSystem: "latn",
+      timeZone: "Etc/Unknown",
+    });
+    renderForm();
+
+    expect(await screen.findByText(messages.timezone.fallback)).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
+    ).toHaveTextContent("UTC+08:00 · 上海");
+  });
+
+  it("renders an exact deadline preview in the selected timezone", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(
+      screen.getByLabelText(messages.fields.deadline),
+      "2026-07-20T12:30",
+    );
+
+    expect(screen.getByText(messages.preview.title)).toBeVisible();
+    expect(
+      screen.getByText(
+        (content) => content.includes("2026") && content.includes("UTC+08:00"),
+      ),
+    ).toBeVisible();
+  });
+
+  it("announces validation summary, focuses it, and preserves all input", async () => {
     const user = userEvent.setup();
     const action: ConfirmationAction = vi.fn(async (_state, formData) => ({
       status: "error" as const,
@@ -107,45 +136,373 @@ describe("ConfirmationForm", () => {
         deadline: String(formData.get("deadline")),
         displayTimezone: String(formData.get("displayTimezone")),
         winnerCount: String(formData.get("winnerCount")),
+        eligibilityRule: String(formData.get("eligibilityRule")),
+      },
+      fieldErrors: {
+        winnerCount: "winner_count_out_of_range" as const,
       },
     }));
     renderForm(action);
 
-    await fillRequiredFields(user);
     await user.type(screen.getByLabelText(messages.fields.title), "周末抽奖");
+    await user.type(
+      screen.getByLabelText(messages.fields.deadline),
+      "2026-07-20T12:30",
+    );
     const winnerInput = screen.getByLabelText(messages.fields.winnerCount);
-    await user.clear(winnerInput);
     await user.type(winnerInput, "21");
+    await user.click(
+      screen.getByRole("radio", {
+        name: new RegExp(messages.fields.favoriteOnly),
+      }),
+    );
     await user.click(screen.getByRole("button", { name: messages.submit }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      messages.errors.winnerCountOutOfRange,
-    );
+    const summary = await screen.findByRole("alert");
+    expect(summary).toHaveFocus();
+    expect(summary).toHaveTextContent(messages.errors.winnerCountOutOfRange);
     expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
       "周末抽奖",
     );
     expect(winnerInput).toHaveValue(21);
     expect(winnerInput).toHaveAttribute("aria-invalid", "true");
   });
+
+  it("shows confirmation pending feedback immediately and scopes it to confirmation", async () => {
+    const user = userEvent.setup();
+    let resolveAction: ((value: ConfirmationActionState) => void) | undefined;
+    const action: ConfirmationAction = vi.fn(
+      () =>
+        new Promise<ConfirmationActionState>((resolve) => {
+          resolveAction = resolve;
+        }),
+    );
+    renderForm(action);
+    await fillRequiredFields(user);
+
+    await user.click(screen.getByRole("button", { name: messages.submit }));
+
+    expect(
+      await screen.findByRole("button", { name: messages.submitting }),
+    ).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(messages.submitting);
+
+    resolveAction?.({
+      status: "success",
+      kind: "created",
+      publicId: "public-1",
+      publicUrl: "/zh-CN/giveaways/public-1",
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        messages.success.created,
+      ),
+    );
+  });
+
+  it.each([
+    ["created", messages.success.created],
+    ["already_created", messages.success.alreadyCreated],
+  ] as const)(
+    "links %s success to the same public destination",
+    async (kind, copy) => {
+      const user = userEvent.setup();
+      const action: ConfirmationAction = vi.fn(async () => ({
+        status: "success" as const,
+        kind,
+        publicId: "public-1",
+        publicUrl: "/zh-CN/giveaways/public-1",
+      }));
+      renderForm(action);
+      await fillRequiredFields(user);
+
+      await user.click(screen.getByRole("button", { name: messages.submit }));
+
+      expect(await screen.findByRole("status")).toHaveTextContent(copy);
+      expect(
+        screen.getByRole("link", { name: messages.success.view }),
+      ).toHaveAttribute("href", "/zh-CN/giveaways/public-1");
+    },
+  );
+
+  it("gates transmission on disclosure and merges only non-organizer fields with visible provenance", async () => {
+    const user = userEvent.setup();
+    const confirmationAction: ConfirmationAction = vi.fn();
+    const assistanceAction: AssistanceAction = vi.fn(async (request) => ({
+      kind: "full" as const,
+      requestId: request.requestId,
+      attemptsRemaining: 4,
+      snapshot: {
+        selectedTimezone: request.selectedTimezone,
+        fields: request.fields,
+      },
+      proposals: {
+        title: "AI 标题",
+        deadline: "2026-07-21T12:30",
+        winnerCount: 2,
+        timezone: "America/New_York",
+      },
+      omissions: {},
+    }));
+    renderForm(confirmationAction, {
+      assistance: enabledAssistance(),
+      assistanceAction,
+    });
+    await screen.findByText(messages.timezone.detected);
+    await user.type(screen.getByLabelText(messages.fields.title), "我的标题");
+
+    const requestButton = screen.getByRole("button", {
+      name: messages.ai.request,
+    });
+    expect(requestButton).toBeDisabled();
+    expect(assistanceAction).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    );
+    await user.click(requestButton);
+
+    await waitFor(() => expect(assistanceAction).toHaveBeenCalledOnce());
+    expect(assistanceAction).toHaveBeenCalledWith({
+      requestId: 1,
+      disclosureAccepted: true,
+      selectedTimezone: "Asia/Shanghai",
+      fields: {
+        title: { revision: 4, provenance: "organizer" },
+        deadline: { revision: 0, provenance: "empty" },
+        winnerCount: { revision: 0, provenance: "empty" },
+        displayTimezone: { revision: 1, provenance: "automatic" },
+      },
+    });
+    await screen.findByText(messages.ai.full);
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
+      "我的标题",
+    );
+    expect(screen.getByLabelText(messages.fields.deadline)).toHaveValue(
+      "2026-07-21T12:30",
+    );
+    expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveValue(2);
+    expect(
+      screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
+    ).toHaveTextContent("UTC-04:00 · 纽约");
+    expect(screen.getAllByText(messages.ai.provenance)).toHaveLength(3);
+    expect(confirmationAction).not.toHaveBeenCalled();
+  });
+
+  it("keeps fields editable during AI pending and rejects a stale timezone/deadline pair", async () => {
+    const user = userEvent.setup();
+    let resolveAssistance:
+      | ((value: Awaited<ReturnType<AssistanceAction>>) => void)
+      | undefined;
+    let capturedRequest: Parameters<AssistanceAction>[0] | undefined;
+    const assistanceAction: AssistanceAction = vi.fn(
+      (request) =>
+        new Promise<Awaited<ReturnType<AssistanceAction>>>((resolve) => {
+          capturedRequest = request;
+          resolveAssistance = resolve;
+        }),
+    );
+    renderForm(undefined, {
+      assistance: enabledAssistance(),
+      assistanceAction,
+    });
+    await screen.findByText(messages.timezone.detected);
+    await user.click(
+      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    );
+    await user.click(screen.getByRole("button", { name: messages.ai.request }));
+    expect(
+      await screen.findByRole("button", { name: messages.ai.requesting }),
+    ).toBeDisabled();
+
+    await user.type(
+      screen.getByLabelText(messages.fields.deadline),
+      "2026-07-22T09:00",
+    );
+    if (!capturedRequest) throw new Error("Expected an assistance request");
+    resolveAssistance?.({
+      kind: "full",
+      requestId: capturedRequest.requestId,
+      attemptsRemaining: 4,
+      snapshot: {
+        selectedTimezone: capturedRequest.selectedTimezone,
+        fields: capturedRequest.fields,
+      },
+      proposals: {
+        title: "AI 标题",
+        deadline: "2026-07-21T12:30",
+        winnerCount: 2,
+        timezone: "America/New_York",
+      },
+      omissions: {},
+    });
+
+    await screen.findByText(messages.ai.full);
+    expect(screen.getByLabelText(messages.fields.deadline)).toHaveValue(
+      "2026-07-22T09:00",
+    );
+    expect(
+      screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
+    ).toHaveTextContent("UTC+08:00 · 上海");
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue("AI 标题");
+    expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveValue(2);
+  });
+
+  it("times out client-side and suppresses a late response without changing the draft", async () => {
+    const user = userEvent.setup();
+    let resolveAssistance:
+      | ((value: Awaited<ReturnType<AssistanceAction>>) => void)
+      | undefined;
+    let capturedRequest: Parameters<AssistanceAction>[0] | undefined;
+    const assistanceAction: AssistanceAction = vi.fn(
+      (request) =>
+        new Promise<Awaited<ReturnType<AssistanceAction>>>((resolve) => {
+          capturedRequest = request;
+          resolveAssistance = resolve;
+        }),
+    );
+    renderForm(undefined, {
+      assistance: { ...enabledAssistance(), timeoutMs: 20 },
+      assistanceAction,
+    });
+    await screen.findByText(messages.timezone.detected);
+    await user.click(
+      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    );
+    await user.click(screen.getByRole("button", { name: messages.ai.request }));
+
+    expect(await screen.findByText(messages.ai.timeout)).toBeVisible();
+    if (!capturedRequest) throw new Error("Expected an assistance request");
+    resolveAssistance?.({
+      kind: "partial",
+      requestId: capturedRequest.requestId,
+      attemptsRemaining: 4,
+      snapshot: {
+        selectedTimezone: capturedRequest.selectedTimezone,
+        fields: capturedRequest.fields,
+      },
+      proposals: { title: "迟到的标题" },
+      omissions: {
+        deadline: "absent",
+        winnerCount: "absent",
+        timezone: "absent",
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue("");
+    expect(screen.queryByText(messages.ai.provenance)).not.toBeInTheDocument();
+  });
+
+  it("accepts a repeated request after timeout and ignores the superseded first result", async () => {
+    const user = userEvent.setup();
+    let resolveFirst:
+      | ((value: Awaited<ReturnType<AssistanceAction>>) => void)
+      | undefined;
+    const requests: Parameters<AssistanceAction>[0][] = [];
+    const assistanceAction: AssistanceAction = vi.fn((request) => {
+      requests.push(request);
+      if (requests.length === 1) {
+        return new Promise<Awaited<ReturnType<AssistanceAction>>>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve({
+        kind: "partial",
+        requestId: request.requestId,
+        attemptsRemaining: 3,
+        snapshot: {
+          selectedTimezone: request.selectedTimezone,
+          fields: request.fields,
+        },
+        proposals: { title: "第二次结果" },
+        omissions: {
+          deadline: "absent",
+          winnerCount: "absent",
+          timezone: "absent",
+        },
+      } as Awaited<ReturnType<AssistanceAction>>);
+    });
+    renderForm(undefined, {
+      assistance: { ...enabledAssistance(), timeoutMs: 20 },
+      assistanceAction,
+    });
+    await screen.findByText(messages.timezone.detected);
+    await user.click(
+      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    );
+    await user.click(screen.getByRole("button", { name: messages.ai.request }));
+    await screen.findByText(messages.ai.timeout);
+    await user.click(screen.getByRole("button", { name: messages.ai.retry }));
+
+    expect(await screen.findByText(messages.ai.partial)).toBeVisible();
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
+      "第二次结果",
+    );
+    const first = requests[0];
+    if (!first) throw new Error("Expected the first request");
+    resolveFirst?.({
+      kind: "partial",
+      requestId: first.requestId,
+      attemptsRemaining: 4,
+      snapshot: {
+        selectedTimezone: first.selectedTimezone,
+        fields: first.fields,
+      },
+      proposals: { title: "第一次迟到结果" },
+      omissions: {
+        deadline: "absent",
+        winnerCount: "absent",
+        timezone: "absent",
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
+      "第二次结果",
+    );
+    expect(requests.map((request) => request.requestId)).toEqual([1, 2]);
+  });
 });
 
-function renderForm(action: ConfirmationAction = vi.fn()) {
+function renderForm(
+  action: ConfirmationAction | undefined = vi.fn(),
+  options: {
+    assistance?: AssistanceCapability;
+    assistanceAction?: AssistanceAction;
+  } = {},
+) {
   return render(
     <ConfirmationForm
-      action={action}
+      action={action ?? vi.fn()}
+      assistance={options.assistance ?? { state: "not_configured" }}
+      assistanceAction={options.assistanceAction ?? vi.fn()}
+      context={{
+        organizerAcct: "organizer",
+        targetPostUrl: "https://social.example/@organizer/1",
+        visibility: "public",
+      }}
       messages={messages}
-      timezoneSuggestions={["Asia/Shanghai", "UTC"]}
+      timezoneChoices={timezoneChoices}
     />,
   );
+}
+
+function enabledAssistance(): Extract<
+  AssistanceCapability,
+  { state: "enabled" }
+> {
+  return { state: "enabled", remainingAttempts: 5, timeoutMs: 15_000 };
 }
 
 async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
   await user.type(
     screen.getByLabelText(messages.fields.deadline),
-    "2026-07-19T12:00",
+    "2026-07-20T12:30",
   );
-  await user.type(
-    screen.getByLabelText(messages.fields.displayTimezone),
-    "Asia/Shanghai",
+  await user.type(screen.getByLabelText(messages.fields.winnerCount), "1");
+  await user.click(
+    screen.getByRole("radio", {
+      name: new RegExp(messages.fields.favoriteOnly),
+    }),
   );
 }

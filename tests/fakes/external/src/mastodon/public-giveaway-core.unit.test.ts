@@ -298,6 +298,8 @@ describe("deterministic Mastodon creation fake", () => {
         account: { id: string };
         status: {
           id: string;
+          created_at: string;
+          spoiler_text: string;
           visibility: string;
           account: { id: string };
           mentions: { id: string }[];
@@ -314,6 +316,8 @@ describe("deterministic Mastodon creation fake", () => {
         account: { id: mastodonFakeIds.organizerAccount },
         status: {
           id: mastodonFakeIds.targetStatus,
+          created_at: "2026-07-18T08:00:00.000Z",
+          spoiler_text: "奖品详情",
           visibility,
           account: { id: mastodonFakeIds.organizerAccount },
           mentions: [{ id: mastodonFakeIds.botAccount }],

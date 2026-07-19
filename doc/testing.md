@@ -10,9 +10,10 @@ while product behavior remains authoritative in `doc/init/`.
 
 The repository implements Vitest unit/component coverage, PostgreSQL
 integration, protocol fakes, Playwright, accessibility, and isolated Compose
-workflows. The public, favorite-only giveaway path has a production-container
-E2E test; deferred product behavior remains covered only when its implementation
-exists.
+workflows. The same-instance public/unlisted, favorite-only path has
+production-container coverage for manual creation, timezone behavior, optional
+model assistance, and the existing close/draw/publication flow; deferred
+product behavior remains covered only when its implementation exists.
 
 ## Testing Principles
 
@@ -67,6 +68,13 @@ Node unit tests cover framework-neutral and server-side behavior such as domain
 policies, state transitions, validation, deterministic selection, rate limits,
 retry decisions, recovery decisions, normalization, and application services.
 
+Assisted-creation unit coverage owns model configuration classification, the
+closed structured-output schema and prompt boundary, transport controls, safe
+error mapping, semantic proposal filtering, timezone enumeration and strict
+civil-time resolution, source-snapshot normalization, Server Action outcomes,
+and late or out-of-order response rules. Tests assert stable codes and
+allowlisted values rather than raw provider errors or generated text.
+
 All infrastructure dependencies are in-memory at this level. Unit tests do not
 start Docker, PostgreSQL, HTTP servers, WebSocket servers, Next.js, or the Worker
 process. Time and randomness use injected deterministic implementations.
@@ -89,6 +97,13 @@ real persistence.
 Component translation mocks render fully qualified localization keys.
 Component tests therefore express expected copy through stable English keys
 rather than localized Simplified Chinese values.
+
+The creation-form component suite covers blank business fields, explicit
+favorite selection, browser timezone detection and fallback, offset-first
+search and keyboard behavior, exact deadline previews, preserved validation
+input, independent pending regions, disclosure, proposal provenance,
+organizer-edit precedence, repeated and timed-out requests, and the guarantee
+that assistance never confirms the form.
 
 ### Property-Based Tests
 
@@ -131,6 +146,14 @@ domain or application data.
 The migration history creates the core giveaway, authorization, snapshot,
 result, publication, and durable-task records. Integration tests apply it from
 an empty database and verify the repository invariants used by the core path.
+The assisted-creation migration and repository checks additionally verify
+legacy snapshot defaults, complete content-warning/publication snapshots, the
+non-negative attempt constraint, atomic per-link attempt reservation at the
+configured maximum, persistence across reloads, and rejection of missing,
+expired, or used links without consuming an attempt. Multi-connection tests
+submit confirmation concurrently and verify one `created` plus one
+`already_created` result, including recovery after pending authorization state
+has been deleted and a retry payload has changed.
 
 ### Mastodon Transport Integration
 
@@ -149,9 +172,11 @@ The code-pinned Quicknet boundary is covered by Worker unit tests for its full
 endpoint, chain identity, signature verification, and one-shot deployment
 check. The core system flow starts the same production Worker image with the
 explicit `--use-system-test-randomness` argument so it can exercise the
-drand-compatible local fake deterministically. LLM transport remains deferred
-and no fake-only test project is added for behavior without a production
-consumer.
+drand-compatible local fake deterministically. The same external-fakes process
+exposes a local OpenAI-compatible Chat Completions router with deterministic
+complete, partial, empty, malformed, failure, and delay scenarios. It validates
+the production envelope and privacy exclusions, keeps only counters and
+scenario state, and never retains credentials or submitted post text.
 
 ## Compose System Tests
 
@@ -183,9 +208,12 @@ flows.
 
 The system stack uses real PostgreSQL and production application code. The
 test-only external-service process provides deterministic Mastodon HTTP and
-WebSocket scenarios plus drand-compatible randomness. Canonical Mastodon links
+WebSocket scenarios, drand-compatible randomness, and the model-service
+scenarios. Canonical Mastodon links
 use the host-reachable `MASTODON_ORIGIN`; application containers use the optional
-`MASTODON_API_ORIGIN` transport override. Only the Compose test overlay supplies
+`MASTODON_API_ORIGIN` transport override. Only the web container receives the
+isolated model configuration; Worker, PostgreSQL, and browser-facing capability
+data receive no model credential. Only the Compose test overlay supplies
 the Worker's explicit fake-randomness command argument; production Compose has
 no randomness origin or verification setting. Playwright never mocks
 application modules.
@@ -199,10 +227,14 @@ Teardown runs from a finally-style path and handles interruption signals.
 
 Product E2E covers explicitly selected core user flows rather than every
 validation or business-rule scenario. Detailed combinations remain at unit and
-integration levels. The selected path starts with a supported public mention,
-completes OAuth and manual confirmation, verifies active candidate privacy,
-advances only the persisted deadline and close-task schedule, and lets the real
-Worker freeze, draw, publish, and expose the completed public timeline.
+integration levels. The selected flows start with a supported public mention,
+complete OAuth, exercise manual and assisted confirmation, verify retry
+idempotency and active candidate privacy, advance only the persisted deadline
+and close-task schedule, and let the real Worker freeze, draw, publish, and
+expose the completed public timeline. Model scenarios verify successful and
+partial proposals, manual fallback after failure or timeout, durable exhaustion,
+reload persistence, source-field privacy, and no duplicate event or publication
+work.
 
 Browser assertions use semantic locators and verify visible outcomes,
 navigation, authorization, persistence after reload, and asynchronous state
@@ -229,6 +261,31 @@ image baselines, compare pixels, or snapshot DOM trees.
 Set `TEST_SCREENSHOTS=0` to disable screenshots. Explicit checkpoint
 screenshots are retained as Playwright attachments, and all Playwright output
 remains under the Git-ignored artifact directory.
+
+## Opt-In Model Compatibility Evaluation
+
+`npm run evaluate:model --workspace @lucky-mastodon/web` is an explicit hoster
+check, not an ordinary test, coverage input, system-test step, or CI command. It
+contacts the model service selected by the current `LLM_*` environment values,
+so run it only after reviewing the endpoint, model, credential, and hoster
+privacy declaration.
+
+The evaluator loads exactly ten versioned, project-owned synthetic `zh-CN`
+cases and imports the same prompt builder, structured-output schema, compatible
+adapter, and semantic filter used in production. Cases cover full and partial
+facts, content warnings, relative and explicit deadlines, stated timezones,
+prompt injection, absent or ambiguous values, unsupported zones, invalid
+limits, and past deadlines. No production post history or recruited-user data
+is used.
+
+The command reports only the configured model identifier, prompt/schema/fixture
+versions, aggregate accepted-field and omitted-field scores, and failing case
+IDs. It passes when accepted clear supported values score at least 90% and all
+expected absent, ambiguous, unsupported, or invalid values remain omitted. It
+exits nonzero otherwise and never persists or prints prompts, completions,
+tokens, source text, or per-case generated content. This check provides a
+repeatable compatibility gate for one hoster-selected model and production
+prompt combination; it is not monitoring or a claim about all real-world posts.
 
 ## Mock and Fake Boundaries
 
@@ -301,6 +358,9 @@ Test location follows code ownership:
 - Test-only external services live under repository-level test fakes. A fake
   with runtime dependencies owns them in its private workspace and participates
   in the standard workspace typecheck and Vitest project discovery.
+- Versioned synthetic model-evaluation inputs live under
+  `tests/fixtures/`; the web-owned evaluator consumes them without turning them
+  into runtime package exports.
 
 Workspace-specific fixtures and helpers remain with their owning workspace.
 Repository-level support is limited to cross-application and deployment
@@ -334,6 +394,8 @@ npm run test:browser:install
 npm run test:system         # Isolated Compose, Playwright, and lifecycle gate
 npm run test:static         # Check-only repository verification
 npm run test:all            # Static, coverage, then system verification
+npm run evaluate:model --workspace @lucky-mastodon/web
+                            # Explicit live configured-model check; not CI
 ```
 
 GitHub Actions configuration remains deferred. The future workflow must invoke

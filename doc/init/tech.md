@@ -2,9 +2,11 @@
 
 ## Document Purpose
 
-This document records the MVP system boundaries, primary components, runtime model, and technical decisions. It is the foundation for a subsequent `speckit plan`.
-It intentionally does not define the database schema, API contracts, task payloads, encryption algorithms, or giveaway selection implementation details. See
-[prd.md](prd.md) for product goals and [spec.md](spec.md) for functional behavior.
+This document records the MVP system boundaries, primary components, runtime
+model, and implemented technical decisions. It describes durable ownership and
+transactional invariants without replacing migrations or feature-specific API
+contracts. See [prd.md](prd.md) for product goals and [spec.md](spec.md) for
+functional behavior.
 
 ## Technical Goals and Constraints
 
@@ -15,7 +17,10 @@ It intentionally does not define the database schema, API contracts, task payloa
 - Maintain Next.js, the Worker, and shared packages in one workspace-based repository with one lockfile, one application version, and one release lifecycle.
 - Build separate purpose-specific `web` and `worker` images from the same commit and application version, and deploy them only as one matched Compose release.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
-- Bind the Bot account to one Mastodon instance while supporting organizers from remote Mastodon instances. Each deployment supports exactly one Bot and one Worker, and the MVP does not connect separate Lucky Mastodon deployments.
+- Bind the Bot account to one Mastodon instance. The implemented creation path
+  supports same-instance organizers of public and unlisted posts; private and
+  remote-organizer paths remain deferred. Each deployment supports exactly one
+  Bot and one Worker, and does not connect separate Lucky Mastodon deployments.
 - Keep domain logic separate from the Mastodon API adapter to preserve a boundary for future Fediverse platform integrations.
 - Define Simplified Chinese (`zh-CN`) as the predefined and default MVP locale. All user-facing frontend and Bot messages must be resolved from localization catalogs or
   equivalent resources and must never be hard-coded in application logic.
@@ -135,7 +140,7 @@ Browser
        -> PostgreSQL
        -> Mastodon REST API
        -> drand
-       -> LLM service (only when explicitly requested to parse a form)
+       -> OpenAI-compatible model service (only after explicit disclosure and request)
 
 Worker
   -> Masto.js -> Mastodon Streaming API notification WebSocket
@@ -165,6 +170,30 @@ Next.js uses the App Router and the default Node.js runtime:
 The Next.js request process does not own the persistent Mastodon connection or advance event work in the background. A persistent connection cannot depend on the
 lifecycle of an HTTP request, and background tasks cannot depend on a Server Action, Route Handler, or in-process fire-and-forget work.
 
+#### Assisted Creation Boundary
+
+The web app owns assisted creation because it is a bounded organizer-requested
+form operation. It parses the optional `LLM_*` environment contract once at a
+server-only boundary, exposes only capability state, remaining attempts, and
+timeout to the authorized page, and keeps endpoint, model, and
+`LLM_API_TOKEN` out of the browser. Missing or invalid model configuration
+disables assistance without affecting manual creation, startup, or liveness.
+
+The adapter uses AI SDK Core and `@ai-sdk/openai-compatible` for one
+non-streaming Chat Completions request with a project-owned closed JSON Schema.
+Retries, redirects, telemetry, tools, streaming, and media inputs are disabled.
+Only the stored content-warning and visible-body snapshots, normalized to two
+delimited plain-text fields, enter the prompt. The publication instant and
+selected timezone remain local semantic context and are never sent to the
+model. Provider output is treated as untrusted and passes project-owned schema,
+allowlist, civil-time, and giveaway validation before becoming a proposal.
+
+The confirmation form owns transient draft revisions and provenance. It merges
+only into unchanged non-organizer fields, treats timezone and deadline as an
+atomic pair where required, ignores superseded or late responses, and never
+lets assistance submit the event. Prompts, completions, drafts, provenance, and
+provider error objects are not persisted.
+
 ### Component Usage Guidelines
 
 - Use Server Components by default for route composition and server-side reads.
@@ -186,6 +215,9 @@ The Worker is responsible for:
 - Persisting inbound notifications and creating subsequent domain tasks.
 - Claiming due tasks and advancing event lifecycles, candidate freezing, randomness-source waiting, and result notifications.
 - Performing retries, mutual exclusion, lease renewal, and failure recording.
+- Normalizing and persisting the target post's visible body, content warning,
+  and publication instant during mention ingestion so later web assistance
+  reads an immutable, server-owned source snapshot rather than browser input.
 
 At startup, the Worker acquires one deployment-wide, session-scoped PostgreSQL advisory lock through a dedicated connection and retains it for its lifetime. If the lock is
 already held, the additional Worker exits without opening a Mastodon connection or claiming tasks. If the dedicated connection is lost, the Worker shuts down rather than
@@ -294,7 +326,7 @@ private mentions are set to `accept`. Neither `filter` nor catch-up reads may be
 
 ### Other Mastodon API Access
 
-The persistent connection replaces only periodic polling for Bot mention notifications. After an event closes, favorites, boosts, block lists, and target-post reads still
+The persistent connection replaces only periodic polling for Bot mention notifications. After an event closes, favorites, block lists, and target-post reads still
 use paginated Mastodon REST API requests. Publishing posts, OAuth, and token revocation also continue to use their corresponding REST endpoints. A unified Mastodon adapter
 executes these requests with timeouts, rate limiting, retries, and idempotency protection.
 
@@ -324,6 +356,27 @@ task state. The task table is the source of truth for work and supports at least
 - Success, retryable failure, and terminal failure states.
 - The minimum necessary error summary and a manual retry entry point.
 
+Assisted creation adds an immutable content-warning snapshot and publication
+instant to the target post and a non-negative assistance-attempt count to the
+creation link. The additive migration gives legacy content warnings an empty
+string and permits a missing publication instant; those legacy rows remain
+manually creatable, while publication-relative model deadline proposals are
+discarded when their source instant is unavailable. Prompts and completions are
+never database fields.
+
+Attempt reservation is one conditional PostgreSQL update against a valid,
+unused, unexpired link and the configured maximum. It occurs immediately before
+model transport, so concurrent requests cannot exceed the limit and consumed
+attempts survive reloads and failures. Empty normalized source content and
+over-limit requests do not contact the provider.
+
+Confirmation locks the creation-link row even when it is already used. The
+first valid submission creates the event and event authorization, consumes the
+link, and inserts the close and publication tasks in one transaction. A
+concurrent or recovered submission returns the event already associated with
+that link and creates no new credential, event, or task; target-post and task
+uniqueness remain defense-in-depth constraints.
+
 The task executor uses transactions and row locks to claim tasks safely. After a process crash, the restarted Worker can reclaim a task whose lease has expired.
 PostgreSQL `LISTEN/NOTIFY` may provide a low-latency wake-up signal for new tasks, but it does not replace the durable task table. The Worker must also scan due tasks
 periodically to recover from lost transient notifications.
@@ -342,8 +395,8 @@ If the pass cannot complete within its retry policy, the event enters freeze fai
 
 The Worker advances events based on `run_at` in the task table and does not depend on an external platform Cron:
 
-- Creating or editing an event writes a closing task. Changing the closing time updates or replaces the previous task using a stable idempotency key.
-- If the current deadline is at least 24 hours away, creation or editing schedules one authorization-health task for 24 hours before that deadline. If less than 24 hours remains, it removes any pending health task and relies on authorization validation during freezing.
+- Creating an event writes its stable closing task.
+- If the current deadline is at least 24 hours away, creation schedules one authorization-health task for 24 hours before that deadline. If less than 24 hours remains, it relies on authorization validation during freezing.
 - After an event closes, tasks perform one resumable, paginated collection pass over interactions and block information and build a candidate snapshot from its persisted observations.
 - After freezing the candidate snapshot, the system writes the corresponding snapshot material for every candidate-count outcome.
 - If the candidate count exceeds the requested winner count, the system locks a future drand round and waits for its value. Otherwise, it records that randomness was unnecessary and determines the zero-winner or everyone-wins result directly.
@@ -360,16 +413,17 @@ Application login state and event authorization are separate:
 - Ordinary login identifies the organizer and grants access to management pages through a server-side session and secure cookies.
 - Creating an event obtains separate Mastodon authorization bound by the application to that event; it is not shared with the organizer's other events and does not become a browser-held login credential.
 - Next.js performs authentication, authorization checks, and privileged Mastodon calls on the server.
-- After event cancellation, completed drawing, or freeze failure, revoke and delete that event authorization.
+- After completed drawing or freeze failure, revoke and delete that event authorization.
 
 The pre-freeze authorization-health task performs one check 24 hours before the deadline when scheduled. An invalid credential causes one localized direct reauthorization
 notification containing an event-bound, one-time link. Successful reauthorization replaces the encrypted credential for that event. Freezing independently validates the
 credential again and follows normal freeze-failure handling if it is invalid. The specific Mastodon request used for the health check and its request-level retry behavior
 are deferred to implementation planning.
 
-Remote-instance organizers are part of the MVP capability contract. The exact mechanisms for discovering and validating an organizer's home instance, establishing OAuth
-client credentials there, mapping the federated target post to its authoritative representation, and handling instance compatibility are deferred to implementation planning.
-Those deferred mechanisms must preserve the same authorization, token-isolation, and failure-handling boundaries defined here.
+Remote-instance organizers remain deferred. Their future implementation must
+preserve the authorization, token-isolation, and failure-handling boundaries
+defined here; the current classifier routes them to localized unsupported
+feedback before creation.
 
 The browser must not connect directly to PostgreSQL or receive database passwords, privileged Mastodon tokens, OAuth client secrets, session-signing keys, or internal task
 credentials. Public detail data and organizer management data must pass through separate application authorization boundaries.
@@ -387,22 +441,29 @@ to the subsequent technical plan.
 | Mastodon Streaming API | Real-time Bot notification entry point | Connect through Masto.js; supervise connection health and perform disconnect recovery; expose authentication or compatibility failures. |
 | Mastodon REST API | OAuth, disconnect recovery, interaction snapshots, block reads, and post publishing | Retry safely; persistent failure marks the event as failed rather than guessing a result. |
 | drand Quicknet | Public randomness and verification material | Pin the complete Quicknet endpoint, chain hash, and public key in code; verify metadata and beacons; do not change the frozen candidate list when retrieval fails. |
-| LLM service | User-requested form prefill | Send only the target post body; failure does not prevent manual creation or the drawing. |
+| OpenAI-compatible model service | User-requested form proposals | Require a hoster-declared zero-retention/no-training policy, send only normalized content warning and visible body, bound and classify failures, and preserve manual creation. |
+
+The isolated system-test external-fake process owns a compatible model router
+alongside its Mastodon and randomness fakes. Tests select deterministic complete,
+partial, empty, malformed, authorization, quota, server-failure, and delayed
+responses through test-only control routes. The fake validates the production
+request envelope and privacy exclusions, retains only counters and scenario
+state, and never retains the authorization header or submitted post text.
 
 ## Technical Constraints for Verifiable Drawings
 
 A public event must store enough immutable snapshot material for public inspection and independent recomputation of the selection result. When the candidate count exceeds the requested winner count, it must lock a future randomness round only after completing the candidate snapshot. When no random selection is required, it must instead record that the result was determined without drand.
 Random selection follows versioned, deterministic, public rules so that the same candidate snapshot and the same drand value produce the same result. The candidate list and digest make the selected input transparent and stable, but they do not independently attest that Mastodon returned a complete interaction set or that the organizer's private block data was applied correctly. Candidate-list construction is an explicit trust boundary of the deployment.
 
-A private event must still retain enough internal evidence for the organizer to inspect the result, but it does not expose the candidate list or random verification
-material publicly.
-
 ## Reliability and Observability
 
 - Require idempotency for every external write and task execution to prevent retries from publishing duplicate posts or creating duplicate events.
+- Treat the creation link and target post as the confirmation idempotency
+  boundary; a lost-response retry returns the stored event rather than requiring
+  the deleted pending OAuth grant or reconstructing authorization.
 - Protect event advancement with mutual exclusion so the same event cannot be frozen or drawn concurrently.
-- Expose liveness and readiness states for `web` and `worker`. The Worker must not report ready while the persistent connection is disconnected, recovery has a backlog, or
-  task leases are stalled.
+- Expose cheap, dependency-free liveness states for `web` and `worker`.
+  Readiness and business-health contracts remain deferred.
 - Record state transitions, connection lifecycles, recovery ranges, external request failures, retries, and administrator alert events, but do not record credentials or
   unnecessary complete candidate payloads.
 - Enforce the initiating-account and Bot-wide outbound publication limits at the Mastodon request boundary, and enforce the candidate-count limit during freezing.
@@ -414,17 +475,15 @@ material publicly.
 
 - On the target Mastodon instance, validate OAuth scopes, OAuth application setup, streaming origin discovery, the Masto.js notification-only WebSocket,
   subprotocol authentication, ping/pong, notification catch-up pagination, block reads, and reply behavior under every visibility level.
-- Validate event creation and identity verification for an organizer hosted on a remote Mastodon instance, including a clear failure when the remote instance is unavailable or incompatible.
-- Use a test account that the Bot does not follow and, preferably, that does not follow the Bot. Publish a `private` target post that directly mentions the Bot and verify
-  that it enters the system through the persistent connection and completes the B/C/D notification chain.
 - Deliberately disconnect the network, restart the Worker, and publish multiple mentions during the disconnect window. Confirm that REST catch-up neither loses nor
   processes events twice.
 - Simulate a half-open connection with no pong, exhausted Masto.js retries, authentication failure, consecutive `5xx` responses, rate limiting, and streaming origin changes.
   Verify client reconstruction, supervision, backoff, and alerting.
 - Confirm that a second Worker cannot acquire the deployment-wide advisory lock and exits before consuming the stream or claiming tasks. Validate task-lease recovery and
   idempotency after Worker restarts, duplicate notifications, duplicate tasks, external API timeouts, and post-publication failures.
-- Run authorization tests against public detail and management endpoints. Confirm that the frontend and application APIs cannot read private events, authorization
-  material, or internal task information without permission.
+- Run authorization tests against creation and public-detail endpoints. Confirm
+  that the frontend and application APIs cannot read authorization material or
+  internal task information without permission.
 - Confirm that the drand input, candidate snapshot digest, and selection rules allow an independent recomputation.
 - Perform the baseline Docker Compose deployment from a blank machine, then complete migration, health-check, backup, and recovery exercises.
 
@@ -439,5 +498,9 @@ material publicly.
 - Worker bootstrapping and internal concurrency implementation, pinned Masto.js version, client adapter, WebSocket health-supervision mechanics, singleton advisory-lock key,
   and task-claiming SQL implementation. The single long-running Worker process and its ownership boundaries defined above are not deferred.
 - Specific selection algorithm, candidate ordering rules, and verification page implementation.
-- LLM provider, model, quotas, content retention, and failure-degradation policy.
+- Provider-native model protocols and project-enforced verification of an
+  external service's retention or training policy. The implemented adapter is
+  provider-neutral within the OpenAI-compatible Chat Completions and structured-
+  output contract; the hoster chooses the endpoint and model and declares the
+  required privacy policy.
 - Additional locale support, translation-management automation, the complete localization build and release pipeline, monitoring services, and administrator alert channels.

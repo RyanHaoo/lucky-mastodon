@@ -5,6 +5,8 @@ import { createHealthRouter } from "./health/router.js";
 import { createMastodonRouter } from "./mastodon/router.js";
 import { MastodonScenarioStore } from "./mastodon/scenario-store.js";
 import { createMastodonStreamingServer } from "./mastodon/streaming.js";
+import { createModelRouter } from "./model/router.js";
+import { ModelScenarioStore } from "./model/scenario-store.js";
 import { createRandomnessRouter } from "./randomness/router.js";
 import { RandomnessScenarioStore } from "./randomness/scenario-store.js";
 import { createExternalFakeServer } from "./server.js";
@@ -12,11 +14,13 @@ import { createExternalFakeServer } from "./server.js";
 const config = parseExternalFakeConfig(process.env);
 
 const mastodonStore = new MastodonScenarioStore();
+const modelStore = new ModelScenarioStore();
 const randomnessStore = new RandomnessScenarioStore();
 const app = createExternalFakeApp({
   routers: [
     createHealthRouter(),
     createMastodonRouter(mastodonStore),
+    createModelRouter(modelStore),
     createRandomnessRouter(randomnessStore),
   ],
 });

@@ -113,6 +113,13 @@ export const targetPosts = pgTable(
       .notNull()
       .references(() => accounts.accountId),
     contentSnapshot: text("content_snapshot").notNull(),
+    contentWarningSnapshot: text("content_warning_snapshot")
+      .default("")
+      .notNull(),
+    publishedAt: timestamp("published_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     observedAt: timestamp("observed_at", {
       mode: "date",
       withTimezone: true,
@@ -170,10 +177,19 @@ export const creationLinks = pgTable(
       withTimezone: true,
     }).notNull(),
     usedAt: timestamp("used_at", { mode: "date", withTimezone: true }),
+    aiAssistanceAttemptCount: integer("ai_assistance_attempt_count")
+      .default(0)
+      .notNull(),
     deliveryPublicationId: uuid("delivery_publication_id"),
     createdAt: timestamps.createdAt,
   },
-  (table) => [index("creation_links_target_idx").on(table.targetPostId)],
+  (table) => [
+    check(
+      "creation_links_ai_assistance_attempt_count_check",
+      sql`${table.aiAssistanceAttemptCount} >= 0`,
+    ),
+    index("creation_links_target_idx").on(table.targetPostId),
+  ],
 );
 
 export const webSessions = pgTable(

@@ -9,7 +9,8 @@ import { ConfirmationForm } from "@/components/public-giveaway/confirmation-form
 import { Button } from "@/components/ui/button";
 import { routing } from "@/i18n/routing";
 import { getPublicGiveawayWebRuntime } from "@/lib/public-giveaway-runtime";
-import { confirmPublicGiveaway } from "./actions";
+import { buildTimezoneChoices } from "@/lib/timezones";
+import { confirmPublicGiveaway, requestGiveawayAssistance } from "./actions";
 import {
   loadCreationFlow,
   type OAuthFailureCode,
@@ -116,21 +117,51 @@ export default async function CreatePage({
   }
 
   const action = confirmPublicGiveaway.bind(null, token, typedLocale);
+  const assistanceAction = requestGiveawayAssistance.bind(null, token);
+  const assistance = flow.creationLinkUsed
+    ? { state: "unavailable" as const }
+    : webRuntime.modelAssistance.state === "enabled"
+      ? {
+          state: "enabled" as const,
+          remainingAttempts: Math.max(
+            0,
+            webRuntime.modelAssistance.maxRequestsPerCreationLink -
+              flow.aiAssistanceAttemptCount,
+          ),
+          timeoutMs: webRuntime.modelAssistance.timeoutMs,
+        }
+      : { state: webRuntime.modelAssistance.state };
   return (
-    <CreateShell>
+    <CreateShell wide>
       <ConfirmationForm
         action={action}
+        assistance={assistance}
+        assistanceAction={assistanceAction}
+        context={{
+          organizerAcct: flow.organizer.acct,
+          targetPostUrl: flow.targetPost.url,
+          visibility:
+            flow.targetPost.visibility === "unlisted" ? "unlisted" : "public",
+        }}
         messages={messages.confirmation}
-        timezoneSuggestions={getTimezoneSuggestions()}
+        timezoneChoices={buildTimezoneChoices()}
       />
     </CreateShell>
   );
 }
 
-function CreateShell({ children }: { children: React.ReactNode }) {
+function CreateShell({
+  children,
+  wide = false,
+}: {
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
   return (
     <main className="flex flex-1 justify-center px-5 py-10 sm:py-16">
-      <section className="w-full max-w-xl">{children}</section>
+      <section className={wide ? "w-full max-w-3xl" : "w-full max-w-xl"}>
+        {children}
+      </section>
     </main>
   );
 }
@@ -149,11 +180,4 @@ function isOAuthFailureCode(
   value: string | undefined,
 ): value is OAuthFailureCode {
   return value !== undefined && value in oauthFailureKeys;
-}
-
-function getTimezoneSuggestions(): string[] {
-  if (typeof Intl.supportedValuesOf === "function") {
-    return Intl.supportedValuesOf("timeZone");
-  }
-  return ["Asia/Shanghai", "UTC"];
 }

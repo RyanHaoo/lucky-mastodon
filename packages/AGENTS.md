@@ -6,10 +6,10 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
 
 | Package | Owns | Must not own |
 | --- | --- | --- |
-| `domain` | Framework-neutral entities, value objects, policies, state transitions, contracts, and stable result or error codes | HTTP, React, Next.js, Express, PostgreSQL access, Mastodon transport, or translated copy |
-| `db` | PostgreSQL schema and migrations, repositories, persistence mappings, leases, locks, and durable task storage | UI, HTTP routes, Mastodon streaming, or product policy that can remain persistence-neutral |
-| `i18n` | Framework-neutral locale definitions, catalog access, and shared message types | `next-intl`, React, Next.js routing, or application rendering |
-| `mastodon` | Genuinely shared Mastodon contracts, normalization, REST adapter behavior, and external error classification | Worker streaming lifecycle, recovery loops, web OAuth/session behavior, or domain policy |
+| `domain` | Framework-neutral entities, value objects, policies, state transitions, contracts, and stable result or error codes | HTTP, React, Next.js, Express, PostgreSQL access, Mastodon transport, provider/model output, prompts, or translated copy |
+| `db` | PostgreSQL schema and migrations, repositories, persistence mappings, source snapshots, atomic per-link counters, confirmation transactions, leases, locks, and durable task storage | UI, HTTP routes, Mastodon streaming, model transport, transient drafts/provenance, or product policy that can remain persistence-neutral |
+| `i18n` | Framework-neutral locale definitions, catalog access, shared message types, and licensed CLDR-derived timezone label resources | `next-intl`, React, Next.js routing, application rendering, timezone offset calculation, or civil-time validation |
+| `mastodon` | Genuinely shared Mastodon contracts, status/account normalization including source content-warning/publication fields, REST adapter behavior, and external error classification | Worker streaming lifecycle, recovery loops, web OAuth/session behavior, model prompts/transport, or domain policy |
 
 ## Package Rules
 
@@ -22,6 +22,23 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
 - Public database read models may expose application-neutral view contracts,
   but they must project only persisted public data and enforce redaction before
   app rendering.
+- Keep creation-link attempt reservation and confirmation recovery atomic in
+  `packages/db`. Reservation is a conditional update against a valid unused
+  link; confirmation locks used or unused links and returns the associated
+  event on recovery without replacing credentials or inserting duplicate tasks.
+- Persist only the permitted target-post source snapshots and durable attempt
+  count. Model prompts, completions, draft values, field provenance, browser
+  timezone state, timeout state, and raw provider errors must not enter package
+  contracts or database records.
+- `packages/mastodon` may expose normalized content warning, visible body, and
+  publication instant because Worker and web persistence consume that shared
+  status boundary. It must not interpret giveaway prose or depend on any model
+  SDK.
+- CLDR-derived exemplar-city data belongs to `packages/i18n` with its pinned
+  source/version, deterministic fallback, extraction procedure, Unicode-3.0
+  attribution, and third-party notice maintained together. Offset calculation,
+  zone enumeration, search ordering, and strict deadline resolution remain
+  web-owned runtime behavior.
 - Add package dependencies to the package that imports them, not to an unrelated workspace.
 
 Run an individual package check from the repository root, for example:

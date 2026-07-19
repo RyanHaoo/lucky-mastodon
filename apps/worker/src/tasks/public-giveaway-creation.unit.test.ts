@@ -6,6 +6,7 @@ import {
   createPublishCreationLinkHandler,
   createPublishEventNotificationHandler,
   type PublicGiveawayCreationRepository,
+  TaskHandlerError,
 } from "./public-giveaway-creation.js";
 
 const now = new Date("2026-07-18T04:00:00.000Z");
@@ -64,7 +65,9 @@ describe("process_mention_notification", () => {
           uri: "https://mastodon.example/users/ryan/statuses/1",
           url: "https://mastodon.example/@ryan/1",
           visibility: "public",
+          contentWarning: "Prize details",
           content: "@lucky draw",
+          publishedAt: new Date("2026-07-18T03:55:00.000Z"),
           author: {
             mastodonAccountId: "organizer-external-1",
             username: "ryan",
@@ -94,6 +97,17 @@ describe("process_mention_notification", () => {
 
     await handler({ notificationId: "notification-1" });
 
+    expect(repository.upsertTargetPost).toHaveBeenCalledWith({
+      instanceOrigin: "https://mastodon.example",
+      mastodonStatusId: "status-1",
+      url: "https://mastodon.example/@ryan/1",
+      visibility: "public",
+      authorAccountId: "organizer-1",
+      contentSnapshot: "@lucky draw",
+      contentWarningSnapshot: "Prize details",
+      publishedAt: new Date("2026-07-18T03:55:00.000Z"),
+      observedAt: now,
+    });
     expect(repository.createCreationLink).toHaveBeenCalledWith({
       targetPostId: "target-1",
       organizerAccountId: "organizer-1",
@@ -118,6 +132,63 @@ describe("process_mention_notification", () => {
     expect(
       JSON.stringify(vi.mocked(repository.enqueueTask).mock.calls),
     ).not.toContain("plaintext-token");
+  });
+
+  it("rejects an invalid normalized publication timestamp before persistence", async () => {
+    const repository = createRepository();
+    const handler = createProcessMentionNotificationHandler({
+      repository,
+      botAccountId: "bot-1",
+      instanceOrigin: "https://mastodon.example",
+      clock: () => now,
+      loadNotification: vi.fn().mockResolvedValue({
+        notificationId: "notification-invalid-publication",
+        notificationType: "mention",
+        account: {
+          mastodonAccountId: "organizer-external-1",
+          username: "ryan",
+          acct: "ryan",
+          displayName: "Ryan",
+          url: "https://mastodon.example/@ryan",
+          instanceOrigin: "https://mastodon.example",
+        },
+        status: {
+          mastodonStatusId: "status-invalid-publication",
+          uri: null,
+          url: "https://mastodon.example/@ryan/invalid",
+          visibility: "public",
+          contentWarning: "",
+          content: "@lucky draw",
+          publishedAt: new Date(Number.NaN),
+          author: {
+            mastodonAccountId: "organizer-external-1",
+            username: "ryan",
+            acct: "ryan",
+            displayName: "Ryan",
+            url: "https://mastodon.example/@ryan",
+            instanceOrigin: "https://mastodon.example",
+          },
+          mentions: [
+            {
+              mastodonAccountId: "bot-1",
+              username: "lucky",
+              acct: "lucky",
+              url: "https://mastodon.example/@lucky",
+              instanceOrigin: "https://mastodon.example",
+            },
+          ],
+        },
+      }),
+      createCreationSecret: vi.fn(),
+    });
+
+    await expect(
+      handler({ notificationId: "notification-invalid-publication" }),
+    ).rejects.toEqual(
+      new TaskHandlerError("target_status_publication_time_invalid"),
+    );
+    expect(repository.upsertAccount).not.toHaveBeenCalled();
+    expect(repository.upsertTargetPost).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -184,9 +184,11 @@ function toMentionNotificationDto(
     status: notification.status
       ? {
           id: notification.status.id,
+          created_at: notification.status.createdAt,
           uri: notification.status.uri,
           url: notification.status.url,
           visibility: notification.status.visibility,
+          spoiler_text: notification.status.spoilerText,
           content: notification.status.content,
           account: toAccountDto(notification.status.account),
           mentions: notification.status.mentions.map((mention) => ({
@@ -203,9 +205,11 @@ function toMentionNotificationDto(
 function toStatusDto(status: mastodon.v1.Status) {
   return {
     id: status.id,
+    created_at: status.createdAt,
     uri: status.uri,
     url: status.url,
     visibility: status.visibility,
+    spoiler_text: status.spoilerText,
     content: status.content,
     account: toAccountDto(status.account),
     mentions: status.mentions.map((mention) => ({

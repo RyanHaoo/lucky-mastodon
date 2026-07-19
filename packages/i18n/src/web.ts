@@ -2,6 +2,11 @@ import commonZhCN from "../messages/zh-CN/common.json";
 import webZhCN from "../messages/zh-CN/web.json";
 import type { Locale } from "./index";
 
+export {
+  getZhCnTimezoneExemplarCity,
+  zhCnTimezoneExemplarCities,
+} from "./timezones/zh-CN-exemplar-cities";
+
 const catalogs = {
   "zh-CN": {
     ...commonZhCN,

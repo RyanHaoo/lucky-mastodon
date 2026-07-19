@@ -323,7 +323,7 @@ export class MastodonScenarioStore {
       in_reply_to_id: null,
       in_reply_to_account_id: null,
       sensitive: false,
-      spoiler_text: "",
+      spoiler_text: "奖品详情",
       visibility,
       language: "en",
       uri: `${normalizedOrigin}/users/${author.username}/statuses/${mastodonFakeIds.targetStatus}`,
