@@ -5,13 +5,11 @@ import type {
 import parse from "html-react-parser";
 import {
   Ban,
-  CheckCircle2,
+  Check,
   ChevronDown,
   CircleAlert,
   Clock3,
   ExternalLink,
-  Snowflake,
-  Sparkles,
 } from "lucide-react";
 import sanitizeHtml from "sanitize-html";
 
@@ -120,13 +118,10 @@ export function PublicGiveawayDetails({
       </header>
 
       <div className="mx-auto w-full max-w-5xl px-5 py-8 sm:px-8 sm:py-12">
-        <div className="border-b pb-6">
+        <div className="pb-6">
           <h1 className="text-3xl font-semibold leading-tight sm:text-4xl">
             {pageTitle}
           </h1>
-          <p className="mt-3 max-w-2xl leading-7 text-muted-foreground">
-            {messages.timelineDescription}
-          </p>
         </div>
 
         <ol className="relative ml-4 border-l border-emerald-600/50 sm:ml-5">
@@ -135,8 +130,10 @@ export function PublicGiveawayDetails({
               className="relative pl-8 sm:pl-11"
               key={`${entry.kind}-${entry.occurredAt.toISOString()}-${index}`}
             >
-              <span className="absolute -left-4 top-6 flex size-8 items-center justify-center rounded-full border border-emerald-600 bg-background text-xs font-semibold text-emerald-700 sm:-left-5 sm:size-10">
-                {index + 1}
+              <span
+                className={`absolute -left-4 top-6 flex size-8 items-center justify-center rounded-full border bg-background sm:-left-5 sm:size-10 ${stageMarkerClassName(entry.kind)}`}
+              >
+                <StageIcon kind={entry.kind} />
               </span>
               <TimelineDisclosure
                 entry={entry}
@@ -163,23 +160,20 @@ function TimelineDisclosure({
   const title = messages.stages[stageMessageKeys[entry.kind]];
 
   return (
-    <details className="group border-b py-5" open>
-      <summary className="flex cursor-pointer list-none flex-col items-start justify-between gap-2 rounded-sm focus-visible:outline-2 sm:flex-row sm:gap-3 [&::-webkit-details-marker]:hidden">
-        <span className="flex min-w-0 items-center gap-3">
-          <StageIcon kind={entry.kind} />
-          <span className="font-semibold leading-6">{title}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2 pl-8 text-xs text-muted-foreground sm:pl-0 sm:text-sm">
+    <details className="group border-b py-5">
+      <summary className="relative flex cursor-pointer list-none flex-col items-start gap-1 rounded-sm pr-8 focus-visible:outline-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 font-semibold leading-6">{title}</span>
+        <span className="shrink-0 text-xs text-muted-foreground sm:text-sm">
           <time dateTime={entry.occurredAt.toISOString()}>
             {formatDate(entry.occurredAt)}
           </time>
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 transition-transform group-open:rotate-180"
-          />
         </span>
+        <ChevronDown
+          aria-hidden="true"
+          className="absolute right-0 top-1/2 size-4 -translate-y-1/2 transition-transform group-open:rotate-180"
+        />
       </summary>
-      <div className="pt-5 text-sm leading-6 sm:pl-9">
+      <div className="pt-5 text-sm leading-6">
         <StageContent
           entry={entry}
           formatDate={formatDate}
@@ -191,46 +185,31 @@ function TimelineDisclosure({
 }
 
 function StageIcon({ kind }: { kind: PublicGiveawayTimelineEntry["kind"] }) {
-  const className = "size-5 shrink-0";
+  const className = "size-4 shrink-0 sm:size-5";
   switch (kind) {
     case "failed":
-      return (
-        <CircleAlert
-          aria-hidden="true"
-          className={`${className} text-destructive`}
-        />
-      );
+      return <CircleAlert aria-hidden="true" className={className} />;
     case "canceled":
-      return (
-        <Ban
-          aria-hidden="true"
-          className={`${className} text-muted-foreground`}
-        />
-      );
+      return <Ban aria-hidden="true" className={className} />;
     case "ongoing":
     case "drawing":
-      return (
-        <Clock3 aria-hidden="true" className={`${className} text-amber-600`} />
-      );
-    case "frozen":
-      return (
-        <Snowflake aria-hidden="true" className={`${className} text-sky-600`} />
-      );
-    case "result":
-      return (
-        <Sparkles
-          aria-hidden="true"
-          className={`${className} text-amber-600`}
-        />
-      );
+      return <Clock3 aria-hidden="true" className={className} />;
     default:
-      return (
-        <CheckCircle2
-          aria-hidden="true"
-          className={`${className} text-emerald-700`}
-        />
-      );
+      return <Check aria-hidden="true" className={className} />;
   }
+}
+
+function stageMarkerClassName(
+  kind: PublicGiveawayTimelineEntry["kind"],
+): string {
+  if (kind === "failed") return "border-destructive text-destructive";
+  if (kind === "canceled") {
+    return "border-muted-foreground/60 text-muted-foreground";
+  }
+  if (kind === "ongoing" || kind === "drawing") {
+    return "border-amber-600 text-amber-600";
+  }
+  return "border-emerald-600 text-emerald-700";
 }
 
 function StageContent({
@@ -245,8 +224,16 @@ function StageContent({
   switch (entry.kind) {
     case "event-start":
       return (
-        <div className="space-y-5">
-          <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <section className="border-b pb-4">
+            <h3 className="font-medium text-muted-foreground">
+              {messages.fields.targetSnapshot}
+            </h3>
+            <div className="mt-2 space-y-2 break-words [&_a]:text-sky-700 [&_a]:underline [&_a]:underline-offset-4 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
+              {parse(sanitizeTargetSnapshot(entry.targetPostContentHtml))}
+            </div>
+          </section>
+          <DetailsGrid>
             <DataRow label={messages.fields.title} value={entry.title} />
             <DataRow
               label={messages.fields.targetAuthor}
@@ -284,18 +271,12 @@ function StageContent({
               label={messages.fields.visibility}
               value={messages.values[entry.visibility]}
             />
-          </dl>
-          <section className="border-t pt-4">
-            <h3 className="font-medium">{messages.fields.targetSnapshot}</h3>
-            <div className="mt-2 space-y-2 break-words text-muted-foreground [&_a]:underline [&_a]:underline-offset-4 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
-              {parse(sanitizeTargetSnapshot(entry.targetPostContentHtml))}
-            </div>
-          </section>
+          </DetailsGrid>
         </div>
       );
     case "event-update":
       return (
-        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
+        <DetailsGrid>
           <DataRow
             label={messages.fields.targetAuthor}
             value={`@${entry.actorAcct}`}
@@ -307,7 +288,7 @@ function StageContent({
               value={`${change.previousValue ?? "-"} → ${change.value ?? "-"}`}
             />
           ))}
-        </dl>
+        </DetailsGrid>
       );
     case "ongoing":
       return (
@@ -317,18 +298,18 @@ function StageContent({
       return (
         <div className="space-y-3">
           <p className="text-muted-foreground">{messages.drawingDescription}</p>
-          <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
+          <DetailsGrid>
             <DataRow
               label={messages.fields.freezeStartedAt}
               value={formatDate(entry.collectionStartedAt)}
             />
-          </dl>
+          </DetailsGrid>
         </div>
       );
     case "frozen":
       return (
         <div className="space-y-4">
-          <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
+          <DetailsGrid>
             <DataRow
               label={messages.fields.freezeStartedAt}
               value={formatDate(entry.collectionStartedAt)}
@@ -341,7 +322,7 @@ function StageContent({
               label={messages.fields.candidateCount}
               value={String(entry.candidateCount)}
             />
-          </dl>
+          </DetailsGrid>
           <section aria-labelledby="candidate-list-heading">
             <h3 id="candidate-list-heading" className="font-medium">
               {messages.fields.candidates}
@@ -360,24 +341,40 @@ function StageContent({
               ))}
             </ol>
           </section>
-          <DataRow
-            label={messages.fields.snapshotDigest}
-            value={
-              <code className="break-all font-mono text-xs">
-                {entry.snapshotDigest}
-              </code>
-            }
-          />
+          <DetailsGrid>
+            <DataRow
+              label={messages.fields.snapshotDigest}
+              value={
+                <code className="break-all font-mono text-xs">
+                  {entry.snapshotDigest}
+                </code>
+              }
+            />
+          </DetailsGrid>
         </div>
       );
     case "result":
       return (
         <div className="space-y-4">
-          <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
-            <DataRow
-              label={messages.fields.outcome}
-              value={outcomeMessage(messages, entry.outcome)}
-            />
+          {entry.winners.length > 0 ? (
+            <section>
+              <h3 className="font-medium">{messages.fields.winners}</h3>
+              <ol className="mt-2 space-y-1 text-emerald-700">
+                {entry.winners.map((winner) => (
+                  <li className="font-medium" key={winner.position}>
+                    {`${winner.position}. @${winner.acct}`}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
+          <DetailsGrid>
+            {entry.outcome === "selected_winners" ? null : (
+              <DataRow
+                label={messages.fields.outcome}
+                value={outcomeMessage(messages, entry.outcome)}
+              />
+            )}
             <DataRow
               label={messages.fields.drawRuleVersion}
               value={entry.drawRuleVersion}
@@ -403,41 +400,14 @@ function StageContent({
                 value={messages.values.randomnessNotRequired}
               />
             )}
-          </dl>
-          {entry.winners.length > 0 ? (
-            <section>
-              <h3 className="font-medium">{messages.fields.winners}</h3>
-              <ol className="mt-2 space-y-1 text-emerald-700">
-                {entry.winners.map((winner) => (
-                  <li className="font-medium" key={winner.position}>
-                    {`${winner.position}. @${winner.acct}`}
-                  </li>
-                ))}
-              </ol>
-            </section>
-          ) : null}
+          </DetailsGrid>
         </div>
       );
     case "published":
       return (
-        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
-          <DataRow
-            label={messages.complete}
-            value={messages.publishedDescription}
-          />
-          <DataRow
-            label={messages.fields.publishedAt}
-            value={formatDate(entry.occurredAt)}
-          />
-          <DataRow
-            label={messages.fields.resultPost}
-            value={
-              <ExternalTextLink href={entry.resultTootUrl}>
-                {messages.fields.resultPost}
-              </ExternalTextLink>
-            }
-          />
-        </dl>
+        <ExternalTextLink href={entry.resultTootUrl}>
+          {messages.fields.resultPost}
+        </ExternalTextLink>
       );
     case "failed":
       return <p className="text-destructive">{messages.values.failure}</p>;
@@ -450,10 +420,18 @@ function StageContent({
 
 function DataRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="grid gap-1 sm:contents">
+    <>
       <dt className="font-medium text-muted-foreground">{label}</dt>
       <dd className="min-w-0 break-words">{value}</dd>
-    </div>
+    </>
+  );
+}
+
+function DetailsGrid({ children }: { children: React.ReactNode }) {
+  return (
+    <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-2 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-x-6">
+      {children}
+    </dl>
   );
 }
 

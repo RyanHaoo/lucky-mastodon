@@ -111,7 +111,8 @@ const completedTimeline = {
 } satisfies PublicGiveawayTimeline;
 
 describe("PublicGiveawayDetails", () => {
-  it("renders a minimal, stage-owned, default-expanded public timeline", () => {
+  it("renders a compact, stage-owned, default-collapsed public timeline", async () => {
+    const user = userEvent.setup();
     const { container } = render(
       <PublicGiveawayDetails
         locale="zh-CN"
@@ -129,42 +130,87 @@ describe("PublicGiveawayDetails", () => {
     expect(screen.queryByText("首页")).not.toBeInTheDocument();
     expect(screen.queryByText("关于")).not.toBeInTheDocument();
     expect(screen.queryByText("验证信息")).not.toBeInTheDocument();
+    expect(screen.queryByText(messages.timelineDescription)).toBeNull();
 
     const disclosures = container.querySelectorAll("details");
     expect(disclosures).toHaveLength(4);
     for (const disclosure of disclosures) {
-      expect(disclosure).toHaveAttribute("open");
+      expect(disclosure).not.toHaveAttribute("open");
     }
 
+    const eventStart = screen
+      .getByText(messages.stages.eventStart)
+      .closest("details");
     const frozen = screen.getByText(messages.stages.frozen).closest("details");
     const result = screen.getByText(messages.stages.result).closest("details");
     const published = screen
       .getByText(messages.stages.published)
       .closest("details");
+    expect(eventStart).not.toBeNull();
     expect(frozen).not.toBeNull();
     expect(result).not.toBeNull();
     expect(published).not.toBeNull();
 
+    await user.click(screen.getByText(messages.stages.eventStart));
+    const snapshotHeading = within(eventStart as HTMLElement).getByText(
+      messages.fields.targetSnapshot,
+    );
+    const titleLabel = within(eventStart as HTMLElement).getByText(
+      messages.fields.title,
+    );
+    expect(
+      snapshotHeading.compareDocumentPosition(titleLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("[onclick]")).toBeNull();
+    expect(screen.getByText("抽奖正文")).toBeVisible();
+
+    await user.click(screen.getByText(messages.stages.frozen));
     expect(within(frozen as HTMLElement).getByText("@alice")).toBeVisible();
     expect(within(frozen as HTMLElement).getByText("@bob")).toBeVisible();
     expect(within(frozen as HTMLElement).getByText("digest-123")).toBeVisible();
+
+    await user.click(screen.getByText(messages.stages.result));
     expect(within(result as HTMLElement).queryByText("@bob")).toBeNull();
     expect(
       within(result as HTMLElement).getByText("random-value"),
     ).toBeVisible();
     expect(within(result as HTMLElement).getByText("1. @alice")).toBeVisible();
     expect(
+      within(result as HTMLElement).queryByText(messages.fields.outcome),
+    ).toBeNull();
+    const winnersHeading = within(result as HTMLElement).getByText(
+      messages.fields.winners,
+    );
+    const drawRuleLabel = within(result as HTMLElement).getByText(
+      messages.fields.drawRuleVersion,
+    );
+    expect(
+      winnersHeading.compareDocumentPosition(drawRuleLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+
+    await user.click(screen.getByText(messages.stages.published));
+    expect(
       within(published as HTMLElement).getByRole("link", {
         name: messages.fields.resultPost,
       }),
     ).toHaveAttribute("href", "https://mastodon.example/@bot/2");
-
-    expect(container.querySelector("script")).toBeNull();
-    expect(container.querySelector("[onclick]")).toBeNull();
-    expect(screen.getByText("抽奖正文")).toBeVisible();
+    expect(
+      within(published as HTMLElement).queryByText(messages.complete),
+    ).toBeNull();
+    expect(
+      within(published as HTMLElement).queryByText(
+        messages.publishedDescription,
+      ),
+    ).toBeNull();
+    expect(
+      within(published as HTMLElement).queryByText(messages.fields.publishedAt),
+    ).toBeNull();
   });
 
-  it("lets each disclosure fold without changing the others", async () => {
+  it("lets each disclosure expand and collapse without changing the others", async () => {
     const user = userEvent.setup();
     const { container } = render(
       <PublicGiveawayDetails
@@ -177,14 +223,22 @@ describe("PublicGiveawayDetails", () => {
     const eventStart = eventStartSummary.closest("details");
     const frozen = screen.getByText(messages.stages.frozen).closest("details");
 
+    expect(eventStart).not.toHaveAttribute("open");
+    expect(frozen).not.toHaveAttribute("open");
+    await user.click(eventStartSummary);
+
+    expect(eventStart).toHaveAttribute("open");
+    expect(frozen).not.toHaveAttribute("open");
+    expect(container.querySelectorAll("details[open]")).toHaveLength(1);
+
     await user.click(eventStartSummary);
 
     expect(eventStart).not.toHaveAttribute("open");
-    expect(frozen).toHaveAttribute("open");
-    expect(container.querySelectorAll("details[open]")).toHaveLength(3);
+    expect(container.querySelectorAll("details[open]")).toHaveLength(0);
   });
 
-  it("renders update, ongoing, and drawing stages without candidate data", () => {
+  it("renders update, ongoing, and drawing stages without candidate data", async () => {
+    const user = userEvent.setup();
     const timeline = {
       ...completedTimeline,
       entries: [
@@ -213,8 +267,10 @@ describe("PublicGiveawayDetails", () => {
     );
 
     expect(screen.getByText(messages.stages.eventUpdate)).toBeVisible();
+    await user.click(screen.getByText(messages.stages.eventUpdate));
     expect(screen.getByText("- → 更新后的抽奖")).toBeVisible();
     expect(screen.getByText("旧说明 → -")).toBeVisible();
+    await user.click(screen.getByText(messages.stages.ongoing));
     expect(screen.getByText(messages.ongoingDescription)).toBeVisible();
     expect(screen.queryByText(messages.fields.candidates)).toBeNull();
 
@@ -236,12 +292,14 @@ describe("PublicGiveawayDetails", () => {
       />,
     );
 
+    await user.click(screen.getByText(messages.stages.drawing));
     expect(screen.getByText(messages.drawingDescription)).toBeVisible();
     expect(screen.getByText(messages.fields.freezeStartedAt)).toBeVisible();
     expect(screen.queryByText(messages.fields.candidates)).toBeNull();
   });
 
-  it("renders result variants that do not require public randomness", () => {
+  it("renders result variants that do not require public randomness", async () => {
+    const user = userEvent.setup();
     const resultEntry = {
       kind: "result" as const,
       occurredAt: new Date("2026-07-18T13:00:03Z"),
@@ -261,6 +319,7 @@ describe("PublicGiveawayDetails", () => {
       />,
     );
 
+    await user.click(screen.getByText(messages.stages.result));
     expect(screen.getByText(messages.values.noWinner)).toBeVisible();
     expect(
       screen.getByText(messages.values.randomnessNotRequired),
@@ -284,7 +343,8 @@ describe("PublicGiveawayDetails", () => {
     expect(screen.getByText(messages.values.everyoneWins)).toBeVisible();
   });
 
-  it("renders redacted failed and canceled terminal stages with fallback title", () => {
+  it("renders redacted failed and canceled terminal stages with fallback title", async () => {
+    const user = userEvent.setup();
     const { rerender } = render(
       <PublicGiveawayDetails
         locale="zh-CN"
@@ -307,6 +367,7 @@ describe("PublicGiveawayDetails", () => {
     expect(
       screen.getByRole("heading", { name: messages.defaultTitle }),
     ).toBeVisible();
+    await user.click(screen.getByText(messages.stages.failed));
     expect(screen.getByText(messages.values.failure)).toBeVisible();
 
     rerender(
@@ -327,6 +388,7 @@ describe("PublicGiveawayDetails", () => {
       />,
     );
 
+    await user.click(screen.getByText(messages.stages.canceled));
     expect(screen.getByText(messages.values.canceled)).toBeVisible();
   });
 });

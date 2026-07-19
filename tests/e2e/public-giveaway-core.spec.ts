@@ -134,12 +134,20 @@ test("completes the public favorite giveaway core path", async ({
   for (const [index, stage] of expectedStages.entries()) {
     expect(stageSummaries[index]?.startsWith(stage)).toBe(true);
   }
+  await expect(page.locator("details[open]")).toHaveCount(0);
+
+  await page.getByText(messages.details.stages.frozen, { exact: true }).click();
   await expect(
     page.locator("#candidate-list-heading + ol li span:last-child"),
   ).toHaveText(candidateOrder.map((acct) => `@${acct}`));
   await expect(
     dataValue(page, messages.details.fields.snapshotDigest),
   ).toHaveText(result.snapshotDigest);
+
+  await page.getByText(messages.details.stages.result, { exact: true }).click();
+  await expect(
+    page.getByText(messages.details.fields.outcome, { exact: true }),
+  ).toHaveCount(0);
   await expect(
     dataValue(page, messages.details.fields.drawRuleVersion),
   ).toHaveText(result.drawRuleVersion);
@@ -154,6 +162,16 @@ test("completes the public favorite giveaway core path", async ({
       .locator("h3", { hasText: messages.details.fields.winners })
       .locator("xpath=following-sibling::ol[1]/li"),
   ).toHaveText(winners.map((winner, index) => `${index + 1}. @${winner}`));
+
+  await page
+    .getByText(messages.details.stages.published, { exact: true })
+    .click();
+  await expect(
+    page.getByText(messages.details.complete, { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(messages.details.fields.publishedAt, { exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: messages.details.fields.resultPost }),
   ).toHaveAttribute("href", result.resultTootUrl);
