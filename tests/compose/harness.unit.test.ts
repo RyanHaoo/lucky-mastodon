@@ -1,0 +1,83 @@
+import { randomUUID } from "node:crypto";
+import { access, readFile, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type { CommandRunner } from "./command.ts";
+import {
+  type ComposeContext,
+  createComposeContext,
+  removeEnvironmentFile,
+} from "./context.ts";
+import { cleanupComposeStack } from "./harness.ts";
+
+describe("cleanupComposeStack", () => {
+  it("targets one generated project and removes its temporary environment", async () => {
+    const environmentFile = path.join(
+      tmpdir(),
+      `lucky-mastodon-cleanup-${randomUUID()}.env`,
+    );
+    await writeFile(environmentFile, "POSTGRES_PASSWORD=fixture\n", "utf8");
+    const context = {
+      environmentFile,
+      images: ["lucky-mastodon-dev-fixture-web:dev-fixture"],
+      projectName: "lucky-mastodon-dev-fixture",
+    } as ComposeContext;
+    const composeCalls: readonly string[][] = [];
+    const runner = {
+      context,
+      runCompose: async (arguments_: readonly string[]) => {
+        (composeCalls as string[][]).push([...arguments_]);
+        return { code: 0, stderr: "", stdout: "" };
+      },
+      runDocker: async () => ({ code: 0, stderr: "", stdout: "" }),
+    } as unknown as CommandRunner;
+
+    await cleanupComposeStack(runner);
+
+    expect(composeCalls).toEqual([
+      ["down", "--volumes", "--remove-orphans", "--timeout", "10"],
+    ]);
+    await expect(access(environmentFile)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+});
+
+describe("createComposeContext", () => {
+  it("isolates dev and test identities while forcing stream-safe progress", async () => {
+    const [dev, test] = await Promise.all([
+      createComposeContext("dev"),
+      createComposeContext("test"),
+    ]);
+    try {
+      expect(dev.projectName).toMatch(/^lucky-mastodon-dev-/u);
+      expect(test.projectName).toMatch(/^lucky-mastodon-test-/u);
+      expect(dev.projectName).not.toBe(test.projectName);
+      expect(dev.databaseUrl).not.toBe(test.databaseUrl);
+      expect(dev.commandEnvironment).toMatchObject({
+        COMPOSE_ANSI: "never",
+        COMPOSE_PROGRESS: "plain",
+      });
+      expect(test.commandEnvironment).toMatchObject({
+        COMPOSE_ANSI: "never",
+        COMPOSE_PROGRESS: "plain",
+      });
+      await expect(readFile(dev.environmentFile, "utf8")).resolves.toContain(
+        "LLM_REQUEST_TIMEOUT_MS=15000\n",
+      );
+      await expect(readFile(test.environmentFile, "utf8")).resolves.toContain(
+        "LLM_REQUEST_TIMEOUT_MS=250\n",
+      );
+    } finally {
+      await Promise.all([
+        removeEnvironmentFile(dev),
+        removeEnvironmentFile(test),
+      ]);
+      await Promise.all([
+        rmdir(dev.artifactDirectory),
+        rmdir(test.artifactDirectory),
+      ]);
+    }
+  });
+});

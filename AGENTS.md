@@ -109,10 +109,39 @@ table below and the nearest component guide before making changes.
 npm install
 npm run dev
 npm run dev:worker
+npm run dev:system
 ```
 
 `npm run dev` starts web only. Run the Worker separately when its behavior is in
-scope.
+scope. `npm run dev:system` builds and starts an isolated, production-image
+Compose stack with local external fakes for interactive full-flow inspection.
+It is intentionally long-lived and command-driven; it does not seed an
+organizer, creation link, event, or notification until `prepare` is instructed.
+
+The interactive commands are:
+
+```text
+prepare <mastodon-scenario> <model-scenario> [delay-ms]
+model <model-scenario> [delay-ms]
+state
+help
+stop
+```
+
+Wait for `DEV_SYSTEM_READY` and record the following `project=`, `web=`, and
+`artifacts=` markers before using the stack. Each command emits
+`COMMAND_STARTED`, then `COMMAND_OK` or `COMMAND_FAILED`; clean shutdown emits
+`DEV_SYSTEM_STOPPED`, and terminal startup/runtime failure emits
+`DEV_SYSTEM_FAILED`.
+
+Agents must start `dev:system` only as a yielded persistent PTY session. After
+the ready marker, announce the printed web URL, run bounded browser probes in a
+subsequent tool call, and send interactive commands through the existing
+session's stdin. Always send `stop` when finished and wait for
+`DEV_SYSTEM_STOPPED`. If graceful cleanup fails, use only the exact printed
+Compose project in the fallback cleanup documented in the
+[Compose operations guide](doc/operations/compose.md); never target a generic or
+developer-selected project name.
 
 ### Validation
 
@@ -183,3 +212,7 @@ content, prompts, completions, or credentials to its fixtures or reports.
 - Treat model endpoints, credentials, prompts, completions, and provider errors
   as server-only operational data. Only content-free stable codes and aggregate
   compatibility results may enter diagnostics.
+- Route local external-fake controls through the typed `createLocalTestClient`
+  boundary. Its `prepareCreationFlow`, `configureModel`, and `readState`
+  operations are shared by interactive development and system E2E; do not add
+  direct test-control `fetch` calls in new harness or browser code.

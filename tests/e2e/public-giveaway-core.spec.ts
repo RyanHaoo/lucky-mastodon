@@ -1,11 +1,20 @@
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { expect, type Page, test } from "@playwright/test";
 import { Pool } from "pg";
+import {
+  type CreationMastodonScenarioName,
+  createLocalTestClient,
+} from "../compose/local-test-client";
 import { captureE2eScreenshot } from "./support/screenshots";
 
 const messages = getWebMessages("zh-CN").PublicGiveaway;
 const databaseUrl = requiredEnvironment("PLAYWRIGHT_DATABASE_URL");
 const externalFakeOrigin = requiredEnvironment("EXTERNAL_FAKE_ORIGIN");
+const webOrigin = requiredEnvironment("PLAYWRIGHT_BASE_URL");
+const localTestClient = createLocalTestClient({
+  externalFakeOrigin,
+  expectedWebOrigin: webOrigin,
+});
 const pool = new Pool({ connectionString: databaseUrl, max: 2 });
 
 test.describe.configure({ mode: "serial" });
@@ -40,7 +49,7 @@ test("completes the public manual path with timezone and retry recovery", async 
     page.getByText(messages.confirmation.timezone.fallback),
   ).toBeVisible();
 
-  const initialModelState = await readModelState();
+  const initialModelState = (await localTestClient.readState()).model;
   expect(initialModelState.requestCount).toBe(0);
   await expect(
     page.getByRole("button", { name: messages.confirmation.ai.request }),
@@ -320,12 +329,12 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   ).toBeVisible();
   await expect(page.getByText(messages.confirmation.ai.excluded)).toBeVisible();
 
-  await selectModelScenario("partial", 100);
+  await localTestClient.configureModel({ scenario: "partial", delayMs: 100 });
   const aiButton = page.getByRole("button", {
     name: messages.confirmation.ai.request,
   });
   await expect(aiButton).toBeDisabled();
-  expect((await readModelState()).requestCount).toBe(0);
+  expect((await localTestClient.readState()).model.requestCount).toBe(0);
   await page
     .getByRole("checkbox", { name: messages.confirmation.ai.consent })
     .check();
@@ -345,13 +354,13 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
       name: messages.confirmation.fields.favoriteOnly,
     }),
   ).not.toBeChecked();
-  assertContentFreeModelState(await readModelState(), 1);
+  assertContentFreeModelState((await localTestClient.readState()).model, 1);
 
   const preservedTitle = "组织者保留标题";
   await page
     .getByLabel(messages.confirmation.fields.title)
     .fill(preservedTitle);
-  await selectModelScenario("server-failure");
+  await localTestClient.configureModel({ scenario: "server-failure" });
   await page
     .getByRole("button", { name: messages.confirmation.ai.retry })
     .click();
@@ -361,9 +370,9 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await expect(page.getByLabel(messages.confirmation.fields.title)).toHaveValue(
     preservedTitle,
   );
-  assertContentFreeModelState(await readModelState(), 1);
+  assertContentFreeModelState((await localTestClient.readState()).model, 1);
 
-  await selectModelScenario("delayed", 1_000);
+  await localTestClient.configureModel({ scenario: "delayed", delayMs: 1_000 });
   await page
     .getByRole("button", { name: messages.confirmation.ai.retry })
     .click();
@@ -374,34 +383,34 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await expect(page.getByLabel(messages.confirmation.fields.title)).toHaveValue(
     preservedTitle,
   );
-  assertContentFreeModelState(await readModelState(), 1);
+  assertContentFreeModelState((await localTestClient.readState()).model, 1);
 
-  await selectModelScenario("malformed");
+  await localTestClient.configureModel({ scenario: "malformed" });
   await page
     .getByRole("button", { name: messages.confirmation.ai.retry })
     .click();
   await expect(
     page.getByText(messages.confirmation.ai.invalidOutput),
   ).toBeVisible();
-  assertContentFreeModelState(await readModelState(), 1);
+  assertContentFreeModelState((await localTestClient.readState()).model, 1);
 
-  await selectModelScenario("empty");
+  await localTestClient.configureModel({ scenario: "empty" });
   await page
     .getByRole("button", { name: messages.confirmation.ai.retry })
     .click();
   await expect(
     page.getByText(messages.confirmation.ai.limitReached),
   ).toBeVisible();
-  assertContentFreeModelState(await readModelState(), 1);
+  assertContentFreeModelState((await localTestClient.readState()).model, 1);
   expect(await loadAssistanceAttemptCount()).toBe(5);
 
-  await selectModelScenario("complete");
+  await localTestClient.configureModel({ scenario: "complete" });
   const exhaustedButton = page.getByRole("button", {
     name: messages.confirmation.ai.retry,
   });
   await expect(exhaustedButton).toBeDisabled();
   await page.waitForTimeout(300);
-  assertContentFreeModelState(await readModelState(), 0);
+  assertContentFreeModelState((await localTestClient.readState()).model, 0);
 
   const finalTitle = `Unlisted recovered ${Date.now()}`;
   const finalDeadline = formatLocalDateTime(
@@ -501,33 +510,15 @@ function dataValue(page: Page, label: string) {
 
 async function openAuthorizedCreationPage(
   page: Page,
-  scenario: string,
+  scenario: CreationMastodonScenarioName,
   testInfo: Parameters<typeof captureE2eScreenshot>[1],
 ): Promise<string> {
-  await selectMastodonScenario(scenario);
-  await expect
-    .poll(emitMentionNotification, {
-      message: "Worker should connect to the fake notification stream",
-      timeout: 20_000,
-    })
-    .toBeGreaterThan(0);
-  await expect
-    .poll(
-      async () =>
-        (await readMastodonState()).publications.some((publication) =>
-          publication.idempotencyKey?.includes(":creation_link:"),
-        ),
-      { timeout: 20_000 },
-    )
-    .toBe(true);
-  const publication = (await readMastodonState()).publications.find(
-    (candidate) => candidate.idempotencyKey?.includes(":creation_link:"),
-  );
-  expect(publication).toMatchObject({ visibility: "direct" });
-  const creationUrl = publication?.status.match(/https?:\/\/\S+/)?.[0];
-  expect(creationUrl).toBeTruthy();
+  const { creationUrl } = await localTestClient.prepareCreationFlow({
+    mastodonScenario: scenario,
+    model: { scenario: "complete" },
+  });
 
-  await page.goto(creationUrl ?? "missing-creation-url");
+  await page.goto(creationUrl);
   await expect(
     page.getByRole("heading", { name: messages.authorization.title }),
   ).toBeVisible();
@@ -537,7 +528,7 @@ async function openAuthorizedCreationPage(
     page.getByRole("heading", { name: messages.confirmation.title }),
   ).toBeVisible();
   await captureE2eScreenshot(page, testInfo, "confirmation-form");
-  return creationUrl ?? "";
+  return creationUrl;
 }
 
 async function fillManualDraft(
@@ -563,50 +554,8 @@ async function fillManualDraft(
     .check();
 }
 
-async function selectMastodonScenario(scenario: string): Promise<void> {
-  const response = await fetch(
-    new URL("/mastodon/__test/scenario", externalFakeOrigin),
-    {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ scenario }),
-    },
-  );
-  expect(response.ok).toBe(true);
-}
-
-async function selectModelScenario(
-  scenario: string,
-  delayMs = 0,
-): Promise<void> {
-  const response = await fetch(
-    new URL("/model/__test/scenario", externalFakeOrigin),
-    {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ scenario, delayMs }),
-    },
-  );
-  expect(response.ok).toBe(true);
-}
-
-interface ModelState {
-  scenario: string;
-  delayMs: number;
-  requestCount: number;
-  invalidEnvelopeCount: number;
-}
-
-async function readModelState(): Promise<ModelState> {
-  const response = await fetch(
-    new URL("/model/__test/state", externalFakeOrigin),
-  );
-  expect(response.ok).toBe(true);
-  return (await response.json()) as ModelState;
-}
-
 function assertContentFreeModelState(
-  state: ModelState,
+  state: Awaited<ReturnType<typeof localTestClient.readState>>["model"],
   expectedRequestCount: number,
 ): void {
   expect(Object.keys(state).sort()).toEqual([
@@ -617,16 +566,6 @@ function assertContentFreeModelState(
   ]);
   expect(state.requestCount).toBe(expectedRequestCount);
   expect(state.invalidEnvelopeCount).toBe(0);
-}
-
-async function emitMentionNotification(): Promise<number> {
-  const response = await fetch(
-    new URL("/mastodon/__test/notifications", externalFakeOrigin),
-    { method: "POST" },
-  );
-  if (!response.ok) return 0;
-  const body = (await response.json()) as { recipients?: unknown };
-  return typeof body.recipients === "number" ? body.recipients : 0;
 }
 
 interface MastodonState {

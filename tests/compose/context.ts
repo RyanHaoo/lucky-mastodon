@@ -9,7 +9,9 @@ export const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 export const baseComposeFile = path.join(repositoryRoot, "compose.yaml");
 export const testComposeFile = path.join(repositoryRoot, "compose.test.yaml");
 
-export interface TestContext {
+export type ComposePurpose = "dev" | "test";
+
+export interface ComposeContext {
   applicationVersion: string;
   artifactDirectory: string;
   commandEnvironment: NodeJS.ProcessEnv;
@@ -22,14 +24,19 @@ export interface TestContext {
   postgresPort: number;
   postgresUser: string;
   projectName: string;
+  purpose: ComposePurpose;
   sourceRevision: string;
   webOrigin: string;
 }
 
-export async function createTestContext(): Promise<TestContext> {
+export type TestContext = ComposeContext;
+
+export async function createComposeContext(
+  purpose: ComposePurpose,
+): Promise<ComposeContext> {
   const suffix = `${process.pid}-${randomUUID().slice(0, 8)}`;
-  const projectName = `lucky-mastodon-test-${suffix}`;
-  const applicationVersion = `test-${randomUUID().slice(0, 8)}`;
+  const projectName = `lucky-mastodon-${purpose}-${suffix}`;
+  const applicationVersion = `${purpose}-${randomUUID().slice(0, 8)}`;
   const sourceRevision = randomUUID().replaceAll("-", "");
   const postgresPassword = randomBytes(24).toString("hex");
   const [webPort, externalFakePort, postgresPort] = await Promise.all([
@@ -56,17 +63,17 @@ export async function createTestContext(): Promise<TestContext> {
     LLM_API_TOKEN: "compose-model-fixture-token",
     LLM_MAX_REQUESTS_PER_CREATION_LINK: "5",
     LLM_MODEL: "fixture-structured-model",
-    LLM_REQUEST_TIMEOUT_MS: "250",
+    LLM_REQUEST_TIMEOUT_MS: purpose === "test" ? "250" : "15000",
     LLM_ZERO_RETENTION_DECLARED: "true",
     MASTODON_API_ORIGIN: "http://external-fakes:4000",
     MASTODON_BOT_ACCESS_TOKEN: "compose-bot-token",
     MASTODON_CLIENT_ID: "compose-client",
     MASTODON_CLIENT_SECRET: "compose-client-secret",
     MASTODON_ORIGIN: externalFakeOrigin,
-    POSTGRES_DB: "lucky_mastodon_test",
+    POSTGRES_DB: `lucky_mastodon_${purpose}`,
     POSTGRES_PASSWORD: postgresPassword,
     POSTGRES_PORT: String(postgresPort),
-    POSTGRES_USER: "lucky_mastodon_test",
+    POSTGRES_USER: `lucky_mastodon_${purpose}`,
     SOURCE_REVISION: sourceRevision,
     WEB_BIND_ADDRESS: "127.0.0.1",
     WEB_PORT: String(webPort),
@@ -85,6 +92,8 @@ export async function createTestContext(): Promise<TestContext> {
   delete commandEnvironment.COMPOSE_FILE;
   delete commandEnvironment.COMPOSE_PROFILES;
   delete commandEnvironment.COMPOSE_PROJECT_NAME;
+  commandEnvironment.COMPOSE_ANSI = "never";
+  commandEnvironment.COMPOSE_PROGRESS = "plain";
 
   return {
     applicationVersion,
@@ -103,9 +112,14 @@ export async function createTestContext(): Promise<TestContext> {
     postgresPort,
     postgresUser: values.POSTGRES_USER,
     projectName,
+    purpose,
     sourceRevision,
     webOrigin,
   };
+}
+
+export function createTestContext(): Promise<ComposeContext> {
+  return createComposeContext("test");
 }
 
 async function findAvailablePort(): Promise<number> {
@@ -126,7 +140,7 @@ async function findAvailablePort(): Promise<number> {
 }
 
 export async function removeEnvironmentFile(
-  context: TestContext,
+  context: ComposeContext,
 ): Promise<void> {
   await unlink(context.environmentFile).catch((error) => {
     if (
@@ -138,6 +152,6 @@ export async function removeEnvironmentFile(
   });
 }
 
-export function redact(context: TestContext, value: string): string {
+export function redact(context: ComposeContext, value: string): string {
   return value.replaceAll(context.postgresPassword, "[REDACTED]");
 }

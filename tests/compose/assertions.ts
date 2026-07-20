@@ -1,5 +1,5 @@
 import type { CommandRunner } from "./command.ts";
-import type { TestContext } from "./context.ts";
+import type { ComposeContext } from "./context.ts";
 
 const productionServices = ["migrate", "postgres", "web", "worker"] as const;
 const systemServices = ["external-fakes", ...productionServices];
@@ -242,7 +242,7 @@ export async function verifyModelFakePrivacyState(
 
 export async function runMigrationAndVerify(
   runner: CommandRunner,
-  context: TestContext,
+  context: ComposeContext,
 ): Promise<void> {
   await runner.runCompose([
     "up",
@@ -407,7 +407,7 @@ function requireContainerId(
 
 export async function verifyOperationalStack(
   runner: CommandRunner,
-  context: TestContext,
+  context: ComposeContext,
 ): Promise<string> {
   const containerIds = new Map<string, string>();
   for (const service of healthyServices) {

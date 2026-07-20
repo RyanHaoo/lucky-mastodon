@@ -5,6 +5,7 @@ export default defineConfig({
     projects: [
       "apps/*/vitest*.config.ts",
       "packages/*/vitest*.config.ts",
+      "tests/compose/vitest.config.ts",
       "tests/fakes/*/vitest.config.ts",
     ],
     coverage: {

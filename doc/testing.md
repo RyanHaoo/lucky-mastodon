@@ -178,6 +178,55 @@ complete, partial, empty, malformed, failure, and delay scenarios. It validates
 the production envelope and privacy exclusions, keeps only counters and
 scenario state, and never retains credentials or submitted post text.
 
+## Interactive Local System
+
+`npm run dev:system` is a long-lived manual development environment, not an
+automated test or acceptance gate. It builds the production web and Worker
+images, starts PostgreSQL and deterministic external fakes in an isolated
+Compose project, publishes a loopback web URL, and waits for interactive stdin
+commands. The application begins with no creation records, notification
+emissions, or publications; startup alone must not create a happy path.
+
+The harness emits a machine-readable ready block containing
+`DEV_SYSTEM_READY`, `project=`, `web=`, and `artifacts=`, followed by the
+`dev-system>` prompt. It accepts:
+
+```text
+prepare <mastodon-scenario> <model-scenario> [delay-ms]
+model <model-scenario> [delay-ms]
+state
+help
+stop
+```
+
+`prepare` explicitly prepares one complete creation flow and returns the entry
+information needed for browser inspection. `model` changes only the model fake
+for subsequent assistance calls. `state` reads content-safe fake state without
+mutating it, `help` prints the command contract, and `stop` performs graceful
+stack cleanup. Every command is delimited by `COMMAND_STARTED <command>` and
+either `COMMAND_OK <command>` or `COMMAND_FAILED <command> <code>`. Successful
+shutdown emits `DEV_SYSTEM_STOPPED`; unrecoverable startup or runtime failure
+emits `DEV_SYSTEM_FAILED <code>`.
+
+The interactive environment and `npm run test:system` must remain isolated.
+Each owns a distinct generated Compose project, temporary environment file,
+random loopback ports, disposable PostgreSQL volume, image names, and artifact
+directory. Starting, preparing, stopping, or fallback-cleaning `dev:system`
+must never inspect, seed, reuse, or remove a concurrently running system-test
+project. Conversely, `test:system` remains self-running, assertion-driven, and
+always tears down; it does not enter the interactive command loop.
+
+### Local Test-Control Client Boundary
+
+Interactive development and system E2E share the typed
+`createLocalTestClient` factory rather than issuing ad hoc requests to
+test-control routes. Its public operations are `prepareCreationFlow`,
+`configureModel`, and `readState`; their request, scenario, and state types come
+from `@lucky-mastodon/external-fakes/contracts`. The client is repository test
+tooling only and must not enter production application packages or browser
+bundles. External-fake route changes update the shared contracts, fake router,
+typed client, and both consumers together.
+
 ## Compose System Tests
 
 Playwright runs on the host against production web and Worker images in one
@@ -394,6 +443,7 @@ npm run test:browser:install
 npm run test:system         # Isolated Compose, Playwright, and lifecycle gate
 npm run test:static         # Check-only repository verification
 npm run test:all            # Static, coverage, then system verification
+npm run dev:system          # Interactive isolated stack; manual inspection only
 npm run evaluate:model --workspace @lucky-mastodon/web
                             # Explicit live configured-model check; not CI
 ```

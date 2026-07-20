@@ -143,6 +143,99 @@ docker compose down
 
 The named PostgreSQL volume survives ordinary shutdown. `docker compose down --volumes` deletes it and is destructive.
 
+## Interactive Local Full Stack
+
+Use the isolated interactive stack when a developer or agent needs to inspect
+the production-image web and Worker flow manually against deterministic local
+Mastodon, randomness, and model services:
+
+```powershell
+npm run dev:system
+```
+
+This is not a hot-reload command and not an automated test. It builds and starts
+an isolated Compose project, applies migrations, prints its access information,
+and then remains attached to an interactive prompt. Initial application state
+is empty: no organizer, creation link, event, or notification is seeded merely
+by starting the command.
+
+Do not open the browser until the complete ready block appears:
+
+```text
+DEV_SYSTEM_READY
+project=<generated-compose-project>
+web=<loopback-web-url>
+artifacts=<absolute-artifact-directory>
+dev-system>
+```
+
+The command interface is:
+
+```text
+prepare <mastodon-scenario> <model-scenario> [delay-ms]
+model <model-scenario> [delay-ms]
+state
+help
+stop
+```
+
+- `prepare` explicitly prepares one browser-ready creation flow with the selected
+  Mastodon and model scenarios. An optional integer delay from 0 through 60000
+  configures the model response delay in milliseconds.
+- `model` changes the model scenario and optional delay without preparing a new
+  Mastodon creation flow.
+- `state` prints the current content-safe fake state; `help` repeats the command
+  contract.
+- `stop` is the supported shutdown path. It stops the exact generated Compose
+  project, removes its disposable volume, generated images, and temporary
+  environment file, then prints `DEV_SYSTEM_STOPPED`.
+
+Interactive automation should delimit output with these exact markers:
+
+```text
+COMMAND_STARTED <command>
+COMMAND_OK <command>
+COMMAND_FAILED <command> <code>
+DEV_SYSTEM_STOPPED
+DEV_SYSTEM_FAILED <code>
+```
+
+The harness routes preparation, model configuration, and state reads through
+the typed `createLocalTestClient` operations `prepareCreationFlow`,
+`configureModel`, and `readState`. Treat that client and
+`@lucky-mastodon/external-fakes/contracts` as the test-control boundary; do not
+drive private fake routes directly from browser code or one-off scripts.
+
+### Agent Session Procedure
+
+Start `npm run dev:system` only in a yielded persistent PTY. Wait for
+`DEV_SYSTEM_READY`, record the printed `project=`, `web=`, and `artifacts=`
+values, and immediately announce readiness. Use a subsequent bounded browser
+operation for manual visual inspection and send `prepare`, `model`, `state`, or
+`help` through that same PTY's stdin. In a finally-style cleanup, send `stop`
+and wait for `DEV_SYSTEM_STOPPED`; do not leave the attached command or its
+containers running after inspection.
+
+If the process is lost before graceful cleanup, use only the exact value from
+its `project=` marker. In PowerShell, replace the placeholder once and inspect
+the value before running the destructive command:
+
+```powershell
+$devSystemProject = "<exact project marker value>"
+docker compose --env-file "$env:TEMP\$devSystemProject.env" --file compose.yaml --file compose.test.yaml --project-name $devSystemProject down --volumes --remove-orphans --timeout 10
+```
+
+This is fallback cleanup only. Raw Compose `down` removes that project's
+containers, network, and disposable volume, but it does not remove the generated
+images or temporary environment file; normal `stop` remains the only supported
+complete cleanup. Never substitute the normal developer project or a
+`lucky-mastodon-test-*` system-test project.
+
+`dev:system` and `npm run test:system` use distinct generated project names,
+temporary environments, random loopback ports, volumes, image tags, and artifact
+directories. They may run concurrently and must not seed, inspect, stop, or
+clean up each other's resources.
+
 ## Model Compatibility and Failure Inspection
 
 Before enabling a hoster-selected model for organizers, run the opt-in synthetic

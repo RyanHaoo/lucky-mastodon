@@ -1,8 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import {
   baseComposeFile,
+  type ComposeContext,
   repositoryRoot,
-  type TestContext,
   testComposeFile,
 } from "./context.ts";
 
@@ -22,10 +22,10 @@ export interface CommandResult {
 export class CommandRunner {
   activeChild?: ChildProcess;
   activeChildIgnoresSignal = false;
-  readonly context: TestContext;
+  readonly context: ComposeContext;
   receivedSignal?: NodeJS.Signals;
 
-  constructor(context: TestContext) {
+  constructor(context: ComposeContext) {
     this.context = context;
   }
 

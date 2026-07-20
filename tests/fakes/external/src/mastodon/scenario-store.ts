@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
+import type {
+  CapturedMastodonPublication,
+  MastodonScenarioName,
+  MastodonScenarioSnapshot,
+  MastodonVisibility,
+} from "../contracts.js";
 
-export const mastodonScenarioNames = [
-  "supported-public",
-  "supported-unlisted",
-  "candidate-zero",
-  "candidate-within-winner-count",
-  "candidate-requires-randomness",
-  "favorite-collection-failure",
-  "publication-failure",
-  "private-unsupported",
-  "direct-unsupported",
-  "remote-organizer-unsupported",
-  "oauth-author-mismatch",
-  "external-failure",
-] as const;
-
-export type MastodonScenarioName = (typeof mastodonScenarioNames)[number];
+export type {
+  CapturedMastodonPublication,
+  MastodonScenarioName,
+  MastodonScenarioSnapshot,
+  MastodonVisibility,
+} from "../contracts.js";
+export {
+  isMastodonScenarioName,
+  mastodonScenarioNames,
+} from "../contracts.js";
 
 export const mastodonFakeIds = {
   botAccount: "1000",
@@ -33,8 +33,6 @@ export const mastodonFakeTokens = {
 const AUTHORIZATION_CODE = "fake-authorization-code";
 const FIXED_CREATED_AT = "2026-07-18T08:00:00.000Z";
 const FIXED_TOKEN_CREATED_AT = 1_752_825_600;
-
-export type MastodonVisibility = "public" | "unlisted" | "private" | "direct";
 
 export interface MastodonAccountFixture {
   id: string;
@@ -103,21 +101,6 @@ export interface MastodonNotificationFixture {
   created_at: string;
   account: MastodonAccountFixture;
   status: MastodonStatusFixture;
-}
-
-export interface CapturedMastodonPublication {
-  id: string;
-  status: string;
-  inReplyToId: string | null;
-  visibility: MastodonVisibility;
-  idempotencyKey: string | null;
-}
-
-export interface MastodonScenarioSnapshot {
-  scenario: MastodonScenarioName;
-  notificationEmissions: number;
-  publicationAttempts: number;
-  publications: readonly CapturedMastodonPublication[];
 }
 
 interface PendingAuthorization {
@@ -189,15 +172,6 @@ function createAccount(
     emojis: [],
     fields: [],
   };
-}
-
-export function isMastodonScenarioName(
-  value: unknown,
-): value is MastodonScenarioName {
-  return (
-    typeof value === "string" &&
-    mastodonScenarioNames.some((scenario) => scenario === value)
-  );
 }
 
 export function isMastodonVisibility(

@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace @lucky-mastodon/web",
+    "dev:system": "tsx tests/compose/dev.ts",
     "dev:worker": "npm run dev --workspace @lucky-mastodon/worker",
     "build": "npm run build --workspace @lucky-mastodon/web && npm run build --workspace @lucky-mastodon/worker",
     "release:build": "node scripts/build-release.mjs",

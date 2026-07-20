@@ -1,29 +1,13 @@
-export const modelScenarioNames = [
-  "complete",
-  "partial",
-  "empty",
-  "malformed",
-  "auth-failure",
-  "rate-limited",
-  "rejected",
-  "server-failure",
-  "delayed",
-] as const;
+import type { ModelScenarioName, ModelScenarioSnapshot } from "../contracts.js";
 
-export type ModelScenarioName = (typeof modelScenarioNames)[number];
-
-export interface ModelScenarioSnapshot {
-  readonly scenario: ModelScenarioName;
-  readonly delayMs: number;
-  readonly requestCount: number;
-  readonly invalidEnvelopeCount: number;
-}
-
-export function isModelScenarioName(
-  value: unknown,
-): value is ModelScenarioName {
-  return modelScenarioNames.some((scenario) => scenario === value);
-}
+export type {
+  ModelScenarioName,
+  ModelScenarioSnapshot,
+} from "../contracts.js";
+export {
+  isModelScenarioName,
+  modelScenarioNames,
+} from "../contracts.js";
 
 export class ModelScenarioStore {
   private scenario: ModelScenarioName = "complete";
