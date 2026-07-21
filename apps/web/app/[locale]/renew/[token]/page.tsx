@@ -7,7 +7,7 @@ import { setRequestLocale } from "next-intl/server";
 import { Button } from "@/components/ui/button";
 import { routing } from "@/i18n/routing";
 import { getPublicGiveawayWebRuntime } from "@/lib/public-giveaway-runtime";
-import { loadRenewalFlow } from "./renewal-flow";
+import { classifyRenewalOAuthFailure, loadRenewalFlow } from "./renewal-flow";
 
 type RenewalPageProps = Readonly<{
   params: Promise<{ locale: string; token: string }>;
@@ -45,7 +45,7 @@ export default async function RenewalPage({
           : flow.status === "blocked"
             ? messages.blocked
             : query.oauthError
-              ? messages.failed
+              ? messages[classifyRenewalOAuthFailure(query.oauthError)]
               : messages.notAvailable;
     return <Feedback title={messages.notAvailableTitle} message={message} />;
   }
@@ -74,7 +74,7 @@ export default async function RenewalPage({
             className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
             role="alert"
           >
-            {messages.failed}
+            {messages[classifyRenewalOAuthFailure(query.oauthError)]}
           </p>
         ) : null}
         <Button asChild size="lg">

@@ -1,13 +1,17 @@
 import {
   isPublicGiveawayUnsupportedClassification,
+  isRemoteCompatibilityCode,
   type PublicGiveawayUnsupportedClassification,
+  type RemoteCompatibilityCode,
 } from "@lucky-mastodon/domain";
 import { TaskHandlerError } from "./public-giveaway-creation.js";
+import type { PublishUnsupportedFeedbackPayload } from "./public-giveaway-feedback.js";
 
 interface ClaimedTask {
   readonly taskId: string;
   readonly taskType: string;
   readonly payload: Record<string, unknown>;
+  readonly attemptCount?: number;
 }
 
 export interface DurableTaskStore {
@@ -28,6 +32,7 @@ export interface DurableTaskStore {
 export interface PublicGiveawayTaskHandlers {
   readonly process_mention_notification: (payload: {
     notificationId: string;
+    attemptCount: number;
   }) => Promise<void>;
   readonly publish_creation_link: (payload: {
     creationLinkId: string;
@@ -35,11 +40,9 @@ export interface PublicGiveawayTaskHandlers {
   readonly publish_event_notification: (payload: {
     eventId: string;
   }) => Promise<void>;
-  readonly publish_unsupported_feedback: (payload: {
-    classification: PublicGiveawayUnsupportedClassification;
-    recipientAccountId: string;
-    replyToStatusId: string;
-  }) => Promise<void>;
+  readonly publish_unsupported_feedback: (
+    payload: PublishUnsupportedFeedbackPayload,
+  ) => Promise<void>;
   readonly close_public_giveaway: (payload: {
     eventId: string;
   }) => Promise<void>;
@@ -116,6 +119,7 @@ export function createDurableTaskExecutor(
         error instanceof TaskHandlerError &&
         error.retryable &&
         error.retryAt !== undefined &&
+        (task.attemptCount ?? 1) < 3 &&
         dependencies.taskStore.retryTask !== undefined
       ) {
         await dependencies.taskStore.retryTask({
@@ -157,6 +161,7 @@ async function dispatchTask(
     case "process_mention_notification":
       return handlers.process_mention_notification({
         notificationId: requiredString(task.payload, "notificationId"),
+        attemptCount: task.attemptCount ?? 1,
       });
     case "publish_creation_link":
       return handlers.publish_creation_link({
@@ -168,7 +173,7 @@ async function dispatchTask(
       });
     case "publish_unsupported_feedback":
       return handlers.publish_unsupported_feedback({
-        classification: requiredUnsupportedClassification(task.payload),
+        ...requiredFeedbackClassification(task.payload),
         recipientAccountId: requiredString(task.payload, "recipientAccountId"),
         replyToStatusId: requiredString(task.payload, "replyToStatusId"),
       });
@@ -228,14 +233,18 @@ function requiredString(payload: Record<string, unknown>, key: string): string {
   return value;
 }
 
-function requiredUnsupportedClassification(
+function requiredFeedbackClassification(
   payload: Record<string, unknown>,
-): PublicGiveawayUnsupportedClassification {
+):
+  | { classification: PublicGiveawayUnsupportedClassification }
+  | { remoteCode: RemoteCompatibilityCode } {
   const classification = payload.classification;
-  if (!isPublicGiveawayUnsupportedClassification(classification)) {
-    throw new TaskHandlerError("invalid_task_payload");
+  if (isPublicGiveawayUnsupportedClassification(classification)) {
+    return { classification };
   }
-  return classification;
+  const remoteCode = payload.remoteCode;
+  if (isRemoteCompatibilityCode(remoteCode)) return { remoteCode };
+  throw new TaskHandlerError("invalid_task_payload");
 }
 
 function abortableSleep(

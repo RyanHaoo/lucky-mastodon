@@ -96,21 +96,45 @@ export function createMastodonRouter(
 
   router.get("/.well-known/oauth-authorization-server", (request, response) => {
     const origin = getOrigin(request, options.remoteMastodonOrigin);
+    const scenario = store.snapshot().scenario;
+    if (scenario === "remote-rate-limited") {
+      response.status(429).json({ error: "rate_limited" });
+      return;
+    }
+    if (scenario === "remote-outage") {
+      response.status(503).json({ error: "temporarily_unavailable" });
+      return;
+    }
+    if (scenario === "remote-response-malformed") {
+      response.type("application/json").status(200).send("{invalid-json");
+      return;
+    }
+    const authorizationEndpoint =
+      scenario === "remote-cross-origin-redirect"
+        ? "https://different.example/oauth/authorize"
+        : `${origin}/oauth/authorize`;
     response.status(200).json({
       issuer: `${origin}/`,
-      authorization_endpoint: `${origin}/oauth/authorize`,
-      token_endpoint: `${origin}/oauth/token`,
+      authorization_endpoint: authorizationEndpoint,
+      token_endpoint:
+        scenario === "remote-metadata-incompatible"
+          ? undefined
+          : `${origin}/oauth/token`,
       revocation_endpoint: `${origin}/oauth/revoke`,
       app_registration_endpoint: `${origin}/api/v1/apps`,
       grant_types_supported: ["authorization_code"],
-      code_challenge_methods_supported: ["S256"],
-      scopes_supported: [
-        "read:accounts",
-        "read:blocks",
-        "read:favourites",
-        "read:search",
-        "read:statuses",
-      ],
+      code_challenge_methods_supported:
+        scenario === "remote-pkce-unsupported" ? ["plain"] : ["S256"],
+      scopes_supported:
+        scenario === "remote-scope-unsupported"
+          ? ["read:accounts"]
+          : [
+              "read:accounts",
+              "read:blocks",
+              "read:favourites",
+              "read:search",
+              "read:statuses",
+            ],
     });
   });
 
@@ -161,6 +185,12 @@ export function createMastodonRouter(
       codeChallenge: getString(request.query.code_challenge),
       codeChallengeMethod: getString(request.query.code_challenge_method),
     });
+    if (store.snapshot().scenario === "remote-oauth-denied") {
+      callback.searchParams.set("error", "access_denied");
+      if (state) callback.searchParams.set("state", state);
+      response.redirect(302, callback.toString());
+      return;
+    }
     callback.searchParams.set("code", code);
     if (state) {
       callback.searchParams.set("state", state);

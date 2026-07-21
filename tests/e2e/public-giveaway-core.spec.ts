@@ -524,6 +524,17 @@ test("authorizes only the bound remote actor, browser, state, and status", async
 
   await resetCoreDatabase();
   await context.clearCookies();
+  const denied = await localTestClient.prepareCreationFlow({
+    mastodonScenario: "remote-oauth-denied",
+    model: { scenario: "complete" },
+  });
+  await page.goto(denied.creationUrl);
+  await page.goto(await startRemoteAuthorization(page));
+  await expect(page).toHaveURL(/oauthError=oauth_denied/);
+  await expectNoPersistedEvent();
+
+  await resetCoreDatabase();
+  await context.clearCookies();
   const supported = await localTestClient.prepareCreationFlow({
     mastodonScenario: "remote-supported",
     model: { scenario: "complete" },
@@ -548,6 +559,30 @@ test("authorizes only the bound remote actor, browser, state, and status", async
   await expectNoPersistedEvent();
   await captureE2eScreenshot(page, testInfo, "remote-swapped-callback-refused");
   await otherContext.close();
+});
+
+test("stops unsafe, incompatible, and malformed remote setup with direct guidance", async () => {
+  test.setTimeout(120_000);
+  for (const scenario of [
+    "remote-cross-origin-redirect",
+    "remote-metadata-incompatible",
+    "remote-pkce-unsupported",
+    "remote-scope-unsupported",
+    "remote-response-malformed",
+  ] as const) {
+    await resetCoreDatabase();
+    await localTestClient.prepareUnsupportedFlow({
+      mastodonScenario: scenario,
+    });
+    await expectNoPersistedEvent();
+    const state = await localTestClient.readState();
+    expect(state.mastodon.publications).toEqual([
+      expect.objectContaining({
+        kind: "unsupported_feedback",
+        visibility: "direct",
+      }),
+    ]);
+  }
 });
 
 test("runs a remote giveaway through authoritative freeze and credential cleanup", async ({
@@ -617,6 +652,59 @@ test("runs a remote giveaway through authoritative freeze and credential cleanup
       publication.idempotencyKey?.includes(":result_notification:"),
     ),
   ).toBe(true);
+});
+
+test("fails freeze safely and deletes an invalid remote credential", async ({
+  context,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await resetCoreDatabase();
+  await context.clearCookies();
+  await openAuthorizedCreationPage(page, "remote-supported", testInfo);
+  const title = `Remote freeze failure ${Date.now()}`;
+  await fillManualDraft(page, {
+    title,
+    deadline: formatLocalDateTime(
+      new Date(Date.now() + 20 * 60_000),
+      "Asia/Shanghai",
+    ),
+  });
+  await page
+    .getByRole("button", { name: messages.confirmation.submit })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    messages.confirmation.success.created,
+  );
+  const event = await loadEventByTitle(title);
+  await localTestClient.configureMastodon("remote-authorization-invalid", {
+    preserveState: true,
+  });
+  await advanceDeadlineAndCloseTask(event.eventId);
+
+  await expect
+    .poll(async () => (await loadEventByTitle(title)).state, {
+      timeout: 60_000,
+    })
+    .toBe("failed");
+  await expect
+    .poll(
+      async () => {
+        const result = await pool.query<{
+          credential_state: string;
+          encrypted_credential: string | null;
+        }>(
+          `SELECT credential_state, encrypted_credential
+             FROM event_authorizations
+            WHERE event_id = $1`,
+          [event.eventId],
+        );
+        return result.rows[0];
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual({ credential_state: "deleted", encrypted_credential: null });
+  expect((await readMastodonState()).revocations).toBe(0);
 });
 
 test("renews an invalid remote event authorization once before freeze", async ({

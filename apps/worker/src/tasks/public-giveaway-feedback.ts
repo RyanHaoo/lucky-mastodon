@@ -1,6 +1,8 @@
 import {
+  classifyRemoteOrganizerFeedback,
   getPublicGiveawayUnsupportedFeedback,
   type PublicGiveawayUnsupportedClassification,
+  type RemoteCompatibilityCode,
 } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
 import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
@@ -40,11 +42,19 @@ export interface PublicGiveawayFeedbackRepository {
   }): Promise<unknown>;
 }
 
-export interface PublishUnsupportedFeedbackPayload {
-  readonly classification: PublicGiveawayUnsupportedClassification;
+export type PublishUnsupportedFeedbackPayload = {
   readonly recipientAccountId: string;
   readonly replyToStatusId: string;
-}
+} & (
+  | {
+      readonly classification: PublicGiveawayUnsupportedClassification;
+      readonly remoteCode?: never;
+    }
+  | {
+      readonly classification?: never;
+      readonly remoteCode: RemoteCompatibilityCode;
+    }
+);
 
 interface PublishUnsupportedFeedbackDependencies {
   readonly repository: PublicGiveawayFeedbackRepository;
@@ -52,15 +62,20 @@ interface PublishUnsupportedFeedbackDependencies {
     request: MastodonPublicationRequest,
   ) => Promise<MastodonPublicationResult>;
   readonly locale: Locale;
+  readonly clock?: () => Date;
 }
 
 export function createPublishUnsupportedFeedbackHandler(
   dependencies: PublishUnsupportedFeedbackDependencies,
 ) {
   return async (payload: PublishUnsupportedFeedbackPayload) => {
-    const feedback = getPublicGiveawayUnsupportedFeedback(
-      payload.classification,
-    );
+    const feedback = payload.remoteCode
+      ? {
+          code: payload.remoteCode,
+          messageKey: classifyRemoteOrganizerFeedback(payload.remoteCode)
+            .messageKey,
+        }
+      : getPublicGiveawayUnsupportedFeedback(payload.classification);
     const idempotencyKey = buildUnsupportedFeedbackPublicationIdempotencyKey(
       payload.replyToStatusId,
       feedback.code,
@@ -102,12 +117,16 @@ export function createPublishUnsupportedFeedbackHandler(
         mastodonStatusId: result.statusId,
         mastodonStatusUrl: result.url,
       });
-    } catch (error) {
+    } catch {
       await dependencies.repository.markPublicationFailed({
         publicationId: publication.publicationId,
         errorCode: "mastodon_publication_failed",
       });
-      throw error;
+      const now = dependencies.clock?.() ?? new Date();
+      throw new TaskHandlerError("mastodon_publication_failed", {
+        retryable: true,
+        retryAt: new Date(now.getTime() + 5 * 60_000),
+      });
     }
   };
 }

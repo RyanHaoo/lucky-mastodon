@@ -303,6 +303,33 @@ describe("process_mention_notification", () => {
     });
     expect(String(error)).not.toContain("must-not-escape");
     expect(repository.upsertAccount).not.toHaveBeenCalled();
+
+    vi.mocked(repository.upsertAccount).mockResolvedValue({
+      accountId: "organizer-remote",
+    });
+    await expect(
+      handler({
+        notificationId: "notification-remote-retry",
+        attemptCount: 3,
+      }),
+    ).resolves.toBeUndefined();
+    expect(repository.recordInboundNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        processingState: "ignored",
+        reasonCode: "remote_network_error",
+      }),
+    );
+    expect(repository.enqueueTask).toHaveBeenCalledWith({
+      taskType: "publish_unsupported_feedback",
+      idempotencyKey: "publish_remote_feedback:notification-remote-retry",
+      payload: {
+        remoteCode: "remote_network_error",
+        recipientAccountId: "organizer-remote",
+        replyToStatusId: "bot-local-status-retry",
+      },
+      runAt: now,
+    });
+    expect(repository.createCreationLink).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid normalized publication timestamp before persistence", async () => {

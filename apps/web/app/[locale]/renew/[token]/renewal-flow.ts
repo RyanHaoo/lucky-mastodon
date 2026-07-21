@@ -5,8 +5,48 @@ import {
   type CreationFlowRepository,
   type MastodonOAuthClient,
   type OAuthAttemptStore,
+  type OAuthFailureCode,
   type OAuthStartResult,
 } from "@/app/[locale]/create/[token]/create-flow";
+
+export type RenewalFailureMessageKey =
+  | "alreadyUsed"
+  | "blocked"
+  | "denied"
+  | "expired"
+  | "failed"
+  | "identityMismatch"
+  | "incompatible"
+  | "notAvailable"
+  | "restart";
+
+export function classifyRenewalOAuthFailure(
+  code: string | undefined,
+): RenewalFailureMessageKey {
+  switch (code as OAuthFailureCode | undefined) {
+    case "renewal_expired":
+      return "expired";
+    case "renewal_already_used":
+      return "alreadyUsed";
+    case "remote_origin_blocked":
+      return "blocked";
+    case "oauth_denied":
+      return "denied";
+    case "author_mismatch":
+    case "target_mismatch":
+      return "identityMismatch";
+    case "insufficient_scope":
+      return "incompatible";
+    case "invalid_state":
+    case "browser_binding_mismatch":
+      return "restart";
+    case "invalid_link":
+    case "renewal_not_available":
+      return "notAvailable";
+    default:
+      return "failed";
+  }
+}
 
 export type RenewalFlowState =
   | { status: "available"; organizerAcct: string }

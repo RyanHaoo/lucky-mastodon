@@ -190,11 +190,11 @@ existing credential unchanged.
 
 ### Tests first
 
-- [ ] T051 [P] [US3] Add failing PostgreSQL tests for T-24 scheduling, one renewal link per event, encrypted link delivery, atomic one-time credential replacement, block checks, and callback races in `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T051 [P] [US3] Add failing PostgreSQL tests for T-24 scheduling, one renewal link per event, encrypted link delivery, atomic one-time credential replacement, block checks, and callback races in `packages/db/test/public-giveaway-core.integration.test.ts`
 - [X] T052 [P] [US3] Add failing authorization-health and renewal-publication tests for valid, invalid, blocked, transient, expired, used, and idempotent cases in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
-- [ ] T053 [P] [US3] Add failing renewal OAuth tests for purpose isolation, exact event/actor/origin/registration binding, replacement-at-most-once, failed-token revocation, and unchanged event state in `apps/web/lib/mastodon-oauth-client.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
+- [X] T053 [P] [US3] Add failing renewal OAuth tests for purpose isolation, exact event/actor/origin/registration binding, replacement-at-most-once, failed-token revocation, and unchanged event state in `apps/web/lib/mastodon-oauth-client.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
 - [X] T054 [P] [US3] Add failing renewal entry/start accessibility and browser-binding tests in `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts` and `apps/web/app/api/auth/mastodon/renew/route.unit.test.ts`
-- [ ] T055 [P] [US3] Add failing fake and E2E scenarios for invalid health credentials, successful renewal, wrong actor, block-after-confirmation, replay, and freeze failure in `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts` and `tests/e2e/public-giveaway-core.spec.ts`
+- [X] T055 [P] [US3] Add failing fake and E2E scenarios for invalid health credentials, successful renewal, wrong actor, block-after-confirmation, replay, and freeze failure in `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts` and `tests/e2e/public-giveaway-core.spec.ts`
 
 ### Implementation
 
@@ -205,8 +205,8 @@ existing credential unchanged.
 - [X] T060 [US3] Dispatch renewal callbacks through the shared one-time attempt flow and atomically replace valid credentials in `apps/web/app/api/auth/mastodon/callback/route.ts`
 - [X] T061 [US3] Implement the localized, mobile-accessible renewal entry and flow in `apps/web/app/[locale]/renew/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/renewal-flow.ts`
 - [X] T062 [US3] Add localized renewal warning, success, expiry, block, replay, and freeze-failure messages in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
-- [ ] T063 [US3] Implement health invalidation, renewal issuance/exchange, replay, and blocked-origin scenarios in `tests/fakes/external/src/mastodon/scenario-store.ts` and `tests/fakes/external/src/contracts.ts`
-- [ ] T064 [US3] Complete the controlled renewal and freeze-failure journeys in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
+- [X] T063 [US3] Implement health invalidation, renewal issuance/exchange, replay, and blocked-origin scenarios in `tests/fakes/external/src/mastodon/scenario-store.ts` and `tests/fakes/external/src/contracts.ts`
+- [X] T064 [US3] Complete the controlled renewal and freeze-failure journeys in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
 
 **Gate E — renewal**:
 
@@ -234,19 +234,19 @@ localized recovery state.
 
 ### Tests first
 
-- [ ] T065 [P] [US4] Add failing domain-to-Bot feedback mapping tests for all terminal and retry-exhausted remote codes in `packages/domain/src/public-giveaway-feedback.unit.test.ts` and `apps/worker/src/tasks/public-giveaway-feedback.unit.test.ts`
-- [ ] T066 [P] [US4] Add failing web rendering and accessibility tests for blocked, unsafe, incompatible, unreachable, denied, malformed, expired, restart, and identity mismatch states in `apps/web/app/[locale]/create/[token]/unsupported-options.unit.test.ts`, `apps/web/components/public-giveaway/confirmation-form.component.test.tsx`, and `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts`
-- [ ] T067 [P] [US4] Add failing fake contract tests for unsafe DNS, cross-origin redirects, incompatible metadata, missing scopes/PKCE, denial, malformed responses, timeouts, rate limits, and outages in `tests/fakes/external/src/mastodon/public-giveaway-unsupported.unit.test.ts`
-- [ ] T068 [P] [US4] Add failing system assertions that scan browser output, diagnostics, and artifacts for credential/callback leakage across remote failure scenarios in `tests/compose/assertions.ts` and `tests/e2e/public-giveaway-core.spec.ts`
+- [X] T065 [P] [US4] Add failing domain-to-Bot feedback mapping tests for all terminal and retry-exhausted remote codes in `packages/domain/src/public-giveaway-feedback.unit.test.ts` and `apps/worker/src/tasks/public-giveaway-feedback.unit.test.ts`
+- [X] T066 [P] [US4] Add failing web rendering and accessibility tests for blocked, unsafe, incompatible, unreachable, denied, malformed, expired, restart, and identity mismatch states in `apps/web/app/[locale]/create/[token]/unsupported-options.unit.test.ts`, `apps/web/components/public-giveaway/confirmation-form.component.test.tsx`, and `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts`
+- [X] T067 [P] [US4] Add failing fake contract tests for unsafe DNS, cross-origin redirects, incompatible metadata, missing scopes/PKCE, denial, malformed responses, timeouts, rate limits, and outages in `tests/fakes/external/src/mastodon/public-giveaway-unsupported.unit.test.ts`
+- [X] T068 [P] [US4] Add failing system assertions that scan browser output, diagnostics, and artifacts for credential/callback leakage across remote failure scenarios in `tests/compose/assertions.ts` and `tests/e2e/public-giveaway-core.spec.ts`
 
 ### Implementation
 
-- [ ] T069 [US4] Complete stable remote failure classification and safe recovery metadata in `packages/domain/src/public-giveaway-feedback.ts`
-- [ ] T070 [US4] Publish localized unsupported feedback through the trusted Bot path with bounded retry and idempotency in `apps/worker/src/tasks/public-giveaway-feedback.ts`
-- [ ] T071 [US4] Render accessible setup and renewal stopping points without exposing protected origin or provider details in `apps/web/app/[locale]/create/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/page.tsx`
-- [ ] T072 [US4] Add complete `zh-CN` compatibility, identity, recovery, and diagnostic-safe mappings in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
-- [ ] T073 [US4] Implement deterministic unsafe, redirect, metadata, denial, malformed, rate-limit, and outage scenarios in `tests/fakes/external/src/mastodon/router.ts`, `tests/fakes/external/src/mastodon/scenario-store.ts`, and `tests/fakes/external/src/contracts.ts`
-- [ ] T074 [US4] Exercise every unsupported-instance stopping point and secret-leak assertion in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
+- [X] T069 [US4] Complete stable remote failure classification and safe recovery metadata in `packages/domain/src/public-giveaway-feedback.ts`
+- [X] T070 [US4] Publish localized unsupported feedback through the trusted Bot path with bounded retry and idempotency in `apps/worker/src/tasks/public-giveaway-feedback.ts`
+- [X] T071 [US4] Render accessible setup and renewal stopping points without exposing protected origin or provider details in `apps/web/app/[locale]/create/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/page.tsx`
+- [X] T072 [US4] Add complete `zh-CN` compatibility, identity, recovery, and diagnostic-safe mappings in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
+- [X] T073 [US4] Implement deterministic unsafe, redirect, metadata, denial, malformed, rate-limit, and outage scenarios in `tests/fakes/external/src/mastodon/router.ts`, `tests/fakes/external/src/mastodon/scenario-store.ts`, and `tests/fakes/external/src/contracts.ts`
+- [X] T074 [US4] Exercise every unsupported-instance stopping point and secret-leak assertion in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
 
 **Gate F — unsupported and recovery behavior**:
 

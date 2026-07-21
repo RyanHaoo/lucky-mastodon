@@ -1,22 +1,66 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  classifyRemoteOrganizerFeedback,
   classifyRemoteOrganizerFeedbackMessage,
   getPublicGiveawayUnsupportedFeedback,
   isPublicGiveawayUnsupportedClassification,
   PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
   PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES,
+  REMOTE_COMPATIBILITY_CODES,
 } from "./index.js";
 
 describe("public giveaway unsupported feedback", () => {
   it.each([
-    ["remote_origin_blocked", "remoteBlocked"],
-    ["remote_author_mismatch", "remoteIdentityMismatch"],
-    ["remote_status_mismatch", "remoteIdentityMismatch"],
-    ["remote_timeout", "remoteUnavailable"],
-    ["remote_oauth_metadata_incompatible", "remoteIncompatible"],
-  ] as const)("maps %s to content-free feedback %s", (code, messageKey) => {
-    expect(classifyRemoteOrganizerFeedbackMessage(code)).toBe(messageKey);
+    ["remote_origin_blocked", "remoteBlocked", "contact_operator", false],
+    ["remote_destination_unsafe", "remoteUnsafe", "contact_operator", false],
+    ["remote_cross_origin_redirect", "remoteUnsafe", "contact_operator", false],
+    ["remote_author_mismatch", "remoteIdentityMismatch", "repost", false],
+    ["remote_status_mismatch", "remoteIdentityMismatch", "repost", false],
+    ["remote_denied", "remoteDenied", "restart", false],
+    ["remote_response_invalid", "remoteMalformed", "contact_operator", false],
+    ["remote_response_too_large", "remoteMalformed", "contact_operator", false],
+    ["remote_timeout", "remoteUnavailable", "retry", true],
+    ["remote_network_error", "remoteUnavailable", "retry", true],
+    ["remote_rate_limited", "remoteUnavailable", "retry", true],
+    ["remote_server_error", "remoteUnavailable", "retry", true],
+    [
+      "remote_oauth_metadata_incompatible",
+      "remoteIncompatible",
+      "contact_operator",
+      false,
+    ],
+    [
+      "remote_pkce_unsupported",
+      "remoteIncompatible",
+      "contact_operator",
+      false,
+    ],
+    [
+      "remote_scope_unsupported",
+      "remoteIncompatible",
+      "contact_operator",
+      false,
+    ],
+  ] as const)(
+    "maps %s to content-free feedback and recovery metadata",
+    (code, messageKey, recoveryAction, retryable) => {
+      expect(classifyRemoteOrganizerFeedback(code)).toEqual({
+        code,
+        messageKey,
+        recoveryAction,
+        retryable,
+      });
+      expect(classifyRemoteOrganizerFeedbackMessage(code)).toBe(messageKey);
+    },
+  );
+
+  it("defines recovery metadata for every stable remote code", () => {
+    expect(
+      Object.values(REMOTE_COMPATIBILITY_CODES).map((code) =>
+        classifyRemoteOrganizerFeedback(code),
+      ),
+    ).toHaveLength(Object.values(REMOTE_COMPATIBILITY_CODES).length);
   });
 
   it("keeps unsupported classifications and feedback codes stable", () => {

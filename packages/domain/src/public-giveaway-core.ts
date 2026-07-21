@@ -35,6 +35,16 @@ export const REMOTE_COMPATIBILITY_CODES = {
 export type RemoteCompatibilityCode =
   (typeof REMOTE_COMPATIBILITY_CODES)[keyof typeof REMOTE_COMPATIBILITY_CODES];
 
+const remoteCompatibilityCodes = new Set<unknown>(
+  Object.values(REMOTE_COMPATIBILITY_CODES),
+);
+
+export function isRemoteCompatibilityCode(
+  value: unknown,
+): value is RemoteCompatibilityCode {
+  return remoteCompatibilityCodes.has(value);
+}
+
 const retryableRemoteCompatibilityCodes = new Set<RemoteCompatibilityCode>([
   REMOTE_COMPATIBILITY_CODES.networkError,
   REMOTE_COMPATIBILITY_CODES.rateLimited,

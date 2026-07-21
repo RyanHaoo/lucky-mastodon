@@ -240,6 +240,40 @@ export async function verifyModelFakePrivacyState(
   }
 }
 
+export function assertProtectedValuesAbsent(
+  description: string,
+  text: string,
+  protectedValues: readonly string[],
+): void {
+  const leaked = protectedValues.find(
+    (value) => value.length > 0 && text.includes(value),
+  );
+  if (leaked) {
+    throw new Error(`${description} contains protected authorization data.`);
+  }
+}
+
+export async function verifyComposeLogsContainNoProtectedValues(
+  runner: CommandRunner,
+  context: ComposeContext,
+): Promise<void> {
+  const logs = await runner.runCompose(["logs", "--no-color"], {
+    capture: true,
+  });
+  assertProtectedValuesAbsent(
+    "Compose logs",
+    `${logs.stdout}\n${logs.stderr}`,
+    [
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "compose-bot-token",
+      "compose-client-secret",
+      "compose-model-fixture-token",
+      "fake-organizer-access-token",
+      context.postgresPassword,
+    ],
+  );
+}
+
 export async function runMigrationAndVerify(
   runner: CommandRunner,
   context: ComposeContext,

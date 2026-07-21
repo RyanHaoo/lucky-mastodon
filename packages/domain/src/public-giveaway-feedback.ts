@@ -1,3 +1,9 @@
+import {
+  isRetryableRemoteCompatibilityCode,
+  REMOTE_COMPATIBILITY_CODES,
+  type RemoteCompatibilityCode,
+} from "./public-giveaway-core.js";
+
 export const PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS = {
   privateEvent: "private_event",
   directMention: "direct_mention",
@@ -41,28 +47,136 @@ export interface PublicGiveawayUnsupportedFeedback {
 
 export type RemoteOrganizerFeedbackMessageKey =
   | "remoteBlocked"
+  | "remoteDenied"
   | "remoteIdentityMismatch"
   | "remoteIncompatible"
+  | "remoteMalformed"
+  | "remoteUnsafe"
   | "remoteUnavailable";
 
+export type RemoteOrganizerRecoveryAction =
+  | "contact_operator"
+  | "repost"
+  | "restart"
+  | "retry";
+
+export interface RemoteOrganizerFeedback {
+  readonly code: RemoteCompatibilityCode;
+  readonly messageKey: RemoteOrganizerFeedbackMessageKey;
+  readonly recoveryAction: RemoteOrganizerRecoveryAction;
+  readonly retryable: boolean;
+}
+
+const remoteFeedbackByCode: Readonly<
+  Record<
+    RemoteCompatibilityCode,
+    Omit<RemoteOrganizerFeedback, "code" | "retryable">
+  >
+> = {
+  [REMOTE_COMPATIBILITY_CODES.appRegistrationFailed]: {
+    messageKey: "remoteIncompatible",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.authorMismatch]: {
+    messageKey: "remoteIdentityMismatch",
+    recoveryAction: "repost",
+  },
+  [REMOTE_COMPATIBILITY_CODES.crossOriginRedirect]: {
+    messageKey: "remoteUnsafe",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.denied]: {
+    messageKey: "remoteDenied",
+    recoveryAction: "restart",
+  },
+  [REMOTE_COMPATIBILITY_CODES.destinationUnsafe]: {
+    messageKey: "remoteUnsafe",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.metadataIncompatible]: {
+    messageKey: "remoteIncompatible",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.networkError]: {
+    messageKey: "remoteUnavailable",
+    recoveryAction: "retry",
+  },
+  [REMOTE_COMPATIBILITY_CODES.notFound]: {
+    messageKey: "remoteIncompatible",
+    recoveryAction: "repost",
+  },
+  [REMOTE_COMPATIBILITY_CODES.oauthExchangeFailed]: {
+    messageKey: "remoteDenied",
+    recoveryAction: "restart",
+  },
+  [REMOTE_COMPATIBILITY_CODES.oauthScopeInsufficient]: {
+    messageKey: "remoteDenied",
+    recoveryAction: "restart",
+  },
+  [REMOTE_COMPATIBILITY_CODES.originBlocked]: {
+    messageKey: "remoteBlocked",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.originInvalid]: {
+    messageKey: "remoteUnsafe",
+    recoveryAction: "repost",
+  },
+  [REMOTE_COMPATIBILITY_CODES.pkceUnsupported]: {
+    messageKey: "remoteIncompatible",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.rateLimited]: {
+    messageKey: "remoteUnavailable",
+    recoveryAction: "retry",
+  },
+  [REMOTE_COMPATIBILITY_CODES.responseInvalid]: {
+    messageKey: "remoteMalformed",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.responseTooLarge]: {
+    messageKey: "remoteMalformed",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.revocationUnconfirmed]: {
+    messageKey: "remoteUnavailable",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.scopeUnsupported]: {
+    messageKey: "remoteIncompatible",
+    recoveryAction: "contact_operator",
+  },
+  [REMOTE_COMPATIBILITY_CODES.serverError]: {
+    messageKey: "remoteUnavailable",
+    recoveryAction: "retry",
+  },
+  [REMOTE_COMPATIBILITY_CODES.statusMismatch]: {
+    messageKey: "remoteIdentityMismatch",
+    recoveryAction: "repost",
+  },
+  [REMOTE_COMPATIBILITY_CODES.statusUnavailable]: {
+    messageKey: "remoteIncompatible",
+    recoveryAction: "repost",
+  },
+  [REMOTE_COMPATIBILITY_CODES.timeout]: {
+    messageKey: "remoteUnavailable",
+    recoveryAction: "retry",
+  },
+};
+
+export function classifyRemoteOrganizerFeedback(
+  code: RemoteCompatibilityCode,
+): RemoteOrganizerFeedback {
+  return {
+    code,
+    ...remoteFeedbackByCode[code],
+    retryable: isRetryableRemoteCompatibilityCode(code),
+  };
+}
+
 export function classifyRemoteOrganizerFeedbackMessage(
-  code: string,
+  code: RemoteCompatibilityCode,
 ): RemoteOrganizerFeedbackMessageKey {
-  if (code === "remote_origin_blocked") {
-    return "remoteBlocked";
-  }
-  if (code === "remote_author_mismatch" || code === "remote_status_mismatch") {
-    return "remoteIdentityMismatch";
-  }
-  if (
-    code === "remote_network_error" ||
-    code === "remote_rate_limited" ||
-    code === "remote_server_error" ||
-    code === "remote_timeout"
-  ) {
-    return "remoteUnavailable";
-  }
-  return "remoteIncompatible";
+  return classifyRemoteOrganizerFeedback(code).messageKey;
 }
 
 const unsupportedFeedbackByClassification: Readonly<

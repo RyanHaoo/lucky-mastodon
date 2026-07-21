@@ -25,6 +25,7 @@ function createClient(): LocalTestClient {
     prepareCreationFlow: vi.fn(async () => ({
       creationUrl: "http://127.0.0.1:3100/zh-CN/create/token",
     })),
+    prepareUnsupportedFlow: vi.fn(async () => undefined),
     readState: vi.fn(
       async (): Promise<SanitizedLocalTestState> => ({
         mastodon: {

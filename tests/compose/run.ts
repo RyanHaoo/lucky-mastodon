@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  verifyComposeLogsContainNoProtectedValues,
   verifyModelFakePrivacyState,
   verifyWorkerLifecycle,
 } from "./assertions.ts";
@@ -47,6 +48,7 @@ async function main(): Promise<void> {
       },
     );
     await verifyModelFakePrivacyState(context.externalFakeOrigin, 0);
+    await verifyComposeLogsContainNoProtectedValues(runner, context);
     await verifyWorkerLifecycle(runner);
     console.info("Compose system verification passed.");
   } catch (error) {

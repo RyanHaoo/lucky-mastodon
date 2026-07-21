@@ -15,10 +15,22 @@ export const creationMastodonScenarioNames = [
   "candidate-requires-randomness",
   "remote-supported",
   "remote-oauth-author-mismatch",
+  "remote-oauth-denied",
 ] as const satisfies readonly MastodonScenarioName[];
 
 export type CreationMastodonScenarioName =
   (typeof creationMastodonScenarioNames)[number];
+
+export const unsupportedMastodonScenarioNames = [
+  "remote-metadata-incompatible",
+  "remote-pkce-unsupported",
+  "remote-scope-unsupported",
+  "remote-response-malformed",
+  "remote-cross-origin-redirect",
+] as const satisfies readonly MastodonScenarioName[];
+
+export type UnsupportedMastodonScenarioName =
+  (typeof unsupportedMastodonScenarioNames)[number];
 
 export type LocalTestClientErrorCode =
   | "ABORTED"
@@ -63,9 +75,14 @@ export interface PrepareCreationFlowInput {
   readonly signal?: AbortSignal;
 }
 
+export interface PrepareUnsupportedFlowInput {
+  readonly mastodonScenario: UnsupportedMastodonScenarioName;
+  readonly signal?: AbortSignal;
+}
+
 export interface SanitizedMastodonPublication {
   readonly id: string;
-  readonly kind: "creation_link" | "other";
+  readonly kind: "creation_link" | "unsupported_feedback" | "other";
   readonly visibility: MastodonScenarioSnapshot["publications"][number]["visibility"];
 }
 
@@ -84,6 +101,7 @@ export interface LocalTestClient {
   prepareCreationFlow(
     input: PrepareCreationFlowInput,
   ): Promise<{ creationUrl: string }>;
+  prepareUnsupportedFlow(input: PrepareUnsupportedFlowInput): Promise<void>;
   configureModel(input: ConfigureModelInput): Promise<ModelScenarioSnapshot>;
   configureMastodon(
     scenario: MastodonScenarioName,
@@ -118,6 +136,15 @@ export function isCreationMastodonScenarioName(
   return (
     typeof value === "string" &&
     creationMastodonScenarioNames.some((scenario) => scenario === value)
+  );
+}
+
+export function isUnsupportedMastodonScenarioName(
+  value: unknown,
+): value is UnsupportedMastodonScenarioName {
+  return (
+    typeof value === "string" &&
+    unsupportedMastodonScenarioNames.some((scenario) => scenario === value)
   );
 }
 
@@ -281,7 +308,9 @@ export function createLocalTestClient(
           id: publication.id,
           kind: publication.idempotencyKey?.includes(":creation_link:")
             ? "creation_link"
-            : "other",
+            : publication.idempotencyKey?.includes(":unsupported_feedback:")
+              ? "unsupported_feedback"
+              : "other",
           visibility: publication.visibility,
         })),
       },
@@ -380,5 +409,51 @@ export function createLocalTestClient(
     return { creationUrl: creationUrl.href };
   }
 
-  return { configureMastodon, configureModel, prepareCreationFlow, readState };
+  async function prepareUnsupportedFlow(
+    input: PrepareUnsupportedFlowInput,
+  ): Promise<void> {
+    if (!isUnsupportedMastodonScenarioName(input.mastodonScenario)) {
+      throw new LocalTestClientError(
+        "INVALID_SCENARIO",
+        "Mastodon scenario does not produce an unsupported flow.",
+      );
+    }
+    await configureMastodon(input.mastodonScenario);
+    await waitUntil(
+      async () => {
+        const body = await requestJson<{ recipients?: unknown }>(
+          "/mastodon/__test/notifications",
+          { method: "POST", signal: input.signal },
+        );
+        return typeof body.recipients === "number" && body.recipients > 0
+          ? body.recipients
+          : undefined;
+      },
+      "WORKER_SUBSCRIPTION_TIMEOUT",
+      input.signal,
+    );
+    await waitUntil(
+      async () => {
+        const state = await requestJson<MastodonScenarioSnapshot>(
+          "/mastodon/__test/state",
+          { signal: input.signal },
+        );
+        return state.publications.some((publication) =>
+          publication.idempotencyKey?.includes(":unsupported_feedback:"),
+        )
+          ? true
+          : undefined;
+      },
+      "CREATION_LINK_TIMEOUT",
+      input.signal,
+    );
+  }
+
+  return {
+    configureMastodon,
+    configureModel,
+    prepareCreationFlow,
+    prepareUnsupportedFlow,
+    readState,
+  };
 }

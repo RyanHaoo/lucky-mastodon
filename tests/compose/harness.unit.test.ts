@@ -3,6 +3,7 @@ import { access, readFile, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { assertProtectedValuesAbsent } from "./assertions.ts";
 import type { CommandRunner } from "./command.ts";
 import {
   type ComposeContext,
@@ -10,6 +11,21 @@ import {
   removeEnvironmentFile,
 } from "./context.ts";
 import { cleanupComposeStack } from "./harness.ts";
+
+describe("protected diagnostic assertions", () => {
+  it("accepts content-free codes and rejects credentials without echoing them", () => {
+    expect(() =>
+      assertProtectedValuesAbsent("logs", "remote_destination_unsafe", [
+        "secret-value",
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      assertProtectedValuesAbsent("logs", "request failed for secret-value", [
+        "secret-value",
+      ]),
+    ).toThrow("logs contains protected authorization data");
+  });
+});
 
 describe("cleanupComposeStack", () => {
   it("targets one generated project and removes its temporary environment", async () => {

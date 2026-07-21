@@ -351,7 +351,7 @@ describe("remote organizer persistence foundation", () => {
           ),
         ),
     ).resolves.toHaveLength(1);
-    await expect(
+    const replacements = await Promise.all([
       repository.replaceEventAuthorizationFromRenewal({
         tokenDigest: renewalInput.tokenDigest,
         organizerAccountId: account.accountId,
@@ -360,8 +360,6 @@ describe("remote organizer persistence foundation", () => {
         scopeSet: ["read:accounts"],
         now: new Date("2030-01-01T00:10:00.000Z"),
       }),
-    ).resolves.toBe(true);
-    await expect(
       repository.replaceEventAuthorizationFromRenewal({
         tokenDigest: renewalInput.tokenDigest,
         organizerAccountId: account.accountId,
@@ -370,7 +368,8 @@ describe("remote organizer persistence foundation", () => {
         scopeSet: ["read:accounts"],
         now: new Date("2030-01-01T00:11:00.000Z"),
       }),
-    ).resolves.toBe(false);
+    ]);
+    expect(replacements.sort()).toEqual([false, true]);
     expect(
       await database
         .select()

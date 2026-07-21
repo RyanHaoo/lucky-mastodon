@@ -47,6 +47,14 @@ const dispatchCases = [
       replyToStatusId: "status-1",
     },
   ],
+  [
+    "publish_unsupported_feedback",
+    {
+      remoteCode: "remote_response_invalid",
+      recipientAccountId: "account-1",
+      replyToStatusId: "status-remote",
+    },
+  ],
   ["close_public_giveaway", { eventId: "event-1" }],
   [
     "freeze_favorite_candidates",
@@ -89,7 +97,11 @@ describe("durable task dispatch", () => {
         now,
         leaseExpiresAt: new Date("2026-07-18T04:00:05.000Z"),
       });
-      expect(handlers[taskType]).toHaveBeenCalledWith(payload);
+      expect(handlers[taskType]).toHaveBeenCalledWith(
+        taskType === "process_mention_notification"
+          ? { ...payload, attemptCount: 1 }
+          : payload,
+      );
       expect(taskStore.succeedTask).toHaveBeenCalledWith(`task-${taskType}`);
       expect(taskStore.failTask).not.toHaveBeenCalled();
     },
@@ -184,6 +196,34 @@ describe("durable task dispatch", () => {
     });
 
     await executor.pollOnce();
+    expect(taskStore.failTask).toHaveBeenCalledWith(
+      "task-exhausted",
+      "remote_timeout",
+    );
+    expect(taskStore.retryTask).not.toHaveBeenCalled();
+  });
+
+  it("fails a retryable task after the third bounded attempt", async () => {
+    const retryAt = new Date("2026-07-18T04:01:00.000Z");
+    const taskStore = createTaskStore();
+    vi.mocked(taskStore.claimNextTask).mockResolvedValue({
+      taskId: "task-exhausted",
+      taskType: "close_public_giveaway",
+      payload: { eventId: "event-1" },
+      attemptCount: 3,
+    });
+    const handlers = createHandlers();
+    vi.mocked(handlers.close_public_giveaway).mockRejectedValue(
+      new TaskHandlerError("remote_timeout", { retryable: true, retryAt }),
+    );
+    const executor = createDurableTaskExecutor({
+      taskStore,
+      handlers,
+      leaseOwner: "worker-1",
+    });
+
+    await executor.pollOnce();
+
     expect(taskStore.failTask).toHaveBeenCalledWith(
       "task-exhausted",
       "remote_timeout",

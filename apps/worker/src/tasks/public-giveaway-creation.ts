@@ -6,8 +6,10 @@ import {
 } from "@lucky-mastodon/db";
 import {
   getPublicGiveawayUnsupportedFeedback,
+  isRemoteCompatibilityCode,
   PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
   type PublicGiveawayUnsupportedClassification,
+  REMOTE_COMPATIBILITY_CODES,
 } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
 import {
@@ -201,7 +203,13 @@ interface ProcessMentionNotificationDependencies {
 export function createProcessMentionNotificationHandler(
   dependencies: ProcessMentionNotificationDependencies,
 ) {
-  return async ({ notificationId }: { readonly notificationId: string }) => {
+  return async ({
+    notificationId,
+    attemptCount = 1,
+  }: {
+    readonly notificationId: string;
+    readonly attemptCount?: number;
+  }) => {
     const receivedAt = dependencies.clock?.() ?? new Date();
     const notification = await dependencies.loadNotification(notificationId);
 
@@ -288,14 +296,49 @@ export function createProcessMentionNotificationHandler(
           canonicalStatusUri: status.uri as string,
         });
       } catch (error) {
-        throw remotePreparationError(error, receivedAt);
+        const preparationError = remotePreparationError(error, receivedAt);
+        if (preparationError.retryable && attemptCount < 3) {
+          throw preparationError;
+        }
+        const organizer = await dependencies.repository.upsertAccount({
+          instanceOrigin: status.author.instanceOrigin,
+          mastodonAccountId: status.author.mastodonAccountId,
+          canonicalActorUri: status.author.canonicalActorUri,
+          homeInstanceOrigin,
+          homeMastodonAccountId: null,
+          acct: status.author.acct,
+          url: status.author.url,
+          lastSeenAt: receivedAt,
+        });
+        await dependencies.repository.recordInboundNotification({
+          notificationId,
+          notificationType: notification.notificationType,
+          rawReceivedAt: receivedAt,
+          processingState: "ignored",
+          reasonCode: preparationError.code,
+        });
+        if (isRemoteCompatibilityCode(preparationError.code)) {
+          await dependencies.repository.enqueueTask({
+            taskType: "publish_unsupported_feedback",
+            idempotencyKey: `publish_remote_feedback:${notificationId}`,
+            payload: {
+              remoteCode: preparationError.code,
+              recipientAccountId: organizer.accountId,
+              replyToStatusId: status.mastodonStatusId,
+            },
+            runAt: receivedAt,
+          });
+        }
+        return;
       }
     }
     if (
       classification.organizerClassification === "remote_instance" &&
       remotePreparation === undefined
     ) {
-      throw new TaskHandlerError("remote_instance_incompatible");
+      throw new TaskHandlerError(
+        REMOTE_COMPATIBILITY_CODES.metadataIncompatible,
+      );
     }
     const organizer = await dependencies.repository.upsertAccount({
       instanceOrigin: status.author.instanceOrigin,
@@ -362,7 +405,7 @@ function remotePreparationError(error: unknown, now: Date): TaskHandlerError {
     typeof error.code === "string" &&
     error.code.startsWith("remote_")
       ? error.code
-      : "remote_instance_incompatible";
+      : REMOTE_COMPATIBILITY_CODES.metadataIncompatible;
   const retryable =
     typeof error === "object" &&
     error !== null &&

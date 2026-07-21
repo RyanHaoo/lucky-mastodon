@@ -1,12 +1,11 @@
-import {
-  PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
-  type PublicGiveawayUnsupportedClassification,
-} from "@lucky-mastodon/domain";
+import { PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS } from "@lucky-mastodon/domain";
 import { describe, expect, it, vi } from "vitest";
 import { createDurableTaskExecutor } from "./durable-task-executor.js";
+import { TaskHandlerError } from "./public-giveaway-creation.js";
 import {
   createPublishUnsupportedFeedbackHandler,
   type PublicGiveawayFeedbackRepository,
+  type PublishUnsupportedFeedbackPayload,
 } from "./public-giveaway-feedback.js";
 
 const now = new Date("2026-07-18T04:00:00.000Z");
@@ -94,6 +93,41 @@ describe("publish_unsupported_feedback", () => {
     expect(repository.markPublicationPublished).not.toHaveBeenCalled();
   });
 
+  it("publishes content-free guidance for a terminal remote failure", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "publication-feedback-remote",
+      state: "pending",
+    });
+    const publish = vi.fn().mockResolvedValue({
+      statusId: "bot-feedback-remote",
+      url: null,
+    });
+    const handler = createPublishUnsupportedFeedbackHandler({
+      repository,
+      publish,
+      locale: "zh-CN",
+    });
+
+    await handler({
+      remoteCode: "remote_destination_unsafe",
+      recipientAccountId: "organizer-1",
+      replyToStatusId: "status-remote",
+    });
+
+    expect(repository.createPublication).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageKey: "PublicGiveaway.remoteUnsafe",
+        idempotencyKey: expect.stringContaining("remote_destination_unsafe"),
+      }),
+    );
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: expect.stringContaining("安全检查"),
+      }),
+    );
+  });
+
   it("records publication failure and preserves error propagation", async () => {
     const repository = createRepository();
     vi.mocked(repository.createPublication).mockResolvedValue({
@@ -105,9 +139,16 @@ describe("publish_unsupported_feedback", () => {
       repository,
       publish,
       locale: "zh-CN",
+      clock: () => now,
     });
 
-    await expect(handler(payload)).rejects.toThrow("network failure");
+    const failure = handler(payload);
+    await expect(failure).rejects.toBeInstanceOf(TaskHandlerError);
+    await expect(failure).rejects.toMatchObject({
+      code: "mastodon_publication_failed",
+      retryable: true,
+      retryAt: new Date("2026-07-18T04:05:00.000Z"),
+    });
     expect(repository.markPublicationFailed).toHaveBeenCalledWith({
       publicationId: "publication-feedback-1",
       errorCode: "mastodon_publication_failed",
@@ -166,11 +207,9 @@ describe("unsupported feedback task dispatch", () => {
 });
 
 function createTaskHandlers(
-  publishUnsupportedFeedback: (payload: {
-    classification: PublicGiveawayUnsupportedClassification;
-    recipientAccountId: string;
-    replyToStatusId: string;
-  }) => Promise<void>,
+  publishUnsupportedFeedback: (
+    payload: PublishUnsupportedFeedbackPayload,
+  ) => Promise<void>,
 ) {
   return {
     process_mention_notification: vi.fn(),
