@@ -85,6 +85,10 @@ export interface LocalTestClient {
     input: PrepareCreationFlowInput,
   ): Promise<{ creationUrl: string }>;
   configureModel(input: ConfigureModelInput): Promise<ModelScenarioSnapshot>;
+  configureMastodon(
+    scenario: MastodonScenarioName,
+    options?: { preserveState?: boolean },
+  ): Promise<MastodonScenarioSnapshot>;
   readState(): Promise<SanitizedLocalTestState>;
 }
 
@@ -227,12 +231,10 @@ export function createLocalTestClient(
   }
 
   async function configureMastodon(
-    scenario: CreationMastodonScenarioName,
+    scenario: MastodonScenarioName,
+    options: { preserveState?: boolean } = {},
   ): Promise<MastodonScenarioSnapshot> {
-    if (
-      !isMastodonScenarioName(scenario) ||
-      !isCreationMastodonScenarioName(scenario)
-    ) {
+    if (!isMastodonScenarioName(scenario)) {
       throw new LocalTestClientError(
         "INVALID_SCENARIO",
         "Mastodon scenario does not produce a supported creation flow.",
@@ -241,7 +243,7 @@ export function createLocalTestClient(
     return requestJson<MastodonScenarioSnapshot>("/mastodon/__test/scenario", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ scenario }),
+      body: JSON.stringify({ scenario, preserveState: options.preserveState }),
     });
   }
 
@@ -378,5 +380,5 @@ export function createLocalTestClient(
     return { creationUrl: creationUrl.href };
   }
 
-  return { configureModel, prepareCreationFlow, readState };
+  return { configureMastodon, configureModel, prepareCreationFlow, readState };
 }

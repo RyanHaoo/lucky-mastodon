@@ -30,6 +30,8 @@ function createHandlers(): PublicGiveawayTaskHandlers {
     wait_public_randomness: vi.fn(),
     publish_result_notification: vi.fn(),
     cleanup_event_authorization: vi.fn(),
+    check_event_authorization: vi.fn(),
+    publish_authorization_renewal: vi.fn(),
   };
 }
 
@@ -57,6 +59,8 @@ const dispatchCases = [
   ["wait_public_randomness", { eventId: "event-1" }],
   ["publish_result_notification", { eventId: "event-1" }],
   ["cleanup_event_authorization", { eventId: "event-1" }],
+  ["check_event_authorization", { eventId: "event-1" }],
+  ["publish_authorization_renewal", { renewalLinkId: "renewal-1" }],
 ] as const;
 
 describe("durable task dispatch", () => {

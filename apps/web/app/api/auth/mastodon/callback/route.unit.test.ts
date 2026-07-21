@@ -90,4 +90,27 @@ describe("Mastodon OAuth callback route", () => {
       expect.anything(),
     );
   });
+
+  it("completes renewal without creating an event-session cookie", async () => {
+    completeOAuth.mockResolvedValue({
+      ok: true,
+      redirectPath: "/zh-CN/renew/token-1?renewalSuccess=1",
+      expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+    });
+
+    const response = await GET(
+      new Request(
+        "https://app.example/api/auth/mastodon/callback?state=renew-state&code=renew-code",
+        { headers: { cookie: "lucky_oauth_attempt=renew-browser-nonce" } },
+      ),
+    );
+
+    expect(response.headers.get("location")).toBe(
+      "https://app.example/zh-CN/renew/token-1?renewalSuccess=1",
+    );
+    expect(response.headers.get("set-cookie")).not.toContain("lucky_session=");
+    expect(response.headers.get("set-cookie")).toContain(
+      "lucky_oauth_attempt=;",
+    );
+  });
 });

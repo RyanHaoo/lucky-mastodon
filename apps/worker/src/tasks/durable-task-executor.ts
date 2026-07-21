@@ -60,6 +60,12 @@ export interface PublicGiveawayTaskHandlers {
   readonly cleanup_event_authorization?: (payload: {
     eventId: string;
   }) => Promise<void>;
+  readonly check_event_authorization?: (payload: {
+    eventId: string;
+  }) => Promise<void>;
+  readonly publish_authorization_renewal?: (payload: {
+    renewalLinkId: string;
+  }) => Promise<void>;
 }
 
 interface DurableTaskExecutorDependencies {
@@ -194,6 +200,20 @@ async function dispatchTask(
       }
       return handlers.cleanup_event_authorization({
         eventId: requiredString(task.payload, "eventId"),
+      });
+    case "check_event_authorization":
+      if (!handlers.check_event_authorization) {
+        throw new Error("Authorization health handler is unavailable.");
+      }
+      return handlers.check_event_authorization({
+        eventId: requiredString(task.payload, "eventId"),
+      });
+    case "publish_authorization_renewal":
+      if (!handlers.publish_authorization_renewal) {
+        throw new Error("Authorization renewal handler is unavailable.");
+      }
+      return handlers.publish_authorization_renewal({
+        renewalLinkId: requiredString(task.payload, "renewalLinkId"),
       });
     default:
       throw new TaskHandlerError("unsupported_task_type");

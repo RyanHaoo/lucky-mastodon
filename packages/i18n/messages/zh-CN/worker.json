@@ -7,6 +7,7 @@
     "resultEveryoneWins": "{mentions} 本次抽奖的所有参与者均获奖，无需使用公开随机数。\n详情：{detailsUrl}",
     "resultSelectedWinners": "{mentions} 抽奖结果已产生。\n详情：{detailsUrl}",
     "eventFailure": "抽奖未能完成（{failureCode}）。\n详情：{detailsUrl}",
+    "authorizationRenewal": "{mention} 此抽奖的授权已失效。请在截止前重新授权：{renewalUrl}",
     "unsupportedPrivateEvent": "当前版本不支持私密抽奖，请使用公开或未列出的帖子发起抽奖。",
     "unsupportedDirectMention": "当前版本不支持通过私信发起抽奖，请使用公开或未列出的帖子。",
     "unsupportedRemoteOrganizer": "当前版本仅支持与机器人位于同一站点的发起者。",

@@ -24,7 +24,11 @@ import {
   createSystemTestRandomnessBoundary,
 } from "./randomness/drand-randomness.js";
 import { createDurableTaskExecutor } from "./tasks/durable-task-executor.js";
-import { createCleanupEventAuthorizationHandler } from "./tasks/public-giveaway-authorization.js";
+import {
+  createCheckEventAuthorizationHandler,
+  createCleanupEventAuthorizationHandler,
+  createPublishAuthorizationRenewalHandler,
+} from "./tasks/public-giveaway-authorization.js";
 import {
   createEncryptedCreationSecret,
   createProcessMentionNotificationHandler,
@@ -291,6 +295,62 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             fetch: systemTestRemoteFetch,
           }).revokeToken(input);
         },
+      }),
+      check_event_authorization: createCheckEventAuthorizationHandler({
+        repository,
+        decryptCredential: (encryptedCredential) =>
+          decryptStoredCreationToken(
+            encryptedCredential,
+            config.credentialEncryptionKey,
+          ),
+        createRenewalSecret: (createdAt) =>
+          createEncryptedCreationSecret(
+            createdAt,
+            config.credentialEncryptionKey,
+          ),
+        blockedMastodonOrigins: config.blockedMastodonOrigins,
+        checkAuthorization: async (input) => {
+          const registration = await repository.findRemoteOauthRegistration(
+            input.oauthRegistrationId,
+          );
+          if (
+            !registration ||
+            registration.status !== "active" ||
+            registration.instanceOrigin !== input.instanceOrigin
+          ) {
+            return "invalid";
+          }
+          try {
+            const identity = await createRemoteMastodonClient({
+              origin: input.instanceOrigin,
+              fetch: systemTestRemoteFetch,
+            }).verifyCredentials(input.accessToken, input.canonicalActorUri);
+            return identity.mastodonAccountId === input.homeMastodonAccountId
+              ? "valid"
+              : "invalid";
+          } catch (error) {
+            if (
+              typeof error === "object" &&
+              error !== null &&
+              "code" in error &&
+              error.code === "remote_denied"
+            ) {
+              return "invalid";
+            }
+            throw error;
+          }
+        },
+      }),
+      publish_authorization_renewal: createPublishAuthorizationRenewalHandler({
+        repository,
+        decryptRenewalToken: (encryptedToken) =>
+          decryptStoredCreationToken(
+            encryptedToken,
+            config.credentialEncryptionKey,
+          ),
+        publish: (request) => mastodon.publish(request),
+        publicWebOrigin: config.appOrigin,
+        locale: defaultLocale,
       }),
     };
     const executor = createDurableTaskExecutor({

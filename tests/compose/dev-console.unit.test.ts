@@ -8,6 +8,14 @@ import type {
 
 function createClient(): LocalTestClient {
   return {
+    configureMastodon: vi.fn(async (scenario) => ({
+      scenario,
+      notificationEmissions: 0,
+      publicationAttempts: 0,
+      publications: [],
+      registrations: 0,
+      revocations: 0,
+    })),
     configureModel: vi.fn(async ({ scenario, delayMs = 0 }) => ({
       scenario,
       delayMs,

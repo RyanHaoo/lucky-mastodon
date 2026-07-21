@@ -331,6 +331,7 @@ describe("remote organizer persistence foundation", () => {
       tokenDigest: `renewal-${suffix}`,
       encryptedToken: "v1.encrypted-renewal-token",
       expiresAt: new Date("2030-01-01T00:30:00.000Z"),
+      publicationTaskRunAt: new Date("2030-01-01T00:00:00.000Z"),
     };
     const first =
       await repository.createOrGetAuthorizationRenewalLink(renewalInput);
@@ -339,6 +340,17 @@ describe("remote organizer persistence foundation", () => {
       tokenDigest: `ignored-${suffix}`,
     });
     expect(second.renewalLinkId).toBe(first.renewalLinkId);
+    await expect(
+      database
+        .select()
+        .from(durableTasks)
+        .where(
+          eq(
+            durableTasks.idempotencyKey,
+            `publish_authorization_renewal:${first.renewalLinkId}`,
+          ),
+        ),
+    ).resolves.toHaveLength(1);
     await expect(
       repository.replaceEventAuthorizationFromRenewal({
         tokenDigest: renewalInput.tokenDigest,

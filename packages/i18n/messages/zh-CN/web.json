@@ -123,6 +123,20 @@
         "submissionFailed": "暂时无法创建抽奖，请稍后重试。"
       }
     },
+    "renewal": {
+      "title": "恢复抽奖授权",
+      "description": "此抽奖仍在进行，但读取参与名单所需的 Mastodon 授权已失效。请使用原发布账号重新授权。",
+      "account": "需要授权的账号",
+      "cta": "前往 Mastodon 重新授权",
+      "successTitle": "授权已恢复",
+      "success": "新的授权已安全保存。抽奖设置和截止时间没有改变。",
+      "notAvailableTitle": "无法恢复授权",
+      "notAvailable": "此恢复链接无效，或抽奖已不再接受授权更新。",
+      "expired": "恢复链接已过期，抽奖无法继续更新授权。",
+      "alreadyUsed": "此恢复链接已经使用，不能再次提交。",
+      "blocked": "该实例目前不接受授权更新，请联系站点运营者。",
+      "failed": "暂时无法恢复授权，请稍后从原链接重试。"
+    },
     "details": {
       "targetPost": "查看目标嘟文",
       "timelineDescription": "以下是该抽奖活动按时间记录的公开事件。每个阶段均可独立展开或收起。",

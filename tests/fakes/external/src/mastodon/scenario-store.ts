@@ -230,6 +230,10 @@ export class MastodonScenarioStore {
     this.registrations.clear();
   }
 
+  setScenario(scenario: MastodonScenarioName): void {
+    this.scenario = scenario;
+  }
+
   snapshot(): MastodonScenarioSnapshot {
     return {
       scenario: this.scenario,
@@ -264,7 +268,10 @@ export class MastodonScenarioStore {
   }
 
   isOrganizerToken(token: string | undefined): boolean {
-    return token === mastodonFakeTokens.organizer;
+    return (
+      this.scenario !== "remote-authorization-invalid" &&
+      token === mastodonFakeTokens.organizer
+    );
   }
 
   getAccount(id: string, origin: string): MastodonAccountFixture | undefined {

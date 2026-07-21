@@ -834,25 +834,63 @@ export class PublicGiveawayRepository {
   }
 
   async createOrGetAuthorizationRenewalLink(
-    input: typeof schema.authorizationRenewalLinks.$inferInsert,
+    input: typeof schema.authorizationRenewalLinks.$inferInsert & {
+      publicationTaskRunAt?: Date;
+    },
   ): Promise<AuthorizationRenewalLinkRecord> {
-    const [created] = await this.database
-      .insert(schema.authorizationRenewalLinks)
-      .values(input)
-      .onConflictDoNothing({ target: schema.authorizationRenewalLinks.eventId })
-      .returning();
-    if (created) {
-      return created;
-    }
-    const [existing] = await this.database
+    return this.database.transaction(async (transaction) => {
+      const { publicationTaskRunAt: _publicationTaskRunAt, ...values } = input;
+      const [created] = await transaction
+        .insert(schema.authorizationRenewalLinks)
+        .values(values)
+        .onConflictDoNothing({
+          target: schema.authorizationRenewalLinks.eventId,
+        })
+        .returning();
+      const link =
+        created ??
+        (
+          await transaction
+            .select()
+            .from(schema.authorizationRenewalLinks)
+            .where(eq(schema.authorizationRenewalLinks.eventId, input.eventId))
+            .limit(1)
+        )[0];
+      if (!link) {
+        throw new Error("Renewal-link conflict returned no row.");
+      }
+      if (created && input.publicationTaskRunAt) {
+        await transaction.insert(schema.durableTasks).values({
+          taskType: "publish_authorization_renewal",
+          idempotencyKey: `publish_authorization_renewal:${link.renewalLinkId}`,
+          payload: { renewalLinkId: link.renewalLinkId },
+          runAt: input.publicationTaskRunAt,
+        });
+      }
+      return link;
+    });
+  }
+
+  async findAuthorizationRenewalLink(
+    renewalLinkId: string,
+  ): Promise<AuthorizationRenewalLinkRecord | null> {
+    const [link] = await this.database
       .select()
       .from(schema.authorizationRenewalLinks)
-      .where(eq(schema.authorizationRenewalLinks.eventId, input.eventId))
+      .where(eq(schema.authorizationRenewalLinks.renewalLinkId, renewalLinkId))
       .limit(1);
-    if (!existing) {
-      throw new Error("Renewal-link conflict returned no row.");
-    }
-    return existing;
+    return link ?? null;
+  }
+
+  async findAuthorizationRenewalLinkByEventId(
+    eventId: string,
+  ): Promise<AuthorizationRenewalLinkRecord | null> {
+    const [link] = await this.database
+      .select()
+      .from(schema.authorizationRenewalLinks)
+      .where(eq(schema.authorizationRenewalLinks.eventId, eventId))
+      .limit(1);
+    return link ?? null;
   }
 
   async findAuthorizationRenewalLinkByTokenDigest(
@@ -864,6 +902,32 @@ export class PublicGiveawayRepository {
       .where(eq(schema.authorizationRenewalLinks.tokenDigest, tokenDigest))
       .limit(1);
     return link ?? null;
+  }
+
+  async findAuthorizationRenewalContextByTokenDigest(tokenDigest: string) {
+    const link =
+      await this.findAuthorizationRenewalLinkByTokenDigest(tokenDigest);
+    if (!link) return null;
+    const [event, authorization, organizer, registration] = await Promise.all([
+      this.findEvent(link.eventId),
+      this.findEventAuthorization(link.eventId),
+      this.findAccount(link.organizerAccountId),
+      link.oauthRegistrationId
+        ? this.findRemoteOauthRegistration(link.oauthRegistrationId)
+        : Promise.resolve(null),
+    ]);
+    if (!event || !authorization || !organizer) return null;
+    return { link, event, authorization, organizer, registration };
+  }
+
+  async markAuthorizationRenewalLinkDelivered(
+    renewalLinkId: string,
+    publicationId: string,
+  ): Promise<void> {
+    await this.database
+      .update(schema.authorizationRenewalLinks)
+      .set({ deliveryPublicationId: publicationId })
+      .where(eq(schema.authorizationRenewalLinks.renewalLinkId, renewalLinkId));
   }
 
   async replaceEventAuthorizationFromRenewal(input: {
@@ -889,6 +953,19 @@ export class PublicGiveawayRepository {
         link.expiresAt.getTime() <= input.now.getTime() ||
         link.organizerAccountId !== input.organizerAccountId ||
         link.oauthRegistrationId !== input.oauthRegistrationId
+      ) {
+        return false;
+      }
+      const [event] = await transaction
+        .select()
+        .from(schema.publicGiveaways)
+        .where(eq(schema.publicGiveaways.eventId, link.eventId))
+        .for("update")
+        .limit(1);
+      if (
+        !event ||
+        event.state !== "active" ||
+        event.deadlineAt.getTime() <= input.now.getTime()
       ) {
         return false;
       }

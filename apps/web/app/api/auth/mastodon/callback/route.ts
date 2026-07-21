@@ -30,7 +30,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
   const response = NextResponse.redirect(redirectUrl);
   response.cookies.delete(OAUTH_ATTEMPT_COOKIE);
-  if (result.ok) {
+  if (result.ok && "sessionReference" in result) {
     response.cookies.set(WEB_SESSION_COOKIE, result.sessionReference, {
       httpOnly: true,
       secure: redirectUrl.protocol === "https:",

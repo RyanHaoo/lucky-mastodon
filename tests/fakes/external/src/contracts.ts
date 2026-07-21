@@ -12,6 +12,7 @@ export const mastodonScenarioNames = [
   "remote-supported",
   "remote-oauth-author-mismatch",
   "remote-status-mismatch",
+  "remote-authorization-invalid",
   "oauth-author-mismatch",
   "external-failure",
 ] as const;

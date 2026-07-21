@@ -134,6 +134,36 @@ export interface CreationFlowRepository {
     | { kind: "limit_reached" }
     | { kind: "invalid_link" }
   >;
+  findAuthorizationRenewalContextByTokenDigest?(tokenDigest: string): Promise<{
+    link: {
+      renewalLinkId: string;
+      eventId: string;
+      organizerAccountId: string;
+      oauthRegistrationId: string | null;
+      expiresAt: Date;
+      usedAt: Date | null;
+    };
+    event: { state: string; deadlineAt: Date };
+    authorization: {
+      instanceOrigin: string | null;
+      oauthRegistrationId: string | null;
+      credentialState: string;
+    };
+    organizer: AccountView;
+    registration: {
+      registrationId: string;
+      instanceOrigin: string;
+      status: string;
+    } | null;
+  } | null>;
+  replaceEventAuthorizationFromRenewal?(input: {
+    tokenDigest: string;
+    organizerAccountId: string;
+    oauthRegistrationId: string | null;
+    encryptedCredential: string;
+    scopeSet: string[];
+    now: Date;
+  }): Promise<boolean>;
 }
 
 export interface MastodonOAuthClient {
@@ -177,7 +207,8 @@ export interface MastodonOAuthClient {
   revoke?(accessToken: string): Promise<void>;
 }
 
-interface OAuthAttempt {
+export interface OAuthAttempt {
+  purpose?: "creation" | "renewal";
   state: string;
   codeVerifier: string;
   creationToken: string;
@@ -189,6 +220,9 @@ interface OAuthAttempt {
   oauthRegistrationId: string | null;
   canonicalActorUri: string | null;
   canonicalStatusUri: string | null;
+  renewalLinkId?: string;
+  eventId?: string;
+  expectedHomeMastodonAccountId?: string | null;
   expiresAt: Date;
 }
 
@@ -588,7 +622,11 @@ export type OAuthFailureCode =
   | "author_mismatch"
   | "browser_binding_mismatch"
   | "remote_origin_blocked"
-  | "target_mismatch";
+  | "target_mismatch"
+  | "renewal_not_available"
+  | "renewal_expired"
+  | "renewal_already_used"
+  | "renewal_failed";
 
 export type OAuthStartResult =
   | {
@@ -599,6 +637,60 @@ export type OAuthStartResult =
       expiresAt: Date;
     }
   | { ok: false; code: OAuthFailureCode; redirectPath: string };
+
+export function beginBoundMastodonOAuthAttempt(input: {
+  purpose: "creation" | "renewal";
+  subjectToken: string;
+  subjectId: string;
+  locale: Locale;
+  now: Date;
+  oauthClient: MastodonOAuthClient;
+  origin: string;
+  oauthRegistrationId: string | null;
+  canonicalActorUri: string | null;
+  canonicalStatusUri?: string | null;
+  eventId?: string;
+  expectedHomeMastodonAccountId?: string | null;
+  attempts: OAuthAttemptStore;
+}): OAuthStartResult {
+  const state = randomBytes(32).toString("base64url");
+  const codeVerifier = randomBytes(48).toString("base64url");
+  const codeChallenge = createHash("sha256")
+    .update(codeVerifier, "ascii")
+    .digest("base64url");
+  const browserNonce = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(input.now.getTime() + OAUTH_ATTEMPT_TTL_MS);
+  input.attempts.set({
+    purpose: input.purpose,
+    state,
+    codeVerifier,
+    creationToken: input.subjectToken,
+    creationLinkId: input.subjectId,
+    locale: input.locale,
+    browserNonceDigest: digestBrowserNonce(browserNonce),
+    oauthClient: input.oauthClient,
+    origin: input.origin,
+    oauthRegistrationId: input.oauthRegistrationId,
+    canonicalActorUri: input.canonicalActorUri,
+    canonicalStatusUri: input.canonicalStatusUri ?? null,
+    renewalLinkId: input.purpose === "renewal" ? input.subjectId : undefined,
+    eventId: input.eventId,
+    expectedHomeMastodonAccountId: input.expectedHomeMastodonAccountId,
+    expiresAt,
+  });
+  return {
+    ok: true,
+    state,
+    browserNonce,
+    expiresAt,
+    authorizationUrl: input.oauthClient.createAuthorizationUrl({
+      state,
+      codeChallenge,
+      codeChallengeMethod: "S256",
+      scopes: input.oauthClient.requiredScopes ?? REQUIRED_OAUTH_SCOPES,
+    }),
+  };
+}
 
 export async function startMastodonOAuth(
   input: { creationToken: string; locale: Locale; now: Date },
@@ -666,47 +758,30 @@ export async function startMastodonOAuth(
     return { ok: false, code: "remote_organizer", redirectPath };
   }
 
-  const state = randomBytes(32).toString("base64url");
-  const codeVerifier = randomBytes(48).toString("base64url");
-  const codeChallenge = createHash("sha256")
-    .update(codeVerifier, "ascii")
-    .digest("base64url");
-  const browserNonce = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(input.now.getTime() + OAUTH_ATTEMPT_TTL_MS);
-
-  dependencies.attempts.set({
-    state,
-    codeVerifier,
-    creationToken: input.creationToken,
-    creationLinkId: link.creationLinkId,
+  return beginBoundMastodonOAuthAttempt({
+    purpose: "creation",
+    subjectToken: input.creationToken,
+    subjectId: link.creationLinkId,
     locale: input.locale,
-    browserNonceDigest: digestBrowserNonce(browserNonce),
+    now: input.now,
     oauthClient,
     origin,
     oauthRegistrationId: link.oauthRegistrationId ?? null,
     canonicalActorUri: organizer.canonicalActorUri ?? null,
     canonicalStatusUri: targetPost.canonicalStatusUri ?? null,
-    expiresAt,
+    attempts: dependencies.attempts,
   });
-
-  return {
-    ok: true,
-    state,
-    browserNonce,
-    expiresAt,
-    authorizationUrl: oauthClient.createAuthorizationUrl({
-      state,
-      codeChallenge,
-      codeChallengeMethod: "S256",
-      scopes: oauthClient.requiredScopes ?? REQUIRED_OAUTH_SCOPES,
-    }),
-  };
 }
 
 export type OAuthCallbackResult =
   | {
       ok: true;
       sessionReference: string;
+      redirectPath: string;
+      expiresAt: Date;
+    }
+  | {
+      ok: true;
       redirectPath: string;
       expiresAt: Date;
     }
@@ -725,6 +800,8 @@ export async function completeMastodonOAuth(
     oauthClient: MastodonOAuthClient;
     attempts: OAuthAttemptStore;
     pendingGrants: PendingGrantStore;
+    credentialEncryptionKey?: string;
+    blockedMastodonOrigins?: ReadonlySet<string>;
     createSessionReference?: () => string;
   },
 ): Promise<OAuthCallbackResult> {
@@ -744,11 +821,30 @@ export async function completeMastodonOAuth(
     attempt.locale,
     attempt.creationToken,
   );
+  const purposeRedirectPath =
+    attempt.purpose === "renewal"
+      ? `/${attempt.locale}/renew/${encodeURIComponent(attempt.creationToken)}`
+      : redirectPath;
   if (input.error) {
-    return { ok: false, code: "oauth_denied", redirectPath };
+    return {
+      ok: false,
+      code: "oauth_denied",
+      redirectPath: purposeRedirectPath,
+    };
   }
   if (!input.code) {
-    return { ok: false, code: "oauth_exchange_failed", redirectPath };
+    return {
+      ok: false,
+      code: "oauth_exchange_failed",
+      redirectPath: purposeRedirectPath,
+    };
+  }
+
+  if (attempt.purpose === "renewal") {
+    return completeRenewalOAuth(
+      { attempt, code: input.code, now: input.now },
+      dependencies,
+    );
   }
 
   const link = await findCreationLink(
@@ -875,6 +971,112 @@ export async function completeMastodonOAuth(
   });
 
   return { ok: true, sessionReference, redirectPath, expiresAt };
+}
+
+async function completeRenewalOAuth(
+  input: { attempt: OAuthAttempt; code: string; now: Date },
+  dependencies: {
+    repository: CreationFlowRepository;
+    credentialEncryptionKey?: string;
+    blockedMastodonOrigins?: ReadonlySet<string>;
+  },
+): Promise<OAuthCallbackResult> {
+  const { attempt } = input;
+  const redirectPath = `/${attempt.locale}/renew/${encodeURIComponent(
+    attempt.creationToken,
+  )}`;
+  if (
+    !dependencies.repository.findAuthorizationRenewalContextByTokenDigest ||
+    !dependencies.repository.replaceEventAuthorizationFromRenewal ||
+    !dependencies.credentialEncryptionKey
+  ) {
+    return { ok: false, code: "renewal_failed", redirectPath };
+  }
+  const context =
+    await dependencies.repository.findAuthorizationRenewalContextByTokenDigest(
+      digestCreationToken(attempt.creationToken),
+    );
+  if (
+    !context ||
+    context.link.renewalLinkId !== attempt.renewalLinkId ||
+    context.link.eventId !== attempt.eventId ||
+    context.link.organizerAccountId !== context.organizer.accountId ||
+    context.link.oauthRegistrationId !== attempt.oauthRegistrationId ||
+    context.authorization.oauthRegistrationId !== attempt.oauthRegistrationId ||
+    context.authorization.instanceOrigin !== attempt.origin ||
+    context.registration?.instanceOrigin !== attempt.origin ||
+    context.registration?.status !== "active" ||
+    context.event.state !== "active" ||
+    context.authorization.credentialState !== "active"
+  ) {
+    return { ok: false, code: "renewal_not_available", redirectPath };
+  }
+  if (context.link.usedAt) {
+    return { ok: false, code: "renewal_already_used", redirectPath };
+  }
+  if (
+    context.link.expiresAt.getTime() <= input.now.getTime() ||
+    context.event.deadlineAt.getTime() <= input.now.getTime()
+  ) {
+    return { ok: false, code: "renewal_expired", redirectPath };
+  }
+  if (dependencies.blockedMastodonOrigins?.has(attempt.origin)) {
+    return { ok: false, code: "remote_origin_blocked", redirectPath };
+  }
+
+  let grant: Awaited<ReturnType<MastodonOAuthClient["exchangeCode"]>>;
+  try {
+    grant = await attempt.oauthClient.exchangeCode({
+      code: input.code,
+      codeVerifier: attempt.codeVerifier,
+    });
+  } catch {
+    return { ok: false, code: "oauth_exchange_failed", redirectPath };
+  }
+  try {
+    const identity = await attempt.oauthClient.verifyCredentials(
+      grant.accessToken,
+      attempt.canonicalActorUri,
+    );
+    if (
+      !attempt.canonicalActorUri ||
+      identity.canonicalActorUri !== attempt.canonicalActorUri ||
+      identity.id !== attempt.expectedHomeMastodonAccountId ||
+      !hasRequiredScopes(
+        grant.scopes,
+        attempt.oauthClient.requiredScopes ?? REQUIRED_OAUTH_SCOPES,
+      )
+    ) {
+      await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
+      return { ok: false, code: "author_mismatch", redirectPath };
+    }
+    const replaced =
+      await dependencies.repository.replaceEventAuthorizationFromRenewal({
+        tokenDigest: digestCreationToken(attempt.creationToken),
+        organizerAccountId: context.organizer.accountId,
+        oauthRegistrationId: attempt.oauthRegistrationId,
+        encryptedCredential: JSON.stringify(
+          encryptCredential(
+            grant.accessToken,
+            dependencies.credentialEncryptionKey,
+          ),
+        ),
+        scopeSet: [...grant.scopes].sort(),
+        now: input.now,
+      });
+    if (!replaced) {
+      await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
+      return { ok: false, code: "renewal_already_used", redirectPath };
+    }
+    return {
+      ok: true,
+      redirectPath: `${redirectPath}?renewalSuccess=1`,
+      expiresAt: input.now,
+    };
+  } catch {
+    await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
+    return { ok: false, code: "renewal_failed", redirectPath };
+  }
 }
 
 export interface ConfirmationValues {

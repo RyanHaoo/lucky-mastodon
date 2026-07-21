@@ -619,6 +619,115 @@ test("runs a remote giveaway through authoritative freeze and credential cleanup
   ).toBe(true);
 });
 
+test("renews an invalid remote event authorization once before freeze", async ({
+  context,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await resetCoreDatabase();
+  await context.clearCookies();
+  await openAuthorizedCreationPage(page, "remote-supported", testInfo);
+  const title = `Remote renewal ${Date.now()}`;
+  await fillManualDraft(page, {
+    title,
+    deadline: formatLocalDateTime(
+      new Date(Date.now() + 25 * 60 * 60_000),
+      "Asia/Shanghai",
+    ),
+    winnerCount: "1",
+  });
+  await page
+    .getByRole("button", { name: messages.confirmation.submit })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    messages.confirmation.success.created,
+  );
+  const event = await loadEventByTitle(title);
+  await expect
+    .poll(async () => {
+      const result = await pool.query<{
+        latest_event_publication_id: string | null;
+      }>(
+        `SELECT latest_event_publication_id FROM public_giveaways WHERE event_id = $1`,
+        [event.eventId],
+      );
+      return result.rows[0]?.latest_event_publication_id ?? null;
+    })
+    .not.toBeNull();
+
+  await localTestClient.configureMastodon("remote-authorization-invalid", {
+    preserveState: true,
+  });
+  await advancePendingTask(event.eventId, "check_event_authorization");
+  await expect
+    .poll(
+      async () => {
+        const publication = (await readMastodonState()).publications.find(
+          (candidate) =>
+            candidate.idempotencyKey?.startsWith("authorization_renewal:"),
+        );
+        return publication?.status.match(/https?:\/\/[^\s<>"']+/u)?.[0];
+      },
+      { timeout: 30_000 },
+    )
+    .toMatch(/^http/);
+  const renewalPublication = (await readMastodonState()).publications.find(
+    (candidate) =>
+      candidate.idempotencyKey?.startsWith("authorization_renewal:"),
+  );
+  const renewalUrl = renewalPublication?.status.match(
+    /https?:\/\/[^\s<>"']+/u,
+  )?.[0];
+  if (!renewalUrl) throw new Error("Renewal URL was not published.");
+
+  await page.goto(renewalUrl);
+  await expect(
+    page.getByRole("heading", { name: messages.renewal.title }),
+  ).toBeVisible();
+  await localTestClient.configureMastodon("remote-supported", {
+    preserveState: true,
+  });
+  const renewalHref = await page
+    .getByRole("link", { name: messages.renewal.cta })
+    .getAttribute("href");
+  if (!renewalHref) throw new Error("Renewal OAuth link is missing.");
+  const startResponse = await page.request.get(
+    new URL(renewalHref, webOrigin).toString(),
+    { maxRedirects: 0 },
+  );
+  const authorizationUrl = startResponse.headers().location;
+  if (!authorizationUrl) throw new Error("Renewal authorization is missing.");
+  const authorizationResponse =
+    await fetchMappedRemoteRequest(authorizationUrl);
+  const callback = authorizationResponse.headers.get("location");
+  if (!callback) throw new Error("Renewal callback is missing.");
+  await page.goto(callback);
+  await expect(
+    page.getByRole("heading", { name: messages.renewal.successTitle }),
+  ).toBeVisible();
+  const replaced = await pool.query<{
+    used_at: Date | null;
+    replaced_at: Date | null;
+  }>(
+    `SELECT authorization_renewal_links.used_at, event_authorizations.replaced_at
+       FROM authorization_renewal_links
+       JOIN event_authorizations USING (event_id)
+      WHERE authorization_renewal_links.event_id = $1`,
+    [event.eventId],
+  );
+  expect(replaced.rows[0]?.used_at).toBeInstanceOf(Date);
+  expect(replaced.rows[0]?.replaced_at).toBeInstanceOf(Date);
+
+  await page.goto(callback);
+  await expect(page).toHaveURL(/oauthError=invalid_state/);
+  await advanceDeadlineAndCloseTask(event.eventId);
+  await expect
+    .poll(async () => (await loadEventByTitle(title)).state, {
+      timeout: 60_000,
+    })
+    .toBe("result_published");
+});
+
 function dataValue(page: Page, label: string) {
   return page
     .locator("dt", { hasText: label })
@@ -896,6 +1005,24 @@ async function advanceDeadlineAndCloseTask(eventId: string): Promise<void> {
     throw error;
   } finally {
     client.release();
+  }
+}
+
+async function advancePendingTask(
+  eventId: string,
+  taskType: string,
+): Promise<void> {
+  const result = await pool.query(
+    `UPDATE durable_tasks
+        SET run_at = now(), updated_at = now()
+      WHERE task_type = $2
+        AND payload ->> 'eventId' = $1
+        AND state = 'pending'
+    RETURNING task_id`,
+    [eventId, taskType],
+  );
+  if (result.rowCount !== 1) {
+    throw new Error(`Expected one pending ${taskType} task to advance.`);
   }
 }
 

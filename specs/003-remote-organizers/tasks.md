@@ -191,20 +191,20 @@ existing credential unchanged.
 ### Tests first
 
 - [ ] T051 [P] [US3] Add failing PostgreSQL tests for T-24 scheduling, one renewal link per event, encrypted link delivery, atomic one-time credential replacement, block checks, and callback races in `packages/db/test/public-giveaway-core.integration.test.ts`
-- [ ] T052 [P] [US3] Add failing authorization-health and renewal-publication tests for valid, invalid, blocked, transient, expired, used, and idempotent cases in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
+- [X] T052 [P] [US3] Add failing authorization-health and renewal-publication tests for valid, invalid, blocked, transient, expired, used, and idempotent cases in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
 - [ ] T053 [P] [US3] Add failing renewal OAuth tests for purpose isolation, exact event/actor/origin/registration binding, replacement-at-most-once, failed-token revocation, and unchanged event state in `apps/web/lib/mastodon-oauth-client.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
-- [ ] T054 [P] [US3] Add failing renewal entry/start accessibility and browser-binding tests in `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts` and `apps/web/app/api/auth/mastodon/renew/route.unit.test.ts`
+- [X] T054 [P] [US3] Add failing renewal entry/start accessibility and browser-binding tests in `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts` and `apps/web/app/api/auth/mastodon/renew/route.unit.test.ts`
 - [ ] T055 [P] [US3] Add failing fake and E2E scenarios for invalid health credentials, successful renewal, wrong actor, block-after-confirmation, replay, and freeze failure in `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts` and `tests/e2e/public-giveaway-core.spec.ts`
 
 ### Implementation
 
-- [ ] T056 [US3] Implement transactional renewal-link creation, protected-token delivery lookup, and one-time authorization replacement in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T057 [US3] Implement `check_event_authorization` and `publish_authorization_renewal` with bounded pre-deadline retry and prospective-block semantics in `apps/worker/src/tasks/public-giveaway-authorization.ts`
-- [ ] T058 [US3] Register authorization-health and renewal-publication handlers in `apps/worker/src/index.ts`
-- [ ] T059 [US3] Implement the event-bound renewal attempt start in `apps/web/app/api/auth/mastodon/renew/route.ts`
-- [ ] T060 [US3] Dispatch renewal callbacks through the shared one-time attempt flow and atomically replace valid credentials in `apps/web/app/api/auth/mastodon/callback/route.ts`
-- [ ] T061 [US3] Implement the localized, mobile-accessible renewal entry and flow in `apps/web/app/[locale]/renew/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/renewal-flow.ts`
-- [ ] T062 [US3] Add localized renewal warning, success, expiry, block, replay, and freeze-failure messages in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
+- [X] T056 [US3] Implement transactional renewal-link creation, protected-token delivery lookup, and one-time authorization replacement in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T057 [US3] Implement `check_event_authorization` and `publish_authorization_renewal` with bounded pre-deadline retry and prospective-block semantics in `apps/worker/src/tasks/public-giveaway-authorization.ts`
+- [X] T058 [US3] Register authorization-health and renewal-publication handlers in `apps/worker/src/index.ts`
+- [X] T059 [US3] Implement the event-bound renewal attempt start in `apps/web/app/api/auth/mastodon/renew/route.ts`
+- [X] T060 [US3] Dispatch renewal callbacks through the shared one-time attempt flow and atomically replace valid credentials in `apps/web/app/api/auth/mastodon/callback/route.ts`
+- [X] T061 [US3] Implement the localized, mobile-accessible renewal entry and flow in `apps/web/app/[locale]/renew/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/renewal-flow.ts`
+- [X] T062 [US3] Add localized renewal warning, success, expiry, block, replay, and freeze-failure messages in `packages/i18n/messages/zh-CN/web.json`, `packages/i18n/messages/zh-CN/worker.json`, `packages/i18n/src/web.ts`, and `packages/i18n/src/worker.ts`
 - [ ] T063 [US3] Implement health invalidation, renewal issuance/exchange, replay, and blocked-origin scenarios in `tests/fakes/external/src/mastodon/scenario-store.ts` and `tests/fakes/external/src/contracts.ts`
 - [ ] T064 [US3] Complete the controlled renewal and freeze-failure journeys in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
 

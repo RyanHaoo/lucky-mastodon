@@ -76,7 +76,11 @@ export function createMastodonRouter(
       return;
     }
 
-    store.reset(request.body.scenario);
+    if (request.body?.preserveState === true) {
+      store.setScenario(request.body.scenario);
+    } else {
+      store.reset(request.body.scenario);
+    }
     response.status(200).json(store.snapshot());
   });
 
