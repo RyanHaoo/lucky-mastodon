@@ -39,6 +39,10 @@ function createRepository(): CreationFlowRepository {
       targetPostId: "post-1",
       instanceOrigin: "https://social.example",
       mastodonStatusId: "status-1",
+      canonicalStatusUri:
+        "https://social.example/users/organizer/statuses/status-1",
+      homeInstanceOrigin: "https://social.example",
+      homeMastodonStatusId: "status-1",
       url: "https://social.example/@organizer/1",
       authorAccountId: "account-1",
       contentSnapshot: "Giveaway post",
@@ -50,6 +54,9 @@ function createRepository(): CreationFlowRepository {
       accountId: "account-1",
       instanceOrigin: "https://social.example",
       mastodonAccountId: "mastodon-account-1",
+      canonicalActorUri: "https://social.example/users/organizer",
+      homeInstanceOrigin: "https://social.example",
+      homeMastodonAccountId: "mastodon-account-1",
       acct: "organizer",
     }),
     findWebSession: vi.fn().mockResolvedValue(null),
@@ -189,6 +196,10 @@ describe("same-instance OAuth", () => {
       sessionReference: SESSION_REFERENCE,
       redirectPath: `/zh-CN/create/${TOKEN}`,
     });
+    expect(oauthClient.verifyCredentials).toHaveBeenCalledWith(
+      "organizer-access-token",
+      null,
+    );
     expect(repository.createWebSession).toHaveBeenCalledOnce();
     expect(
       JSON.stringify(vi.mocked(repository.createWebSession).mock.calls),

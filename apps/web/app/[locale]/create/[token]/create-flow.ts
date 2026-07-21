@@ -767,8 +767,10 @@ export async function startMastodonOAuth(
     oauthClient,
     origin,
     oauthRegistrationId: link.oauthRegistrationId ?? null,
-    canonicalActorUri: organizer.canonicalActorUri ?? null,
-    canonicalStatusUri: targetPost.canonicalStatusUri ?? null,
+    canonicalActorUri: isRemote ? (organizer.canonicalActorUri ?? null) : null,
+    canonicalStatusUri: isRemote
+      ? (targetPost.canonicalStatusUri ?? null)
+      : null,
     attempts: dependencies.attempts,
   });
 }
