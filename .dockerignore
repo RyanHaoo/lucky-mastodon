@@ -3,6 +3,10 @@
 .husky
 .agents
 .vscode
+.idea
+Thumbs.db
+*.tmp
+*.swp
 **/.next
 .specify
 artifacts

@@ -10,6 +10,7 @@ const notification: WorkerMastodonNotification = {
   notificationType: "mention",
   account: {
     mastodonAccountId: "organizer-1",
+    canonicalActorUri: "https://mastodon.example/users/ryan",
     username: "ryan",
     acct: "ryan",
     displayName: "Ryan",
@@ -26,6 +27,7 @@ const notification: WorkerMastodonNotification = {
     publishedAt: new Date("2026-07-18T03:55:00.000Z"),
     author: {
       mastodonAccountId: "organizer-1",
+      canonicalActorUri: "https://mastodon.example/users/ryan",
       username: "ryan",
       acct: "ryan",
       displayName: "Ryan",

@@ -28,6 +28,10 @@ export type WinnerResultRecord = typeof schema.winnerResults.$inferSelect;
 export type WinnerRecord = typeof schema.winners.$inferSelect;
 export type EventAuthorizationRecord =
   typeof schema.eventAuthorizations.$inferSelect;
+export type RemoteOauthRegistrationRecord =
+  typeof schema.remoteOauthRegistrations.$inferSelect;
+export type AuthorizationRenewalLinkRecord =
+  typeof schema.authorizationRenewalLinks.$inferSelect;
 export type BotPublicationRecord = typeof schema.botPublications.$inferSelect;
 export type DurableTaskRecord = typeof schema.durableTasks.$inferSelect;
 
@@ -76,6 +80,30 @@ export class PublicGiveawayRepository {
   async upsertAccount(
     input: typeof schema.accounts.$inferInsert,
   ): Promise<AccountRecord> {
+    if (input.canonicalActorUri) {
+      const [canonicalAccount] = await this.database
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.canonicalActorUri, input.canonicalActorUri))
+        .limit(1);
+      if (canonicalAccount) {
+        const [updated] = await this.database
+          .update(schema.accounts)
+          .set({
+            acct: input.acct,
+            homeInstanceOrigin: sql`COALESCE(${schema.accounts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
+            homeMastodonAccountId: sql`COALESCE(${schema.accounts.homeMastodonAccountId}, ${input.homeMastodonAccountId ?? null})`,
+            lastSeenAt: input.lastSeenAt ?? new Date(),
+            url: input.url,
+          })
+          .where(eq(schema.accounts.accountId, canonicalAccount.accountId))
+          .returning();
+        if (!updated) {
+          throw new Error("Canonical account update returned no row.");
+        }
+        return updated;
+      }
+    }
     const [account] = await this.database
       .insert(schema.accounts)
       .values(input)
@@ -86,6 +114,9 @@ export class PublicGiveawayRepository {
         ],
         set: {
           acct: input.acct,
+          canonicalActorUri: sql`COALESCE(${schema.accounts.canonicalActorUri}, ${input.canonicalActorUri ?? null})`,
+          homeInstanceOrigin: sql`COALESCE(${schema.accounts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
+          homeMastodonAccountId: sql`COALESCE(${schema.accounts.homeMastodonAccountId}, ${input.homeMastodonAccountId ?? null})`,
           lastSeenAt: input.lastSeenAt ?? new Date(),
           url: input.url,
         },
@@ -94,6 +125,20 @@ export class PublicGiveawayRepository {
 
     if (!account) {
       throw new Error("Account upsert returned no row.");
+    }
+
+    if (
+      (input.canonicalActorUri !== undefined &&
+        input.canonicalActorUri !== null &&
+        account.canonicalActorUri !== input.canonicalActorUri) ||
+      (input.homeInstanceOrigin !== undefined &&
+        input.homeInstanceOrigin !== null &&
+        account.homeInstanceOrigin !== input.homeInstanceOrigin) ||
+      (input.homeMastodonAccountId !== undefined &&
+        input.homeMastodonAccountId !== null &&
+        account.homeMastodonAccountId !== input.homeMastodonAccountId)
+    ) {
+      throw new Error("Account canonical identity cannot be rebound.");
     }
 
     return account;
@@ -111,6 +156,35 @@ export class PublicGiveawayRepository {
   async upsertTargetPost(
     input: typeof schema.targetPosts.$inferInsert,
   ): Promise<TargetPostRecord> {
+    if (input.canonicalStatusUri) {
+      const [canonicalTarget] = await this.database
+        .select()
+        .from(schema.targetPosts)
+        .where(
+          eq(schema.targetPosts.canonicalStatusUri, input.canonicalStatusUri),
+        )
+        .limit(1);
+      if (canonicalTarget) {
+        if (canonicalTarget.authorAccountId !== input.authorAccountId) {
+          throw new Error("Target post canonical author cannot be rebound.");
+        }
+        const [updated] = await this.database
+          .update(schema.targetPosts)
+          .set({
+            homeInstanceOrigin: sql`COALESCE(${schema.targetPosts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
+            homeMastodonStatusId: sql`COALESCE(${schema.targetPosts.homeMastodonStatusId}, ${input.homeMastodonStatusId ?? null})`,
+            observedAt: input.observedAt ?? new Date(),
+          })
+          .where(
+            eq(schema.targetPosts.targetPostId, canonicalTarget.targetPostId),
+          )
+          .returning();
+        if (!updated) {
+          throw new Error("Canonical target update returned no row.");
+        }
+        return updated;
+      }
+    }
     const [targetPost] = await this.database
       .insert(schema.targetPosts)
       .values(input)
@@ -120,8 +194,11 @@ export class PublicGiveawayRepository {
           schema.targetPosts.mastodonStatusId,
         ],
         set: {
+          canonicalStatusUri: sql`COALESCE(${schema.targetPosts.canonicalStatusUri}, ${input.canonicalStatusUri ?? null})`,
           contentSnapshot: input.contentSnapshot,
           contentWarningSnapshot: input.contentWarningSnapshot,
+          homeInstanceOrigin: sql`COALESCE(${schema.targetPosts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
+          homeMastodonStatusId: sql`COALESCE(${schema.targetPosts.homeMastodonStatusId}, ${input.homeMastodonStatusId ?? null})`,
           publishedAt: input.publishedAt,
           url: input.url,
           visibility: input.visibility,
@@ -131,6 +208,20 @@ export class PublicGiveawayRepository {
 
     if (!targetPost) {
       throw new Error("Target post upsert returned no row.");
+    }
+
+    if (
+      (input.canonicalStatusUri !== undefined &&
+        input.canonicalStatusUri !== null &&
+        targetPost.canonicalStatusUri !== input.canonicalStatusUri) ||
+      (input.homeInstanceOrigin !== undefined &&
+        input.homeInstanceOrigin !== null &&
+        targetPost.homeInstanceOrigin !== input.homeInstanceOrigin) ||
+      (input.homeMastodonStatusId !== undefined &&
+        input.homeMastodonStatusId !== null &&
+        targetPost.homeMastodonStatusId !== input.homeMastodonStatusId)
+    ) {
+      throw new Error("Target post canonical identity cannot be rebound.");
     }
 
     return targetPost;
@@ -143,6 +234,66 @@ export class PublicGiveawayRepository {
       .where(eq(schema.targetPosts.targetPostId, targetPostId))
       .limit(1);
     return targetPost ?? null;
+  }
+
+  async createOrGetRemoteOauthRegistration(
+    input: typeof schema.remoteOauthRegistrations.$inferInsert,
+  ): Promise<RemoteOauthRegistrationRecord> {
+    const [created] = await this.database
+      .insert(schema.remoteOauthRegistrations)
+      .values(input)
+      .onConflictDoNothing({
+        target: schema.remoteOauthRegistrations.registrationKey,
+      })
+      .returning();
+    if (created) {
+      return created;
+    }
+    const [existing] = await this.database
+      .select()
+      .from(schema.remoteOauthRegistrations)
+      .where(
+        eq(
+          schema.remoteOauthRegistrations.registrationKey,
+          input.registrationKey,
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      throw new Error("Remote registration conflict returned no row.");
+    }
+    return existing;
+  }
+
+  async findRemoteOauthRegistration(
+    registrationId: string,
+  ): Promise<RemoteOauthRegistrationRecord | null> {
+    const [registration] = await this.database
+      .select()
+      .from(schema.remoteOauthRegistrations)
+      .where(eq(schema.remoteOauthRegistrations.registrationId, registrationId))
+      .limit(1);
+    return registration ?? null;
+  }
+
+  async invalidateRemoteOauthRegistration(input: {
+    registrationId: string;
+    failureCode: string;
+    invalidatedAt: Date;
+  }): Promise<void> {
+    await this.database
+      .update(schema.remoteOauthRegistrations)
+      .set({
+        status: "invalid",
+        invalidatedAt: input.invalidatedAt,
+        lastFailureCode: input.failureCode,
+      })
+      .where(
+        eq(
+          schema.remoteOauthRegistrations.registrationId,
+          input.registrationId,
+        ),
+      );
   }
 
   async recordInboundNotification(
@@ -487,6 +638,158 @@ export class PublicGiveawayRepository {
       .where(eq(schema.eventAuthorizations.eventId, eventId))
       .limit(1);
     return authorization ?? null;
+  }
+
+  async markEventAuthorizationCleanupPending(
+    eventId: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    const [authorization] = await this.database
+      .update(schema.eventAuthorizations)
+      .set({ credentialState: "cleanup_pending", revokedAt: now })
+      .where(
+        and(
+          eq(schema.eventAuthorizations.eventId, eventId),
+          eq(schema.eventAuthorizations.credentialState, "active"),
+        ),
+      )
+      .returning({
+        authorizationId: schema.eventAuthorizations.authorizationId,
+      });
+    return authorization !== undefined;
+  }
+
+  async deleteEventAuthorizationCredential(input: {
+    eventId: string;
+    outcomeCode: string;
+    attemptedAt: Date;
+  }): Promise<boolean> {
+    const [authorization] = await this.database
+      .update(schema.eventAuthorizations)
+      .set({
+        encryptedCredential: null,
+        credentialState: "deleted",
+        revocationAttemptedAt: input.attemptedAt,
+        revocationOutcomeCode: input.outcomeCode,
+        credentialDeletedAt: input.attemptedAt,
+        revokedAt: input.attemptedAt,
+      })
+      .where(
+        and(
+          eq(schema.eventAuthorizations.eventId, input.eventId),
+          eq(schema.eventAuthorizations.credentialState, "cleanup_pending"),
+        ),
+      )
+      .returning({
+        authorizationId: schema.eventAuthorizations.authorizationId,
+      });
+    if (authorization) {
+      return true;
+    }
+    const existing = await this.findEventAuthorization(input.eventId);
+    return existing?.credentialState === "deleted";
+  }
+
+  async createOrGetAuthorizationRenewalLink(
+    input: typeof schema.authorizationRenewalLinks.$inferInsert,
+  ): Promise<AuthorizationRenewalLinkRecord> {
+    const [created] = await this.database
+      .insert(schema.authorizationRenewalLinks)
+      .values(input)
+      .onConflictDoNothing({ target: schema.authorizationRenewalLinks.eventId })
+      .returning();
+    if (created) {
+      return created;
+    }
+    const [existing] = await this.database
+      .select()
+      .from(schema.authorizationRenewalLinks)
+      .where(eq(schema.authorizationRenewalLinks.eventId, input.eventId))
+      .limit(1);
+    if (!existing) {
+      throw new Error("Renewal-link conflict returned no row.");
+    }
+    return existing;
+  }
+
+  async findAuthorizationRenewalLinkByTokenDigest(
+    tokenDigest: string,
+  ): Promise<AuthorizationRenewalLinkRecord | null> {
+    const [link] = await this.database
+      .select()
+      .from(schema.authorizationRenewalLinks)
+      .where(eq(schema.authorizationRenewalLinks.tokenDigest, tokenDigest))
+      .limit(1);
+    return link ?? null;
+  }
+
+  async replaceEventAuthorizationFromRenewal(input: {
+    tokenDigest: string;
+    organizerAccountId: string;
+    oauthRegistrationId: string | null;
+    encryptedCredential: string;
+    scopeSet: string[];
+    now: Date;
+  }): Promise<boolean> {
+    return this.database.transaction(async (transaction) => {
+      const [link] = await transaction
+        .select()
+        .from(schema.authorizationRenewalLinks)
+        .where(
+          eq(schema.authorizationRenewalLinks.tokenDigest, input.tokenDigest),
+        )
+        .for("update")
+        .limit(1);
+      if (
+        !link ||
+        link.usedAt !== null ||
+        link.expiresAt.getTime() <= input.now.getTime() ||
+        link.organizerAccountId !== input.organizerAccountId ||
+        link.oauthRegistrationId !== input.oauthRegistrationId
+      ) {
+        return false;
+      }
+      const [updated] = await transaction
+        .update(schema.eventAuthorizations)
+        .set({
+          encryptedCredential: input.encryptedCredential,
+          scopeSet: input.scopeSet,
+          credentialState: "active",
+          replacedAt: input.now,
+        })
+        .where(
+          and(
+            eq(schema.eventAuthorizations.eventId, link.eventId),
+            eq(
+              schema.eventAuthorizations.organizerAccountId,
+              input.organizerAccountId,
+            ),
+            input.oauthRegistrationId === null
+              ? isNull(schema.eventAuthorizations.oauthRegistrationId)
+              : eq(
+                  schema.eventAuthorizations.oauthRegistrationId,
+                  input.oauthRegistrationId,
+                ),
+            eq(schema.eventAuthorizations.credentialState, "active"),
+          ),
+        )
+        .returning({
+          authorizationId: schema.eventAuthorizations.authorizationId,
+        });
+      if (!updated) {
+        return false;
+      }
+      await transaction
+        .update(schema.authorizationRenewalLinks)
+        .set({ usedAt: input.now })
+        .where(
+          eq(
+            schema.authorizationRenewalLinks.renewalLinkId,
+            link.renewalLinkId,
+          ),
+        );
+      return true;
+    });
   }
 
   async findCandidateSnapshot(
@@ -1285,6 +1588,25 @@ export class PublicGiveawayRepository {
         updatedAt: now,
       })
       .where(eq(schema.durableTasks.taskId, taskId));
+  }
+
+  async retryTask(input: {
+    taskId: string;
+    errorCode: string;
+    retryAt: Date;
+    now?: Date;
+  }): Promise<void> {
+    await this.database
+      .update(schema.durableTasks)
+      .set({
+        state: "retry_pending",
+        runAt: input.retryAt,
+        lastErrorCode: input.errorCode,
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        updatedAt: input.now ?? new Date(),
+      })
+      .where(eq(schema.durableTasks.taskId, input.taskId));
   }
 }
 

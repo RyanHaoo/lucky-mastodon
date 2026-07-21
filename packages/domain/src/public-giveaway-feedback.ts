@@ -39,6 +39,32 @@ export interface PublicGiveawayUnsupportedFeedback {
   readonly messageKey: PublicGiveawayUnsupportedMessageKey;
 }
 
+export type RemoteOrganizerFeedbackMessageKey =
+  | "remoteBlocked"
+  | "remoteIdentityMismatch"
+  | "remoteIncompatible"
+  | "remoteUnavailable";
+
+export function classifyRemoteOrganizerFeedbackMessage(
+  code: string,
+): RemoteOrganizerFeedbackMessageKey {
+  if (code === "remote_origin_blocked") {
+    return "remoteBlocked";
+  }
+  if (code === "remote_author_mismatch" || code === "remote_status_mismatch") {
+    return "remoteIdentityMismatch";
+  }
+  if (
+    code === "remote_network_error" ||
+    code === "remote_rate_limited" ||
+    code === "remote_server_error" ||
+    code === "remote_timeout"
+  ) {
+    return "remoteUnavailable";
+  }
+  return "remoteIncompatible";
+}
+
 const unsupportedFeedbackByClassification: Readonly<
   Record<
     PublicGiveawayUnsupportedClassification,

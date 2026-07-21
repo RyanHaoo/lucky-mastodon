@@ -164,7 +164,8 @@ export interface PublicGiveawayTimelineProjectionInput {
       | "event_notification"
       | "result_notification"
       | "unsupported_feedback"
-      | "failure_feedback";
+      | "failure_feedback"
+      | "authorization_renewal";
     state: "pending" | "published" | "retry_pending" | "failed";
     mastodonStatusUrl: string | null;
     updatedAt: Date;

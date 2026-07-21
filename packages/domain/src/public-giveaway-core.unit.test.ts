@@ -6,13 +6,64 @@ import {
   canonicalizeCandidates,
   createCandidateSnapshotDigest,
   createDrawRuleVersion,
+  isRetryableRemoteCompatibilityCode,
   PUBLIC_GIVEAWAY_RESULT_CODES,
   PUBLIC_GIVEAWAY_STATES,
+  REMOTE_COMPATIBILITY_CODES,
   selectDeterministicWinners,
   transitionPublicGiveawayState,
   validatePublicGiveawayDeadline,
   validateWinnerCount,
 } from "./index.js";
+
+describe("remote compatibility outcomes", () => {
+  it("keeps security and compatibility outcomes content-free and stable", () => {
+    expect(new Set(Object.values(REMOTE_COMPATIBILITY_CODES))).toEqual(
+      new Set([
+        "remote_app_registration_failed",
+        "remote_author_mismatch",
+        "remote_cross_origin_redirect",
+        "remote_destination_unsafe",
+        "remote_denied",
+        "remote_oauth_metadata_incompatible",
+        "remote_network_error",
+        "remote_not_found",
+        "remote_oauth_exchange_failed",
+        "remote_oauth_scope_insufficient",
+        "remote_origin_blocked",
+        "remote_origin_invalid",
+        "remote_pkce_unsupported",
+        "remote_rate_limited",
+        "remote_response_invalid",
+        "remote_response_too_large",
+        "remote_revocation_unconfirmed",
+        "remote_scope_unsupported",
+        "remote_server_error",
+        "remote_status_mismatch",
+        "remote_status_unavailable",
+        "remote_timeout",
+      ]),
+    );
+  });
+
+  it.each([
+    REMOTE_COMPATIBILITY_CODES.networkError,
+    REMOTE_COMPATIBILITY_CODES.rateLimited,
+    REMOTE_COMPATIBILITY_CODES.serverError,
+    REMOTE_COMPATIBILITY_CODES.timeout,
+  ])("classifies %s as retryable", (code) => {
+    expect(isRetryableRemoteCompatibilityCode(code)).toBe(true);
+  });
+
+  it.each([
+    REMOTE_COMPATIBILITY_CODES.authorMismatch,
+    REMOTE_COMPATIBILITY_CODES.crossOriginRedirect,
+    REMOTE_COMPATIBILITY_CODES.destinationUnsafe,
+    REMOTE_COMPATIBILITY_CODES.originBlocked,
+  ])("classifies %s as terminal", (code) => {
+    expect(isRetryableRemoteCompatibilityCode(code)).toBe(false);
+  });
+});
 
 describe("public giveaway lifecycle", () => {
   it("exposes every persisted event state", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  classifyRemoteOrganizerFeedbackMessage,
   getPublicGiveawayUnsupportedFeedback,
   isPublicGiveawayUnsupportedClassification,
   PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
@@ -8,6 +9,16 @@ import {
 } from "./index.js";
 
 describe("public giveaway unsupported feedback", () => {
+  it.each([
+    ["remote_origin_blocked", "remoteBlocked"],
+    ["remote_author_mismatch", "remoteIdentityMismatch"],
+    ["remote_status_mismatch", "remoteIdentityMismatch"],
+    ["remote_timeout", "remoteUnavailable"],
+    ["remote_oauth_metadata_incompatible", "remoteIncompatible"],
+  ] as const)("maps %s to content-free feedback %s", (code, messageKey) => {
+    expect(classifyRemoteOrganizerFeedbackMessage(code)).toBe(messageKey);
+  });
+
   it("keeps unsupported classifications and feedback codes stable", () => {
     expect(PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS).toEqual({
       privateEvent: "private_event",

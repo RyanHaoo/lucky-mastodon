@@ -8,24 +8,28 @@ import {
   buildPublicationIdempotencyKey,
   buildResultPublicationRequest,
   buildTargetStatusReadRequest,
+  canonicalMastodonUriOrigin,
   classifyMastodonError,
   classifyMastodonOAuthAuthorization,
   classifyPublicGiveawayMention,
   MASTODON_ERROR_CODES,
   MASTODON_MENTION_CLASSIFICATION_CODES,
   MASTODON_OAUTH_ERROR_CODES,
+  normalizeCanonicalMastodonUri,
   normalizeMastodonAccount,
   normalizeMastodonAccountPage,
   normalizeMastodonMentionNotification,
   normalizeMastodonPublicationResult,
   normalizeMastodonStatus,
   normalizeTargetStatusReadResult,
+  requireCanonicalMastodonUriOnOrigin,
 } from "./index.js";
 
 const instanceOrigin = "https://social.example";
 
 const organizerAccount = {
   id: "organizer-1",
+  uri: "https://social.example/users/organizer",
   username: "organizer",
   acct: "organizer",
   display_name: "Organizer",
@@ -59,12 +63,49 @@ function createStatus(
 }
 
 describe("Mastodon DTO normalization", () => {
+  it("normalizes canonical HTTPS actor and status URIs by origin", () => {
+    expect(
+      normalizeCanonicalMastodonUri(
+        "https://SOCIAL.Example.:443/users/organizer",
+      ),
+    ).toBe("https://social.example/users/organizer");
+    expect(
+      canonicalMastodonUriOrigin(
+        "https://social.example/users/organizer/statuses/1",
+      ),
+    ).toBe(instanceOrigin);
+    expect(
+      requireCanonicalMastodonUriOnOrigin(
+        "https://social.example/users/organizer",
+        instanceOrigin,
+      ),
+    ).toBe("https://social.example/users/organizer");
+  });
+
+  it.each([
+    "http://social.example/users/organizer",
+    "https://user:password@social.example/users/organizer",
+    "https://social.example/users/organizer#fragment",
+  ])("rejects unsafe canonical URI %s", (uri) => {
+    expect(() => normalizeCanonicalMastodonUri(uri)).toThrow(TypeError);
+  });
+
+  it("rejects canonical identity from a different bound origin", () => {
+    expect(() =>
+      requireCanonicalMastodonUriOnOrigin(
+        "https://other.example/users/organizer",
+        instanceOrigin,
+      ),
+    ).toThrow("must use the bound instance origin");
+  });
+
   it("normalizes local accounts without leaking transport field names", () => {
     expect(
       normalizeMastodonAccount(organizerAccount, `${instanceOrigin}/`),
     ).toEqual({
       mastodonAccountId: "organizer-1",
       instanceOrigin,
+      canonicalActorUri: "https://social.example/users/organizer",
       username: "organizer",
       acct: "organizer",
       displayName: "Organizer",
@@ -84,6 +125,7 @@ describe("Mastodon DTO normalization", () => {
       author: {
         mastodonAccountId: "organizer-1",
         instanceOrigin,
+        canonicalActorUri: "https://social.example/users/organizer",
         username: "organizer",
         acct: "organizer",
         displayName: "Organizer",
@@ -452,6 +494,7 @@ describe("public giveaway Mastodon REST read contracts", () => {
         {
           mastodonAccountId: "organizer-1",
           instanceOrigin,
+          canonicalActorUri: "https://social.example/users/organizer",
           username: "organizer",
           acct: "organizer",
           displayName: "Organizer",
@@ -460,6 +503,7 @@ describe("public giveaway Mastodon REST read contracts", () => {
         {
           mastodonAccountId: "remote-1",
           instanceOrigin: "https://elsewhere.example",
+          canonicalActorUri: null,
           username: "remote",
           acct: "remote@elsewhere.example",
           displayName: "Remote",

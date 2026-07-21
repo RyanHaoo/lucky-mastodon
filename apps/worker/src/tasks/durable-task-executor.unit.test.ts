@@ -14,6 +14,7 @@ function createTaskStore(): DurableTaskStore {
     claimNextTask: vi.fn(),
     succeedTask: vi.fn(),
     failTask: vi.fn(),
+    retryTask: vi.fn(),
   };
 }
 
@@ -129,8 +130,59 @@ describe("durable task dispatch", () => {
     expect(taskStore.succeedTask).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(
       "Durable task task-close failed with event_not_active.",
-      error,
     );
+  });
+
+  it("releases the lease and schedules an explicit retry", async () => {
+    const retryAt = new Date("2026-07-18T04:01:00.000Z");
+    const taskStore = createTaskStore();
+    vi.mocked(taskStore.claimNextTask).mockResolvedValue({
+      taskId: "task-retry",
+      taskType: "close_public_giveaway",
+      payload: { eventId: "event-1" },
+    });
+    const handlers = createHandlers();
+    vi.mocked(handlers.close_public_giveaway).mockRejectedValue(
+      new TaskHandlerError("remote_timeout", { retryable: true, retryAt }),
+    );
+    const executor = createDurableTaskExecutor({
+      taskStore,
+      handlers,
+      leaseOwner: "worker-1",
+    });
+
+    await expect(executor.pollOnce()).resolves.toBe(true);
+    expect(taskStore.retryTask).toHaveBeenCalledWith({
+      taskId: "task-retry",
+      errorCode: "remote_timeout",
+      retryAt,
+    });
+    expect(taskStore.failTask).not.toHaveBeenCalled();
+  });
+
+  it("fails retryable errors when no retry time is supplied", async () => {
+    const taskStore = createTaskStore();
+    vi.mocked(taskStore.claimNextTask).mockResolvedValue({
+      taskId: "task-exhausted",
+      taskType: "close_public_giveaway",
+      payload: { eventId: "event-1" },
+    });
+    const handlers = createHandlers();
+    vi.mocked(handlers.close_public_giveaway).mockRejectedValue(
+      new TaskHandlerError("remote_timeout", { retryable: true }),
+    );
+    const executor = createDurableTaskExecutor({
+      taskStore,
+      handlers,
+      leaseOwner: "worker-1",
+    });
+
+    await executor.pollOnce();
+    expect(taskStore.failTask).toHaveBeenCalledWith(
+      "task-exhausted",
+      "remote_timeout",
+    );
+    expect(taskStore.retryTask).not.toHaveBeenCalled();
   });
 
   it("normalizes unexpected handler failures", async () => {

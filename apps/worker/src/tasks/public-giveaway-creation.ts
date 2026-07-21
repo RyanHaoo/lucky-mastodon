@@ -518,8 +518,16 @@ function createPublicUrl(origin: string, segments: readonly string[]): string {
 }
 
 export class TaskHandlerError extends Error {
-  constructor(readonly code: string) {
+  readonly retryable: boolean;
+  readonly retryAt?: Date;
+
+  constructor(
+    readonly code: string,
+    options: { readonly retryable?: boolean; readonly retryAt?: Date } = {},
+  ) {
     super(code);
     this.name = "TaskHandlerError";
+    this.retryable = options.retryable ?? false;
+    this.retryAt = options.retryAt;
   }
 }

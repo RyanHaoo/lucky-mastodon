@@ -7,6 +7,47 @@ export const PUBLIC_GIVEAWAY_STATES = [
   "failed",
 ] as const;
 
+export const REMOTE_COMPATIBILITY_CODES = {
+  appRegistrationFailed: "remote_app_registration_failed",
+  authorMismatch: "remote_author_mismatch",
+  crossOriginRedirect: "remote_cross_origin_redirect",
+  destinationUnsafe: "remote_destination_unsafe",
+  denied: "remote_denied",
+  metadataIncompatible: "remote_oauth_metadata_incompatible",
+  networkError: "remote_network_error",
+  notFound: "remote_not_found",
+  oauthExchangeFailed: "remote_oauth_exchange_failed",
+  oauthScopeInsufficient: "remote_oauth_scope_insufficient",
+  originBlocked: "remote_origin_blocked",
+  originInvalid: "remote_origin_invalid",
+  pkceUnsupported: "remote_pkce_unsupported",
+  rateLimited: "remote_rate_limited",
+  responseInvalid: "remote_response_invalid",
+  responseTooLarge: "remote_response_too_large",
+  revocationUnconfirmed: "remote_revocation_unconfirmed",
+  scopeUnsupported: "remote_scope_unsupported",
+  serverError: "remote_server_error",
+  statusMismatch: "remote_status_mismatch",
+  statusUnavailable: "remote_status_unavailable",
+  timeout: "remote_timeout",
+} as const;
+
+export type RemoteCompatibilityCode =
+  (typeof REMOTE_COMPATIBILITY_CODES)[keyof typeof REMOTE_COMPATIBILITY_CODES];
+
+const retryableRemoteCompatibilityCodes = new Set<RemoteCompatibilityCode>([
+  REMOTE_COMPATIBILITY_CODES.networkError,
+  REMOTE_COMPATIBILITY_CODES.rateLimited,
+  REMOTE_COMPATIBILITY_CODES.serverError,
+  REMOTE_COMPATIBILITY_CODES.timeout,
+]);
+
+export function isRetryableRemoteCompatibilityCode(
+  code: RemoteCompatibilityCode,
+): boolean {
+  return retryableRemoteCompatibilityCodes.has(code);
+}
+
 export type PublicGiveawayState = (typeof PUBLIC_GIVEAWAY_STATES)[number];
 
 export const PUBLIC_GIVEAWAY_RESULT_CODES = {

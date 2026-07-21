@@ -125,6 +125,7 @@ describe("Masto Worker adapter", () => {
       account: {
         mastodonAccountId: "organizer-1",
         instanceOrigin: "https://social.example",
+        canonicalActorUri: null,
         username: "organizer",
         acct: "organizer",
         displayName: "Organizer",
@@ -314,6 +315,7 @@ describe("Masto Worker adapter", () => {
         {
           mastodonAccountId: "favorite-1",
           instanceOrigin: "https://elsewhere.example",
+          canonicalActorUri: null,
           username: "remote",
           acct: "remote@elsewhere.example",
           displayName: "Remote User",

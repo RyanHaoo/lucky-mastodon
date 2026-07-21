@@ -81,7 +81,7 @@ export interface PublicGiveawayResultRepository {
   findAccount(accountId: string): Promise<AccountReference | null>;
   findEventAuthorization(
     eventId: string,
-  ): Promise<{ encryptedCredential: string } | null>;
+  ): Promise<{ encryptedCredential: string | null } | null>;
   findCandidateSnapshot(eventId: string): Promise<SnapshotReference | null>;
   startCandidateFreeze(input: {
     eventId: string;
@@ -246,7 +246,7 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       snapshot.snapshotId !== snapshotId ||
       snapshot.status !== "collecting" ||
       !snapshot.collectionCursor ||
-      !authorization
+      !authorization?.encryptedCredential
     ) {
       return;
     }

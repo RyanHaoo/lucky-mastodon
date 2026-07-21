@@ -3,6 +3,7 @@ import {
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
 } from "@lucky-mastodon/db";
+import { parseBlockedMastodonOrigins } from "@lucky-mastodon/mastodon";
 
 import {
   createMemoryOAuthAttemptStore,
@@ -61,6 +62,9 @@ function createRuntime() {
   return {
     appOrigin,
     mastodonOrigin,
+    blockedMastodonOrigins: parseBlockedMastodonOrigins(
+      process.env.MASTODON_BLOCKED_ORIGINS,
+    ),
     credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
     repository: readRuntime.repository,
     attempts: createMemoryOAuthAttemptStore(),

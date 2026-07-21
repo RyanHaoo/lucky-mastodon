@@ -1,0 +1,757 @@
+import type { Fetch } from "@atproto-labs/fetch-node";
+
+import {
+  type MastodonAccountDto,
+  type MastodonStatusDto,
+  type NormalizedMastodonAccount,
+  type NormalizedMastodonAccountPage,
+  type NormalizedMastodonStatus,
+  normalizeMastodonAccount,
+  normalizeMastodonAccountPage,
+  normalizeMastodonStatus,
+  requireCanonicalMastodonUriOnOrigin,
+  type SupportedPublicGiveawayVisibility,
+} from "./public-giveaway-core.js";
+import {
+  assertSameOriginRemoteRedirect,
+  createSafeRemoteMastodonFetch,
+  normalizeRemoteMastodonOrigin,
+} from "./remote-origin-policy.js";
+
+export const REMOTE_MASTODON_REQUIRED_SCOPES = Object.freeze([
+  "read:accounts",
+  "read:blocks",
+  "read:favourites",
+  "read:search",
+  "read:statuses",
+] as const);
+
+export const REMOTE_MASTODON_ERROR_CODES = {
+  appRegistrationFailed: "remote_app_registration_failed",
+  authorMismatch: "remote_author_mismatch",
+  crossOriginRedirect: "remote_cross_origin_redirect",
+  denied: "remote_denied",
+  metadataIncompatible: "remote_oauth_metadata_incompatible",
+  networkError: "remote_network_error",
+  notFound: "remote_not_found",
+  oauthExchangeFailed: "remote_oauth_exchange_failed",
+  oauthScopeInsufficient: "remote_oauth_scope_insufficient",
+  pkceUnsupported: "remote_pkce_unsupported",
+  rateLimited: "remote_rate_limited",
+  responseInvalid: "remote_response_invalid",
+  responseTooLarge: "remote_response_too_large",
+  revocationUnconfirmed: "remote_revocation_unconfirmed",
+  scopeUnsupported: "remote_scope_unsupported",
+  serverError: "remote_server_error",
+  statusMismatch: "remote_status_mismatch",
+  statusUnavailable: "remote_status_unavailable",
+  timeout: "remote_timeout",
+} as const;
+
+export type RemoteMastodonErrorCode =
+  (typeof REMOTE_MASTODON_ERROR_CODES)[keyof typeof REMOTE_MASTODON_ERROR_CODES];
+
+export class RemoteMastodonError extends Error {
+  readonly code: RemoteMastodonErrorCode | "remote_cross_origin_redirect";
+  readonly retryable: boolean;
+  readonly statusClass?: number;
+
+  constructor(
+    code: RemoteMastodonErrorCode | "remote_cross_origin_redirect",
+    options: {
+      readonly retryable?: boolean;
+      readonly statusClass?: number;
+    } = {},
+  ) {
+    super(code);
+    this.name = "RemoteMastodonError";
+    this.code = code;
+    this.retryable = options.retryable ?? false;
+    this.statusClass = options.statusClass;
+  }
+}
+
+interface PlatformUrl {
+  readonly href: string;
+  readonly origin: string;
+  readonly searchParams: {
+    append(name: string, value: string): void;
+    getAll(name: string): string[];
+  };
+}
+
+const PlatformUrl = (
+  globalThis as unknown as {
+    readonly URL: new (input: string, base?: string) => PlatformUrl;
+  }
+).URL;
+
+const PlatformTextEncoder = (
+  globalThis as unknown as {
+    readonly TextEncoder: new () => {
+      encode(input: string): { readonly byteLength: number };
+    };
+  }
+).TextEncoder;
+
+type FetchInit = NonNullable<Parameters<Fetch>[1]>;
+type FetchResponse = Awaited<ReturnType<Fetch>>;
+
+export interface RemoteMastodonOAuthMetadata {
+  readonly issuer: string;
+  readonly authorizationEndpoint: string;
+  readonly tokenEndpoint: string;
+  readonly revocationEndpoint: string;
+  readonly appRegistrationEndpoint: string;
+}
+
+export interface RemoteMastodonRegistration {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+export interface RemoteMastodonToken {
+  readonly accessToken: string;
+  readonly grantedScopes: readonly string[];
+}
+
+export interface AuthoritativeStatusBinding {
+  readonly canonicalStatusUri: string;
+  readonly canonicalActorUri: string;
+  readonly homeMastodonAccountId: string;
+  readonly visibility: SupportedPublicGiveawayVisibility;
+}
+
+export interface RemoteMastodonClientOptions {
+  readonly origin: string;
+  readonly fetch?: Fetch;
+}
+
+export interface RemoteMastodonClient {
+  discoverOAuthMetadata(): Promise<RemoteMastodonOAuthMetadata>;
+  registerApplication(input: {
+    callbackUri: string;
+    website: string;
+  }): Promise<RemoteMastodonRegistration>;
+  buildAuthorizationUrl(input: {
+    authorizationEndpoint: string;
+    callbackUri: string;
+    clientId: string;
+    state: string;
+    codeChallenge: string;
+  }): string;
+  exchangeAuthorizationCode(input: {
+    code: string;
+    codeVerifier: string;
+    callbackUri: string;
+    clientId: string;
+    clientSecret: string;
+  }): Promise<RemoteMastodonToken>;
+  verifyCredentials(
+    accessToken: string,
+    canonicalActorUri: string,
+  ): Promise<NormalizedMastodonAccount>;
+  resolveAuthoritativeStatus(
+    accessToken: string,
+    binding: AuthoritativeStatusBinding,
+  ): Promise<NormalizedMastodonStatus>;
+  readAuthoritativeStatus(
+    accessToken: string,
+    homeMastodonStatusId: string,
+    binding: AuthoritativeStatusBinding,
+  ): Promise<NormalizedMastodonStatus>;
+  listFavorites(
+    accessToken: string,
+    homeMastodonStatusId: string,
+    cursor?: string | null,
+  ): Promise<NormalizedMastodonAccountPage>;
+  listBlocks(
+    accessToken: string,
+    cursor?: string | null,
+  ): Promise<NormalizedMastodonAccountPage>;
+  revokeToken(input: {
+    accessToken: string;
+    clientId: string;
+    clientSecret: string;
+  }): Promise<void>;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const JSON_LIMITS = {
+  oauth: 256 * 1024,
+  identity: 1024 * 1024,
+  accounts: 4 * 1024 * 1024,
+} as const;
+
+export function createRemoteMastodonClient(
+  options: RemoteMastodonClientOptions,
+): RemoteMastodonClient {
+  const origin = normalizeRemoteMastodonOrigin(options.origin);
+  const fetch = createSafeRemoteMastodonFetch({
+    fetch: options.fetch,
+    responseMaxSize: JSON_LIMITS.accounts,
+    timeout: 10_000,
+  });
+
+  async function request(
+    pathOrUrl: string,
+    init: FetchInit,
+    options: { readonly followGetRedirects?: boolean } = {},
+  ): Promise<FetchResponse> {
+    let url = new PlatformUrl(pathOrUrl, origin).href;
+    if (new PlatformUrl(url).origin !== origin) {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
+      );
+    }
+
+    for (let redirectCount = 0; redirectCount <= 3; redirectCount += 1) {
+      let response: FetchResponse;
+      try {
+        response = await fetch(url, { ...init, redirect: "manual" });
+      } catch (error) {
+        if (error instanceof RemoteMastodonError) {
+          throw error;
+        }
+        const name =
+          typeof error === "object" && error !== null && "name" in error
+            ? error.name
+            : undefined;
+        throw new RemoteMastodonError(
+          name === "AbortError"
+            ? REMOTE_MASTODON_ERROR_CODES.timeout
+            : REMOTE_MASTODON_ERROR_CODES.networkError,
+          { retryable: true },
+        );
+      }
+
+      if (!REDIRECT_STATUSES.has(response.status)) {
+        return response;
+      }
+      const location = response.headers.get("location");
+      if (
+        options.followGetRedirects !== true ||
+        init.method !== "GET" ||
+        location === null ||
+        redirectCount === 3
+      ) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
+        );
+      }
+      try {
+        url = assertSameOriginRemoteRedirect(url, location, origin).href;
+      } catch {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
+        );
+      }
+    }
+    throw new RemoteMastodonError(
+      REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
+    );
+  }
+
+  async function requestJson(
+    pathOrUrl: string,
+    init: FetchInit,
+    maxBytes: number,
+    requestOptions: { readonly followGetRedirects?: boolean } = {},
+  ): Promise<{ readonly value: unknown; readonly response: FetchResponse }> {
+    const response = await request(pathOrUrl, init, requestOptions);
+    if (!response.ok) {
+      throw classifyHttpError(response.status);
+    }
+    const declaredLength = response.headers.get("content-length");
+    if (
+      declaredLength !== null &&
+      Number.isFinite(Number(declaredLength)) &&
+      Number(declaredLength) > maxBytes
+    ) {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseTooLarge,
+      );
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseTooLarge,
+      );
+    }
+    if (new PlatformTextEncoder().encode(text).byteLength > maxBytes) {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseTooLarge,
+      );
+    }
+    try {
+      return { value: JSON.parse(text), response };
+    } catch {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseInvalid,
+      );
+    }
+  }
+
+  return {
+    async discoverOAuthMetadata() {
+      const { value } = await requestJson(
+        "/.well-known/oauth-authorization-server",
+        { method: "GET", headers: { accept: "application/json" } },
+        JSON_LIMITS.oauth,
+        { followGetRedirects: true },
+      );
+      const object = requireObject(value);
+      const issuerUrl = sameOriginUrl(requireString(object, "issuer"), origin);
+      const issuer = new PlatformUrl(issuerUrl).origin;
+      const authorizationEndpoint = sameOriginUrl(
+        requireString(object, "authorization_endpoint"),
+        origin,
+      );
+      const tokenEndpoint = sameOriginUrl(
+        requireString(object, "token_endpoint"),
+        origin,
+      );
+      const revocationEndpoint = sameOriginUrl(
+        requireString(object, "revocation_endpoint"),
+        origin,
+      );
+      const appRegistrationEndpoint = sameOriginUrl(
+        requireString(object, "app_registration_endpoint"),
+        origin,
+      );
+      if (issuer !== origin || issuerUrl !== `${origin}/`) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.metadataIncompatible,
+        );
+      }
+      requireStringArray(object, "grant_types_supported", [
+        "authorization_code",
+      ]);
+      if (
+        !requireStringArray(
+          object,
+          "code_challenge_methods_supported",
+        ).includes("S256")
+      ) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.pkceUnsupported,
+        );
+      }
+      const scopes = requireStringArray(object, "scopes_supported");
+      if (
+        !REMOTE_MASTODON_REQUIRED_SCOPES.every((scope) =>
+          scopes.includes(scope),
+        )
+      ) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.scopeUnsupported,
+        );
+      }
+      return Object.freeze({
+        issuer,
+        authorizationEndpoint,
+        tokenEndpoint,
+        revocationEndpoint,
+        appRegistrationEndpoint,
+      });
+    },
+
+    async registerApplication(input) {
+      const { value } = await requestJson(
+        "/api/v1/apps",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            client_name: "Lucky Mastodon",
+            redirect_uris: [input.callbackUri],
+            scopes: REMOTE_MASTODON_REQUIRED_SCOPES.join(" "),
+            website: input.website,
+          }),
+        },
+        JSON_LIMITS.oauth,
+      );
+      const object = requireObject(value);
+      return Object.freeze({
+        clientId: requireString(object, "client_id"),
+        clientSecret: requireString(object, "client_secret"),
+      });
+    },
+
+    buildAuthorizationUrl(input) {
+      const url = new PlatformUrl(
+        sameOriginUrl(input.authorizationEndpoint, origin),
+      );
+      url.searchParams.append("response_type", "code");
+      url.searchParams.append("client_id", input.clientId);
+      url.searchParams.append("redirect_uri", input.callbackUri);
+      url.searchParams.append(
+        "scope",
+        REMOTE_MASTODON_REQUIRED_SCOPES.join(" "),
+      );
+      url.searchParams.append("state", input.state);
+      url.searchParams.append("code_challenge", input.codeChallenge);
+      url.searchParams.append("code_challenge_method", "S256");
+      return url.href;
+    },
+
+    async exchangeAuthorizationCode(input) {
+      const { value } = await requestJson(
+        "/oauth/token",
+        {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: formEncode({
+            grant_type: "authorization_code",
+            code: input.code,
+            redirect_uri: input.callbackUri,
+            client_id: input.clientId,
+            client_secret: input.clientSecret,
+            code_verifier: input.codeVerifier,
+          }),
+        },
+        JSON_LIMITS.oauth,
+      );
+      const object = requireObject(value);
+      const grantedScopes = requireString(object, "scope")
+        .split(/\s+/)
+        .filter(Boolean)
+        .sort();
+      if (
+        !REMOTE_MASTODON_REQUIRED_SCOPES.every((scope) =>
+          grantedScopes.includes(scope),
+        )
+      ) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.oauthScopeInsufficient,
+        );
+      }
+      return Object.freeze({
+        accessToken: requireString(object, "access_token"),
+        grantedScopes: Object.freeze(grantedScopes),
+      });
+    },
+
+    async verifyCredentials(accessToken, canonicalActorUri) {
+      const { value } = await requestJson(
+        "/api/v1/accounts/verify_credentials",
+        authorizedGet(accessToken),
+        JSON_LIMITS.identity,
+      );
+      const account = normalizeMastodonAccount(
+        requireAccountDto(value),
+        origin,
+      );
+      const expectedActor = requireCanonicalMastodonUriOnOrigin(
+        canonicalActorUri,
+        origin,
+        "Bound actor URI",
+      );
+      if (account.canonicalActorUri !== expectedActor) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.authorMismatch,
+        );
+      }
+      return account;
+    },
+
+    async resolveAuthoritativeStatus(accessToken, binding) {
+      const url = new PlatformUrl("/api/v2/search", origin);
+      url.searchParams.append("q", binding.canonicalStatusUri);
+      url.searchParams.append("type", "statuses");
+      url.searchParams.append("resolve", "true");
+      url.searchParams.append("limit", "1");
+      const { value } = await requestJson(
+        url.href,
+        authorizedGet(accessToken),
+        JSON_LIMITS.identity,
+      );
+      const statuses = requireArray(requireObject(value), "statuses");
+      if (statuses.length !== 1) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.statusUnavailable,
+        );
+      }
+      return validateStatusBinding(statuses[0], origin, binding);
+    },
+
+    async readAuthoritativeStatus(accessToken, homeMastodonStatusId, binding) {
+      const { value } = await requestJson(
+        `/api/v1/statuses/${encodeURIComponent(homeMastodonStatusId)}`,
+        authorizedGet(accessToken),
+        JSON_LIMITS.identity,
+      );
+      return validateStatusBinding(value, origin, binding);
+    },
+
+    async listFavorites(accessToken, homeMastodonStatusId, cursor = null) {
+      return readAccountPage(
+        `/api/v1/statuses/${encodeURIComponent(homeMastodonStatusId)}/favourited_by`,
+        accessToken,
+        cursor,
+      );
+    },
+
+    async listBlocks(accessToken, cursor = null) {
+      return readAccountPage("/api/v1/blocks", accessToken, cursor);
+    },
+
+    async revokeToken(input) {
+      const response = await request("/oauth/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: formEncode({
+          client_id: input.clientId,
+          client_secret: input.clientSecret,
+          token: input.accessToken,
+        }),
+      });
+      if (!response.ok) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.revocationUnconfirmed,
+        );
+      }
+    },
+  };
+
+  async function readAccountPage(
+    path: string,
+    accessToken: string,
+    cursor: string | null,
+  ): Promise<NormalizedMastodonAccountPage> {
+    const url = new PlatformUrl(path, origin);
+    url.searchParams.append("limit", "80");
+    if (cursor?.trim()) {
+      url.searchParams.append("max_id", cursor.trim());
+    }
+    const { value, response } = await requestJson(
+      url.href,
+      authorizedGet(accessToken),
+      JSON_LIMITS.accounts,
+    );
+    if (!Array.isArray(value)) {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseInvalid,
+      );
+    }
+    return normalizeMastodonAccountPage(
+      {
+        accounts: value.map(requireAccountDto),
+        nextCursor: parseNextCursor(response.headers.get("link"), origin),
+      },
+      origin,
+    );
+  }
+}
+
+function authorizedGet(accessToken: string): FetchInit {
+  return {
+    method: "GET",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      accept: "application/json",
+    },
+  };
+}
+
+function validateStatusBinding(
+  value: unknown,
+  origin: string,
+  binding: AuthoritativeStatusBinding,
+): NormalizedMastodonStatus {
+  const status = normalizeMastodonStatus(requireStatusDto(value), origin);
+  const expectedStatus = requireCanonicalMastodonUriOnOrigin(
+    binding.canonicalStatusUri,
+    origin,
+    "Bound status URI",
+  );
+  const expectedActor = requireCanonicalMastodonUriOnOrigin(
+    binding.canonicalActorUri,
+    origin,
+    "Bound actor URI",
+  );
+  if (
+    status.uri !== expectedStatus ||
+    status.author.canonicalActorUri !== expectedActor ||
+    status.author.mastodonAccountId !== binding.homeMastodonAccountId ||
+    status.visibility !== binding.visibility
+  ) {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.statusMismatch);
+  }
+  return status;
+}
+
+function sameOriginUrl(value: string, origin: string): string {
+  let url: PlatformUrl;
+  try {
+    url = new PlatformUrl(value);
+  } catch {
+    throw new RemoteMastodonError(
+      REMOTE_MASTODON_ERROR_CODES.metadataIncompatible,
+    );
+  }
+  if (url.origin !== origin) {
+    throw new RemoteMastodonError(
+      REMOTE_MASTODON_ERROR_CODES.metadataIncompatible,
+    );
+  }
+  return url.href;
+}
+
+function requireObject(value: unknown): Readonly<Record<string, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.responseInvalid);
+  }
+  return value as Readonly<Record<string, unknown>>;
+}
+
+function requireString(
+  object: Readonly<Record<string, unknown>>,
+  key: string,
+): string {
+  const value = object[key];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.responseInvalid);
+  }
+  return value.trim();
+}
+
+function requireStringArray(
+  object: Readonly<Record<string, unknown>>,
+  key: string,
+  required: readonly string[] = [],
+): readonly string[] {
+  const value = object[key];
+  if (
+    !Array.isArray(value) ||
+    !value.every((entry) => typeof entry === "string")
+  ) {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.responseInvalid);
+  }
+  const strings = value as string[];
+  if (!required.every((entry) => strings.includes(entry))) {
+    throw new RemoteMastodonError(
+      REMOTE_MASTODON_ERROR_CODES.metadataIncompatible,
+    );
+  }
+  return strings;
+}
+
+function requireArray(
+  object: Readonly<Record<string, unknown>>,
+  key: string,
+): readonly unknown[] {
+  const value = object[key];
+  if (!Array.isArray(value)) {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.responseInvalid);
+  }
+  return value;
+}
+
+function requireAccountDto(value: unknown): MastodonAccountDto {
+  const object = requireObject(value);
+  return {
+    id: requireString(object, "id"),
+    uri: requireString(object, "uri"),
+    username: requireString(object, "username"),
+    acct: requireString(object, "acct"),
+    display_name:
+      typeof object.display_name === "string" ? object.display_name : "",
+    url: typeof object.url === "string" ? object.url : null,
+  };
+}
+
+function requireStatusDto(value: unknown): MastodonStatusDto {
+  const object = requireObject(value);
+  return {
+    id: requireString(object, "id"),
+    uri: requireString(object, "uri"),
+    created_at: requireString(object, "created_at"),
+    visibility: requireString(object, "visibility"),
+    spoiler_text:
+      typeof object.spoiler_text === "string" ? object.spoiler_text : "",
+    content: typeof object.content === "string" ? object.content : "",
+    account: requireAccountDto(object.account),
+    mentions: Array.isArray(object.mentions)
+      ? object.mentions.map((entry) => {
+          const mention = requireObject(entry);
+          return {
+            id: requireString(mention, "id"),
+            username: requireString(mention, "username"),
+            acct: requireString(mention, "acct"),
+            url: typeof mention.url === "string" ? mention.url : null,
+          };
+        })
+      : [],
+  };
+}
+
+function formEncode(values: Readonly<Record<string, string>>): string {
+  return Object.entries(values)
+    .map(
+      ([key, value]) =>
+        `${encodeURIComponent(key)}=${encodeURIComponent(value).replace(/%20/g, "+")}`,
+    )
+    .join("&");
+}
+
+function parseNextCursor(link: string | null, origin: string): string | null {
+  if (link === null || link.trim().length === 0) {
+    return null;
+  }
+  for (const part of link.split(",")) {
+    const match = part.trim().match(/^<([^>]+)>;\s*rel="?next"?$/);
+    if (!match?.[1]) {
+      continue;
+    }
+    let url: PlatformUrl;
+    try {
+      url = new PlatformUrl(match[1]);
+    } catch {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseInvalid,
+      );
+    }
+    if (url.origin !== origin) {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
+      );
+    }
+    const cursors = url.searchParams.getAll("max_id");
+    if (cursors.length !== 1 || !cursors[0]?.trim()) {
+      throw new RemoteMastodonError(
+        REMOTE_MASTODON_ERROR_CODES.responseInvalid,
+      );
+    }
+    return cursors[0];
+  }
+  return null;
+}
+
+function classifyHttpError(status: number): RemoteMastodonError {
+  const statusClass = Math.floor(status / 100);
+  if (status === 401 || status === 403) {
+    return new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.denied, {
+      statusClass,
+    });
+  }
+  if (status === 404) {
+    return new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.notFound, {
+      statusClass,
+    });
+  }
+  if (status === 429) {
+    return new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.rateLimited, {
+      retryable: true,
+      statusClass,
+    });
+  }
+  return new RemoteMastodonError(
+    statusClass === 5
+      ? REMOTE_MASTODON_ERROR_CODES.serverError
+      : REMOTE_MASTODON_ERROR_CODES.responseInvalid,
+    { retryable: statusClass === 5, statusClass },
+  );
+}

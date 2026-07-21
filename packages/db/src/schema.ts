@@ -63,6 +63,7 @@ export const publicationKind = pgEnum("publication_kind", [
   "result_notification",
   "unsupported_feedback",
   "failure_feedback",
+  "authorization_renewal",
 ]);
 export const publicationState = pgEnum("publication_state", [
   "pending",
@@ -77,6 +78,14 @@ export const taskState = pgEnum("task_state", [
   "retry_pending",
   "failed",
 ]);
+export const remoteRegistrationState = pgEnum("remote_registration_state", [
+  "active",
+  "invalid",
+]);
+export const authorizationCredentialState = pgEnum(
+  "authorization_credential_state",
+  ["active", "cleanup_pending", "deleted"],
+);
 
 export const accounts = pgTable(
   "accounts",
@@ -84,6 +93,9 @@ export const accounts = pgTable(
     accountId: uuid("account_id").defaultRandom().primaryKey(),
     instanceOrigin: text("instance_origin").notNull(),
     mastodonAccountId: text("mastodon_account_id").notNull(),
+    canonicalActorUri: text("canonical_actor_uri"),
+    homeInstanceOrigin: text("home_instance_origin"),
+    homeMastodonAccountId: text("home_mastodon_account_id"),
     acct: text("acct").notNull(),
     url: text("url"),
     lastSeenAt: timestamp("last_seen_at", {
@@ -98,6 +110,14 @@ export const accounts = pgTable(
       table.instanceOrigin,
       table.mastodonAccountId,
     ),
+    uniqueIndex("accounts_canonical_actor_uri_unique")
+      .on(table.canonicalActorUri)
+      .where(sql`${table.canonicalActorUri} IS NOT NULL`),
+    uniqueIndex("accounts_home_external_id_unique")
+      .on(table.homeInstanceOrigin, table.homeMastodonAccountId)
+      .where(
+        sql`${table.homeInstanceOrigin} IS NOT NULL AND ${table.homeMastodonAccountId} IS NOT NULL`,
+      ),
   ],
 );
 
@@ -107,6 +127,9 @@ export const targetPosts = pgTable(
     targetPostId: uuid("target_post_id").defaultRandom().primaryKey(),
     instanceOrigin: text("instance_origin").notNull(),
     mastodonStatusId: text("mastodon_status_id").notNull(),
+    canonicalStatusUri: text("canonical_status_uri"),
+    homeInstanceOrigin: text("home_instance_origin"),
+    homeMastodonStatusId: text("home_mastodon_status_id"),
     url: text("url").notNull(),
     visibility: targetPostVisibility("visibility").notNull(),
     authorAccountId: uuid("author_account_id")
@@ -132,6 +155,9 @@ export const targetPosts = pgTable(
       table.instanceOrigin,
       table.mastodonStatusId,
     ),
+    uniqueIndex("target_posts_canonical_status_uri_unique")
+      .on(table.canonicalStatusUri)
+      .where(sql`${table.canonicalStatusUri} IS NOT NULL`),
     index("target_posts_author_idx").on(table.authorAccountId),
   ],
 );
@@ -159,6 +185,34 @@ export const inboundNotifications = pgTable(
   (table) => [index("inbound_notifications_target_idx").on(table.targetPostId)],
 );
 
+export const remoteOauthRegistrations = pgTable(
+  "remote_oauth_registrations",
+  {
+    registrationId: uuid("registration_id").defaultRandom().primaryKey(),
+    registrationKey: text("registration_key").notNull().unique(),
+    instanceOrigin: text("instance_origin").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    scopeSet: text("scope_set").array().notNull(),
+    registrationVersion: text("registration_version").notNull(),
+    clientId: text("client_id").notNull(),
+    encryptedClientSecret: text("encrypted_client_secret").notNull(),
+    status: remoteRegistrationState("status").default("active").notNull(),
+    createdAt: timestamps.createdAt,
+    lastValidatedAt: timestamp("last_validated_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    invalidatedAt: timestamp("invalidated_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    lastFailureCode: text("last_failure_code"),
+  },
+  (table) => [
+    index("remote_oauth_registrations_origin_idx").on(table.instanceOrigin),
+  ],
+);
+
 export const creationLinks = pgTable(
   "creation_links",
   {
@@ -170,6 +224,9 @@ export const creationLinks = pgTable(
     organizerAccountId: uuid("organizer_account_id")
       .notNull()
       .references(() => accounts.accountId),
+    oauthRegistrationId: uuid("oauth_registration_id").references(
+      () => remoteOauthRegistrations.registrationId,
+    ),
     tokenDigest: text("token_digest").notNull().unique(),
     encryptedToken: text("encrypted_token").notNull(),
     expiresAt: timestamp("expires_at", {
@@ -274,13 +331,68 @@ export const eventAuthorizations = pgTable(
     organizerAccountId: uuid("organizer_account_id")
       .notNull()
       .references(() => accounts.accountId),
+    instanceOrigin: text("instance_origin"),
+    oauthRegistrationId: uuid("oauth_registration_id").references(
+      () => remoteOauthRegistrations.registrationId,
+    ),
     scopeSet: text("scope_set").array().notNull(),
-    encryptedCredential: text("encrypted_credential").notNull(),
+    encryptedCredential: text("encrypted_credential"),
+    credentialState: authorizationCredentialState("credential_state")
+      .default("active")
+      .notNull(),
     createdAt: timestamps.createdAt,
+    replacedAt: timestamp("replaced_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
+    revocationAttemptedAt: timestamp("revocation_attempted_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    revocationOutcomeCode: text("revocation_outcome_code"),
+    credentialDeletedAt: timestamp("credential_deleted_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
   },
   (table) => [
     index("event_authorizations_organizer_idx").on(table.organizerAccountId),
+    check(
+      "event_authorizations_credential_state_check",
+      sql`(${table.credentialState} IN ('active', 'cleanup_pending') AND ${table.encryptedCredential} IS NOT NULL AND ${table.credentialDeletedAt} IS NULL) OR (${table.credentialState} = 'deleted' AND ${table.encryptedCredential} IS NULL AND ${table.revocationAttemptedAt} IS NOT NULL AND ${table.revocationOutcomeCode} IS NOT NULL AND ${table.credentialDeletedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const authorizationRenewalLinks = pgTable(
+  "authorization_renewal_links",
+  {
+    renewalLinkId: uuid("renewal_link_id").defaultRandom().primaryKey(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => publicGiveaways.eventId, { onDelete: "cascade" })
+      .unique(),
+    organizerAccountId: uuid("organizer_account_id")
+      .notNull()
+      .references(() => accounts.accountId),
+    oauthRegistrationId: uuid("oauth_registration_id").references(
+      () => remoteOauthRegistrations.registrationId,
+    ),
+    tokenDigest: text("token_digest").notNull().unique(),
+    encryptedToken: text("encrypted_token").notNull(),
+    expiresAt: timestamp("expires_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+    usedAt: timestamp("used_at", { mode: "date", withTimezone: true }),
+    deliveryPublicationId: uuid("delivery_publication_id"),
+    createdAt: timestamps.createdAt,
+  },
+  (table) => [
+    index("authorization_renewal_links_organizer_idx").on(
+      table.organizerAccountId,
+    ),
   ],
 );
 
@@ -334,6 +446,7 @@ export const candidateExclusions = pgTable(
       .notNull()
       .references(() => candidateSnapshots.snapshotId, { onDelete: "cascade" }),
     mastodonAccountId: text("mastodon_account_id").notNull(),
+    canonicalActorUri: text("canonical_actor_uri"),
     observedAt: timestamp("observed_at", {
       mode: "date",
       withTimezone: true,

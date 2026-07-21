@@ -5,6 +5,7 @@ import {
   PublicGiveawayRepository,
 } from "@lucky-mastodon/db";
 import { defaultLocale } from "@lucky-mastodon/i18n";
+import { parseBlockedMastodonOrigins } from "@lucky-mastodon/mastodon";
 import express from "express";
 import rootPackage from "../../../package.json" with { type: "json" };
 import { parseWorkerHealthPort } from "./health-port.js";
@@ -49,6 +50,7 @@ interface WorkerRuntimeConfig {
   readonly mastodonAccessToken: string;
   readonly mastodonApiOrigin: string;
   readonly mastodonOrigin: string;
+  readonly blockedMastodonOrigins: ReadonlySet<string>;
   readonly healthPort: number;
 }
 
@@ -205,6 +207,9 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
       requiredUrlEnvironment("MASTODON_ORIGIN"),
     ),
     mastodonOrigin: requiredUrlEnvironment("MASTODON_ORIGIN"),
+    blockedMastodonOrigins: parseBlockedMastodonOrigins(
+      process.env.MASTODON_BLOCKED_ORIGINS,
+    ),
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
   };
 }

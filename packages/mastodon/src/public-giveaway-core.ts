@@ -45,6 +45,7 @@ export type MastodonPublicationVisibility =
 
 export interface MastodonAccountDto {
   readonly id: string;
+  readonly uri?: string | null;
   readonly username: string;
   readonly acct: string;
   readonly display_name?: string;
@@ -80,6 +81,7 @@ export interface MastodonMentionNotificationDto {
 export interface NormalizedMastodonAccount {
   readonly mastodonAccountId: string;
   readonly instanceOrigin: string;
+  readonly canonicalActorUri: string | null;
   readonly username: string;
   readonly acct: string;
   readonly displayName: string;
@@ -286,8 +288,14 @@ function requireNonEmpty(value: string, fieldName: string): string {
 }
 
 interface PlatformUrl {
+  hash: string;
+  hostname: string;
   readonly origin: string;
+  password: string;
+  port: string;
   readonly protocol: string;
+  readonly href: string;
+  username: string;
 }
 
 const PlatformUrl = (
@@ -306,6 +314,44 @@ function normalizeInstanceOrigin(origin: string): string {
   }
 
   return parsedOrigin.origin.toLowerCase();
+}
+
+export function normalizeCanonicalMastodonUri(
+  value: string,
+  fieldName: string = "Canonical Mastodon URI",
+): string {
+  const parsed = new PlatformUrl(requireNonEmpty(value, fieldName));
+  if (parsed.protocol !== "https:") {
+    throw new TypeError(`${fieldName} must use HTTPS`);
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new TypeError(`${fieldName} must not contain credentials`);
+  }
+  if (parsed.hash.length > 0) {
+    throw new TypeError(`${fieldName} must not contain a fragment`);
+  }
+
+  parsed.hostname = parsed.hostname.replace(/\.$/, "").toLowerCase();
+  if (parsed.port === "443") {
+    parsed.port = "";
+  }
+  return parsed.href;
+}
+
+export function canonicalMastodonUriOrigin(value: string): string {
+  return new PlatformUrl(normalizeCanonicalMastodonUri(value)).origin;
+}
+
+export function requireCanonicalMastodonUriOnOrigin(
+  value: string,
+  expectedOrigin: string,
+  fieldName: string = "Canonical Mastodon URI",
+): string {
+  const uri = normalizeCanonicalMastodonUri(value, fieldName);
+  if (new PlatformUrl(uri).origin !== normalizeInstanceOrigin(expectedOrigin)) {
+    throw new TypeError(`${fieldName} must use the bound instance origin`);
+  }
+  return uri;
 }
 
 function normalizeOptionalText(
@@ -361,6 +407,13 @@ export function normalizeMastodonAccount(
   return Object.freeze({
     mastodonAccountId: requireNonEmpty(account.id, "Account id"),
     instanceOrigin: accountInstanceOrigin(acct, sourceInstanceOrigin),
+    canonicalActorUri:
+      normalizeOptionalText(account.uri) === null
+        ? null
+        : normalizeCanonicalMastodonUri(
+            requireNonEmpty(account.uri ?? "", "Account URI"),
+            "Account URI",
+          ),
     username: requireNonEmpty(account.username, "Account username"),
     acct,
     displayName: account.display_name?.trim() ?? "",
@@ -394,7 +447,13 @@ export function normalizeMastodonStatus(
 
   return Object.freeze({
     mastodonStatusId: requireNonEmpty(status.id, "Status id"),
-    uri: normalizeOptionalText(status.uri),
+    uri:
+      normalizeOptionalText(status.uri) === null
+        ? null
+        : normalizeCanonicalMastodonUri(
+            requireNonEmpty(status.uri ?? "", "Status URI"),
+            "Status URI",
+          ),
     url: normalizeOptionalText(status.url),
     visibility: requireNonEmpty(
       status.visibility,

@@ -10,6 +10,7 @@ import {
   PublicGiveawayRepository,
 } from "../src/public-giveaway-repositories.js";
 import {
+  authorizationRenewalLinks,
   candidateSnapshots,
   candidates,
   creationLinks,
@@ -17,6 +18,7 @@ import {
   eventAuthorizations,
   publicGiveaways,
   randomnessRecords,
+  remoteOauthRegistrations,
   targetPosts,
   winnerResults,
   winners,
@@ -86,7 +88,7 @@ describe("public giveaway product migration", () => {
   it("uses the baseline and additive persistence migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(3);
+    ).resolves.toBe(4);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -98,6 +100,7 @@ describe("public giveaway product migration", () => {
     expect(result.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([
         "accounts",
+        "authorization_renewal_links",
         "bot_publications",
         "candidate_snapshots",
         "candidates",
@@ -107,12 +110,182 @@ describe("public giveaway product migration", () => {
         "inbound_notifications",
         "public_giveaways",
         "randomness_records",
+        "remote_oauth_registrations",
         "target_posts",
         "web_sessions",
         "winner_results",
         "winners",
       ]),
     );
+  });
+});
+
+describe("remote organizer persistence foundation", () => {
+  it("keeps legacy rows readable without inventing canonical URIs", async () => {
+    const { account, targetPost } = await createOrganizerAndPost();
+
+    expect(account).toMatchObject({
+      canonicalActorUri: null,
+      homeInstanceOrigin: null,
+      homeMastodonAccountId: null,
+    });
+    expect(targetPost).toMatchObject({
+      canonicalStatusUri: null,
+      homeInstanceOrigin: null,
+      homeMastodonStatusId: null,
+    });
+  });
+
+  it("converges alternate local representations on canonical actor and status URIs", async () => {
+    const suffix = randomUUID();
+    const actorUri = `https://organizer.test/users/${suffix}`;
+    const statusUri = `${actorUri}/statuses/1`;
+    const firstAccount = await repository.upsertAccount({
+      instanceOrigin: "https://bot.test",
+      mastodonAccountId: `bot-copy-${suffix}`,
+      canonicalActorUri: actorUri,
+      homeInstanceOrigin: "https://organizer.test",
+      acct: `organizer@organizer.test`,
+      url: `https://organizer.test/@organizer`,
+    });
+    const alternateAccount = await repository.upsertAccount({
+      instanceOrigin: "https://other.test",
+      mastodonAccountId: `other-copy-${suffix}`,
+      canonicalActorUri: actorUri,
+      homeInstanceOrigin: "https://organizer.test",
+      acct: `organizer@organizer.test`,
+      url: `https://organizer.test/@organizer`,
+    });
+    expect(alternateAccount.accountId).toBe(firstAccount.accountId);
+
+    const firstTarget = await repository.upsertTargetPost({
+      instanceOrigin: "https://bot.test",
+      mastodonStatusId: `bot-status-${suffix}`,
+      canonicalStatusUri: statusUri,
+      homeInstanceOrigin: "https://organizer.test",
+      url: `https://organizer.test/@organizer/1`,
+      visibility: "public",
+      authorAccountId: firstAccount.accountId,
+      contentSnapshot: "Giveaway",
+    });
+    const alternateTarget = await repository.upsertTargetPost({
+      instanceOrigin: "https://other.test",
+      mastodonStatusId: `other-status-${suffix}`,
+      canonicalStatusUri: statusUri,
+      homeInstanceOrigin: "https://organizer.test",
+      url: `https://organizer.test/@organizer/1`,
+      visibility: "public",
+      authorAccountId: firstAccount.accountId,
+      contentSnapshot: "Giveaway",
+    });
+    expect(alternateTarget.targetPostId).toBe(firstTarget.targetPostId);
+  });
+
+  it("reuses one encrypted remote registration under concurrent insertion", async () => {
+    const suffix = randomUUID();
+    const input = {
+      registrationKey: `registration-${suffix}`,
+      instanceOrigin: "https://organizer.test",
+      redirectUri: "https://app.test/api/auth/mastodon/callback",
+      scopeSet: ["read:accounts", "read:search"],
+      registrationVersion: "v1",
+      clientId: `client-${suffix}`,
+      encryptedClientSecret: "v1.encrypted-client-secret",
+    };
+
+    const [first, second] = await Promise.all([
+      repository.createOrGetRemoteOauthRegistration(input),
+      repository.createOrGetRemoteOauthRegistration(input),
+    ]);
+    expect(second.registrationId).toBe(first.registrationId);
+    const rows = await database
+      .select()
+      .from(remoteOauthRegistrations)
+      .where(
+        eq(remoteOauthRegistrations.registrationKey, input.registrationKey),
+      );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("enforces credential state and deletes ciphertext idempotently", async () => {
+    const { event } = await createEvent();
+    await expect(
+      database
+        .update(eventAuthorizations)
+        .set({ encryptedCredential: null })
+        .where(eq(eventAuthorizations.eventId, event.eventId)),
+    ).rejects.toThrow();
+
+    await expect(
+      repository.markEventAuthorizationCleanupPending(event.eventId),
+    ).resolves.toBe(true);
+    await expect(
+      repository.deleteEventAuthorizationCredential({
+        eventId: event.eventId,
+        outcomeCode: "remote_revocation_unconfirmed",
+        attemptedAt: new Date("2030-01-01T02:00:00.000Z"),
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      repository.deleteEventAuthorizationCredential({
+        eventId: event.eventId,
+        outcomeCode: "remote_revocation_unconfirmed",
+        attemptedAt: new Date("2030-01-01T02:01:00.000Z"),
+      }),
+    ).resolves.toBe(true);
+    expect(
+      await repository.findEventAuthorization(event.eventId),
+    ).toMatchObject({
+      credentialState: "deleted",
+      encryptedCredential: null,
+      revocationOutcomeCode: "remote_revocation_unconfirmed",
+    });
+  });
+
+  it("creates at most one renewal link and replaces authorization once", async () => {
+    const { account, event } = await createEvent();
+    const suffix = randomUUID();
+    const renewalInput = {
+      eventId: event.eventId,
+      organizerAccountId: account.accountId,
+      oauthRegistrationId: null,
+      tokenDigest: `renewal-${suffix}`,
+      encryptedToken: "v1.encrypted-renewal-token",
+      expiresAt: new Date("2030-01-01T00:30:00.000Z"),
+    };
+    const first =
+      await repository.createOrGetAuthorizationRenewalLink(renewalInput);
+    const second = await repository.createOrGetAuthorizationRenewalLink({
+      ...renewalInput,
+      tokenDigest: `ignored-${suffix}`,
+    });
+    expect(second.renewalLinkId).toBe(first.renewalLinkId);
+    await expect(
+      repository.replaceEventAuthorizationFromRenewal({
+        tokenDigest: renewalInput.tokenDigest,
+        organizerAccountId: account.accountId,
+        oauthRegistrationId: null,
+        encryptedCredential: "v1.replacement",
+        scopeSet: ["read:accounts"],
+        now: new Date("2030-01-01T00:10:00.000Z"),
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      repository.replaceEventAuthorizationFromRenewal({
+        tokenDigest: renewalInput.tokenDigest,
+        organizerAccountId: account.accountId,
+        oauthRegistrationId: null,
+        encryptedCredential: "v1.replayed",
+        scopeSet: ["read:accounts"],
+        now: new Date("2030-01-01T00:11:00.000Z"),
+      }),
+    ).resolves.toBe(false);
+    expect(
+      await database
+        .select()
+        .from(authorizationRenewalLinks)
+        .where(eq(authorizationRenewalLinks.eventId, event.eventId)),
+    ).toHaveLength(1);
   });
 });
 

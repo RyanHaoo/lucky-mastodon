@@ -18,6 +18,11 @@ export interface DurableTaskStore {
   }): Promise<ClaimedTask | null>;
   succeedTask(taskId: string): Promise<void>;
   failTask(taskId: string, errorCode: string): Promise<void>;
+  retryTask?(input: {
+    taskId: string;
+    errorCode: string;
+    retryAt: Date;
+  }): Promise<void>;
 }
 
 export interface PublicGiveawayTaskHandlers {
@@ -98,10 +103,22 @@ export function createDurableTaskExecutor(
     } catch (error) {
       const errorCode =
         error instanceof TaskHandlerError ? error.code : "task_handler_failed";
-      await dependencies.taskStore.failTask(task.taskId, errorCode);
+      if (
+        error instanceof TaskHandlerError &&
+        error.retryable &&
+        error.retryAt !== undefined &&
+        dependencies.taskStore.retryTask !== undefined
+      ) {
+        await dependencies.taskStore.retryTask({
+          taskId: task.taskId,
+          errorCode,
+          retryAt: error.retryAt,
+        });
+      } else {
+        await dependencies.taskStore.failTask(task.taskId, errorCode);
+      }
       dependencies.logger?.error(
         `Durable task ${task.taskId} failed with ${errorCode}.`,
-        error,
       );
     }
 

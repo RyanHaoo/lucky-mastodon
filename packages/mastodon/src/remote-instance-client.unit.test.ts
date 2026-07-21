@@ -1,0 +1,201 @@
+import type { Fetch } from "@atproto-labs/fetch-node";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  createRemoteMastodonClient,
+  REMOTE_MASTODON_REQUIRED_SCOPES,
+  RemoteMastodonError,
+} from "./remote-instance-client.js";
+
+type FetchResponse = Awaited<ReturnType<Fetch>>;
+const PlatformResponse = (
+  globalThis as unknown as {
+    readonly Response: new (
+      body?: string,
+      init?: {
+        readonly headers?: Readonly<Record<string, string>>;
+        readonly status?: number;
+      },
+    ) => FetchResponse;
+  }
+).Response;
+
+function json(value: unknown, status = 200, headers = {}) {
+  return new PlatformResponse(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  });
+}
+
+const origin = "https://organizer.example";
+const actorUri = `${origin}/users/organizer`;
+const statusUri = `${origin}/users/organizer/statuses/1`;
+
+describe("remote Mastodon client", () => {
+  it("validates same-origin OAuth metadata, S256, and required scopes", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        issuer: origin,
+        authorization_endpoint: `${origin}/oauth/authorize`,
+        token_endpoint: `${origin}/oauth/token`,
+        revocation_endpoint: `${origin}/oauth/revoke`,
+        app_registration_endpoint: `${origin}/api/v1/apps`,
+        grant_types_supported: ["authorization_code"],
+        code_challenge_methods_supported: ["S256"],
+        scopes_supported: REMOTE_MASTODON_REQUIRED_SCOPES,
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(client.discoverOAuthMetadata()).resolves.toMatchObject({
+      issuer: origin,
+      authorizationEndpoint: `${origin}/oauth/authorize`,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    const [request] = fetch.mock.calls[0] ?? [];
+    expect(request).toMatchObject({
+      url: `${origin}/.well-known/oauth-authorization-server`,
+      redirect: "manual",
+    });
+  });
+
+  it.each([
+    ["cross-origin endpoint", { token_endpoint: "https://evil.example/token" }],
+    ["missing S256", { code_challenge_methods_supported: ["plain"] }],
+    ["missing scope", { scopes_supported: ["read:accounts"] }],
+  ])("rejects incompatible metadata: %s", async (_label, override) => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        issuer: origin,
+        authorization_endpoint: `${origin}/oauth/authorize`,
+        token_endpoint: `${origin}/oauth/token`,
+        revocation_endpoint: `${origin}/oauth/revoke`,
+        app_registration_endpoint: `${origin}/api/v1/apps`,
+        grant_types_supported: ["authorization_code"],
+        code_challenge_methods_supported: ["S256"],
+        scopes_supported: REMOTE_MASTODON_REQUIRED_SCOPES,
+        ...override,
+      }),
+    );
+
+    await expect(
+      createRemoteMastodonClient({ origin, fetch }).discoverOAuthMetadata(),
+    ).rejects.toBeInstanceOf(RemoteMastodonError);
+  });
+
+  it("registers an application without exposing unvalidated response fields", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        client_id: "client-1",
+        client_secret: "secret-1",
+        ignored: true,
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.registerApplication({
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        website: "https://app.example",
+      }),
+    ).resolves.toEqual({ clientId: "client-1", clientSecret: "secret-1" });
+  });
+
+  it("exchanges a PKCE code and requires every granted scope", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        access_token: "token-1",
+        token_type: "Bearer",
+        scope: REMOTE_MASTODON_REQUIRED_SCOPES.join(" "),
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.exchangeAuthorizationCode({
+        code: "code-1",
+        codeVerifier: "verifier-1",
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        clientId: "client-1",
+        clientSecret: "secret-1",
+      }),
+    ).resolves.toEqual({
+      accessToken: "token-1",
+      grantedScopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+    });
+  });
+
+  it("verifies the exact actor and resolves the exact authoritative status", async () => {
+    const account = {
+      id: "account-1",
+      uri: actorUri,
+      username: "organizer",
+      acct: "organizer",
+      url: `${origin}/@organizer`,
+    };
+    const status = {
+      id: "status-1",
+      uri: statusUri,
+      created_at: "2026-07-21T00:00:00.000Z",
+      visibility: "public",
+      spoiler_text: "",
+      content: "giveaway",
+      account,
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json(account))
+      .mockResolvedValueOnce(json({ statuses: [status] }));
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.verifyCredentials("token-1", actorUri),
+    ).resolves.toMatchObject({
+      mastodonAccountId: "account-1",
+      canonicalActorUri: actorUri,
+    });
+    await expect(
+      client.resolveAuthoritativeStatus("token-1", {
+        canonicalStatusUri: statusUri,
+        canonicalActorUri: actorUri,
+        homeMastodonAccountId: "account-1",
+        visibility: "public",
+      }),
+    ).resolves.toMatchObject({ mastodonStatusId: "status-1", uri: statusUri });
+  });
+
+  it("accepts only a same-origin max_id pagination cursor", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json([], 200, {
+        link: `<${origin}/api/v1/blocks?limit=80&max_id=next-1>; rel="next"`,
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(client.listBlocks("token-1")).resolves.toEqual({
+      accounts: [],
+      nextCursor: "next-1",
+    });
+  });
+
+  it("does not follow credential-bearing redirects", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new PlatformResponse(undefined, {
+        status: 302,
+        headers: { location: "https://evil.example/oauth/token" },
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.exchangeAuthorizationCode({
+        code: "code-1",
+        codeVerifier: "verifier-1",
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        clientId: "client-1",
+        clientSecret: "secret-1",
+      }),
+    ).rejects.toMatchObject({ code: "remote_cross_origin_redirect" });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
