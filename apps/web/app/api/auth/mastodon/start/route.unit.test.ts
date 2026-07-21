@@ -6,6 +6,7 @@ const { getRuntime, startOAuth } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/[locale]/create/[token]/create-flow", () => ({
+  OAUTH_ATTEMPT_COOKIE: "lucky_oauth_attempt",
   startMastodonOAuth: startOAuth,
 }));
 vi.mock("@/lib/public-giveaway-runtime", () => ({
@@ -23,6 +24,8 @@ describe("Mastodon OAuth start route", () => {
     startOAuth.mockResolvedValue({
       ok: true,
       authorizationUrl: "https://social.example/oauth/authorize?state=state-1",
+      browserNonce: "browser-nonce",
+      expiresAt: new Date("2030-01-01T00:10:00.000Z"),
     });
 
     const response = await GET(
@@ -34,6 +37,14 @@ describe("Mastodon OAuth start route", () => {
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe(
       "https://social.example/oauth/authorize?state=state-1",
+    );
+    expect(response.headers.get("set-cookie")).toContain(
+      "lucky_oauth_attempt=browser-nonce",
+    );
+    expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+    expect(response.headers.get("set-cookie")).toContain("SameSite=lax");
+    expect(response.headers.get("set-cookie")).toContain(
+      "Path=/api/auth/mastodon/callback",
     );
     expect(startOAuth).toHaveBeenCalledWith(
       expect.objectContaining({ creationToken: "token-1", locale: "zh-CN" }),

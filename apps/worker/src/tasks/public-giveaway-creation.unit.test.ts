@@ -100,6 +100,9 @@ describe("process_mention_notification", () => {
     expect(repository.upsertTargetPost).toHaveBeenCalledWith({
       instanceOrigin: "https://mastodon.example",
       mastodonStatusId: "status-1",
+      canonicalStatusUri: "https://mastodon.example/users/ryan/statuses/1",
+      homeInstanceOrigin: "https://mastodon.example",
+      homeMastodonStatusId: "status-1",
       url: "https://mastodon.example/@ryan/1",
       visibility: "public",
       authorAccountId: "organizer-1",
@@ -111,6 +114,7 @@ describe("process_mention_notification", () => {
     expect(repository.createCreationLink).toHaveBeenCalledWith({
       targetPostId: "target-1",
       organizerAccountId: "organizer-1",
+      oauthRegistrationId: null,
       tokenDigest: "token-digest",
       encryptedToken: "encrypted-token-envelope",
       expiresAt: new Date("2026-07-19T04:00:00.000Z"),
@@ -132,6 +136,173 @@ describe("process_mention_notification", () => {
     expect(
       JSON.stringify(vi.mocked(repository.enqueueTask).mock.calls),
     ).not.toContain("plaintext-token");
+  });
+
+  it("binds a remote canonical actor/status to one reusable OAuth registration", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.upsertAccount).mockResolvedValue({
+      accountId: "organizer-1",
+    });
+    vi.mocked(repository.upsertTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+    });
+    vi.mocked(repository.createCreationLink).mockResolvedValue({
+      creationLinkId: "link-1",
+    });
+    const prepareRemoteOrigin = vi
+      .fn()
+      .mockResolvedValue({ registrationId: "registration-1" });
+    const handler = createProcessMentionNotificationHandler({
+      repository,
+      botAccountId: "bot-1",
+      instanceOrigin: "https://bot.example",
+      clock: () => now,
+      prepareRemoteOrigin,
+      loadNotification: vi.fn().mockResolvedValue({
+        notificationId: "notification-remote-1",
+        notificationType: "mention",
+        account: {
+          mastodonAccountId: "bot-local-organizer-1",
+          canonicalActorUri: "https://remote.example/users/organizer",
+          username: "organizer",
+          acct: "organizer@remote.example",
+          displayName: "Organizer",
+          url: "https://remote.example/@organizer",
+          instanceOrigin: "https://remote.example",
+        },
+        status: {
+          mastodonStatusId: "bot-local-status-1",
+          uri: "https://remote.example/users/organizer/statuses/1",
+          url: "https://remote.example/@organizer/1",
+          visibility: "unlisted",
+          contentWarning: "",
+          content: "@lucky draw",
+          publishedAt: new Date("2026-07-18T03:55:00.000Z"),
+          author: {
+            mastodonAccountId: "bot-local-organizer-1",
+            canonicalActorUri: "https://remote.example/users/organizer",
+            username: "organizer",
+            acct: "organizer@remote.example",
+            displayName: "Organizer",
+            url: "https://remote.example/@organizer",
+            instanceOrigin: "https://remote.example",
+          },
+          mentions: [
+            {
+              mastodonAccountId: "bot-1",
+              username: "lucky",
+              acct: "lucky",
+              url: "https://bot.example/@lucky",
+              instanceOrigin: "https://bot.example",
+            },
+          ],
+        },
+      }),
+      createCreationSecret: vi.fn().mockReturnValue({
+        token: "plaintext-token",
+        tokenDigest: "token-digest",
+        encryptedToken: "encrypted-token-envelope",
+        expiresAt: new Date("2026-07-19T04:00:00.000Z"),
+      }),
+    });
+
+    await handler({ notificationId: "notification-remote-1" });
+
+    expect(prepareRemoteOrigin).toHaveBeenCalledWith({
+      origin: "https://remote.example",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+    });
+    expect(repository.upsertAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instanceOrigin: "https://remote.example",
+        mastodonAccountId: "bot-local-organizer-1",
+        canonicalActorUri: "https://remote.example/users/organizer",
+        homeInstanceOrigin: "https://remote.example",
+        homeMastodonAccountId: null,
+      }),
+    );
+    expect(repository.upsertTargetPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instanceOrigin: "https://bot.example",
+        mastodonStatusId: "bot-local-status-1",
+        canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+        homeInstanceOrigin: "https://remote.example",
+        homeMastodonStatusId: null,
+      }),
+    );
+    expect(repository.createCreationLink).toHaveBeenCalledWith(
+      expect.objectContaining({ oauthRegistrationId: "registration-1" }),
+    );
+  });
+
+  it("turns retryable remote preparation failures into bounded durable retries", async () => {
+    const repository = createRepository();
+    const handler = createProcessMentionNotificationHandler({
+      repository,
+      botAccountId: "bot-1",
+      instanceOrigin: "https://bot.example",
+      clock: () => now,
+      prepareRemoteOrigin: vi.fn().mockRejectedValue({
+        code: "remote_network_error",
+        retryable: true,
+        secret: "must-not-escape",
+      }),
+      loadNotification: vi.fn().mockResolvedValue({
+        notificationId: "notification-remote-retry",
+        notificationType: "mention",
+        account: {
+          mastodonAccountId: "remote-local-1",
+          canonicalActorUri: "https://remote.example/users/organizer",
+          username: "organizer",
+          acct: "organizer@remote.example",
+          displayName: "Organizer",
+          url: "https://remote.example/@organizer",
+          instanceOrigin: "https://remote.example",
+        },
+        status: {
+          mastodonStatusId: "bot-local-status-retry",
+          uri: "https://remote.example/users/organizer/statuses/retry",
+          url: "https://remote.example/@organizer/retry",
+          visibility: "public",
+          contentWarning: "",
+          content: "@lucky draw",
+          publishedAt: now,
+          author: {
+            mastodonAccountId: "remote-local-1",
+            canonicalActorUri: "https://remote.example/users/organizer",
+            username: "organizer",
+            acct: "organizer@remote.example",
+            displayName: "Organizer",
+            url: "https://remote.example/@organizer",
+            instanceOrigin: "https://remote.example",
+          },
+          mentions: [
+            {
+              mastodonAccountId: "bot-1",
+              username: "lucky",
+              acct: "lucky",
+              url: "https://bot.example/@lucky",
+              instanceOrigin: "https://bot.example",
+            },
+          ],
+        },
+      }),
+      createCreationSecret: vi.fn(),
+    });
+
+    const error = await handler({
+      notificationId: "notification-remote-retry",
+    }).catch((caught) => caught);
+
+    expect(error).toBeInstanceOf(TaskHandlerError);
+    expect(error).toMatchObject({
+      code: "remote_network_error",
+      retryable: true,
+      retryAt: new Date("2026-07-18T04:05:00.000Z"),
+    });
+    expect(String(error)).not.toContain("must-not-escape");
+    expect(repository.upsertAccount).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid normalized publication timestamp before persistence", async () => {

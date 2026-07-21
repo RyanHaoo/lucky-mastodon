@@ -46,6 +46,7 @@ describe("external fake configuration", () => {
     expect(parseExternalFakeConfig({})).toEqual({
       host: "0.0.0.0",
       port: 4000,
+      remoteMastodonOrigin: "https://remote.example",
     });
   });
 
@@ -55,7 +56,11 @@ describe("external fake configuration", () => {
         EXTERNAL_FAKE_HOST: "127.0.0.1",
         EXTERNAL_FAKE_PORT: "0",
       }),
-    ).toEqual({ host: "127.0.0.1", port: 0 });
+    ).toEqual({
+      host: "127.0.0.1",
+      port: 0,
+      remoteMastodonOrigin: "https://remote.example",
+    });
   });
 
   it.each(["-1", "1.5", "4000x", "65536"])(

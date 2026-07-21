@@ -125,7 +125,7 @@ export interface SupportedPublicGiveawayMention {
   readonly targetStatus: NormalizedMastodonStatus & {
     readonly visibility: SupportedPublicGiveawayVisibility;
   };
-  readonly organizerClassification: "same_instance";
+  readonly organizerClassification: OrganizerInstanceClassification;
 }
 
 export type UnsupportedPublicGiveawayMention =
@@ -580,12 +580,23 @@ export function classifyPublicGiveawayMention(
     options.supportedInstanceOrigin,
   );
   if (organizerClassification === "remote_instance") {
-    return {
-      supported: false,
-      code: MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer,
-      notificationId: notification.notificationId,
-      organizerClassification,
-    };
+    const actorUri = targetStatus.author.canonicalActorUri;
+    const statusUri = targetStatus.uri;
+    if (
+      !actorUri ||
+      !statusUri ||
+      canonicalMastodonUriOrigin(actorUri) !==
+        canonicalMastodonUriOrigin(statusUri) ||
+      canonicalMastodonUriOrigin(actorUri) !==
+        targetStatus.author.instanceOrigin
+    ) {
+      return {
+        supported: false,
+        code: MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer,
+        notificationId: notification.notificationId,
+        organizerClassification,
+      };
+    }
   }
 
   return {

@@ -38,6 +38,7 @@ async function main(): Promise<void> {
           EXTERNAL_FAKE_ORIGIN: context.externalFakeOrigin,
           PLAYWRIGHT_BASE_URL: webOrigin,
           PLAYWRIGHT_DATABASE_URL: context.databaseUrl,
+          PLAYWRIGHT_REMOTE_MASTODON_ORIGIN: context.remoteMastodonOrigin,
           TEST_ARTIFACTS_DIR: path.join(
             context.artifactDirectory,
             "playwright",

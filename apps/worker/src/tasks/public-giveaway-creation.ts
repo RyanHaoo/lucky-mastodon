@@ -18,6 +18,7 @@ import {
   buildCreationLinkPublicationRequest,
   buildEventPublicationRequest,
   buildPublicationIdempotencyKey,
+  canonicalMastodonUriOrigin,
   classifyPublicGiveawayMention,
   MASTODON_MENTION_CLASSIFICATION_CODES,
   type MastodonPublicationRequest,
@@ -75,6 +76,9 @@ export interface PublicGiveawayCreationRepository {
   upsertAccount(input: {
     instanceOrigin: string;
     mastodonAccountId: string;
+    canonicalActorUri?: string | null;
+    homeInstanceOrigin?: string | null;
+    homeMastodonAccountId?: string | null;
     acct: string;
     url: string | null;
     lastSeenAt: Date;
@@ -82,6 +86,9 @@ export interface PublicGiveawayCreationRepository {
   upsertTargetPost(input: {
     instanceOrigin: string;
     mastodonStatusId: string;
+    canonicalStatusUri?: string | null;
+    homeInstanceOrigin?: string | null;
+    homeMastodonStatusId?: string | null;
     url: string;
     visibility: SupportedTargetVisibility;
     authorAccountId: string;
@@ -101,6 +108,7 @@ export interface PublicGiveawayCreationRepository {
   createCreationLink(input: {
     targetPostId: string;
     organizerAccountId: string;
+    oauthRegistrationId?: string | null;
     tokenDigest: string;
     encryptedToken: string;
     expiresAt: Date;
@@ -182,6 +190,11 @@ interface ProcessMentionNotificationDependencies {
     notificationId: string,
   ) => Promise<WorkerMastodonNotification | null>;
   readonly createCreationSecret: (createdAt: Date) => CreationSecret;
+  readonly prepareRemoteOrigin?: (input: {
+    origin: string;
+    canonicalActorUri: string;
+    canonicalStatusUri: string;
+  }) => Promise<{ readonly registrationId: string }>;
   readonly clock?: () => Date;
 }
 
@@ -262,9 +275,37 @@ export function createProcessMentionNotificationHandler(
     if (!targetUrl) {
       throw new TaskHandlerError("target_status_url_missing");
     }
+    const homeInstanceOrigin =
+      status.author.canonicalActorUri && status.uri
+        ? canonicalMastodonUriOrigin(status.author.canonicalActorUri)
+        : status.author.instanceOrigin;
+    let remotePreparation: { readonly registrationId: string } | undefined;
+    if (classification.organizerClassification === "remote_instance") {
+      try {
+        remotePreparation = await dependencies.prepareRemoteOrigin?.({
+          origin: homeInstanceOrigin,
+          canonicalActorUri: status.author.canonicalActorUri as string,
+          canonicalStatusUri: status.uri as string,
+        });
+      } catch (error) {
+        throw remotePreparationError(error, receivedAt);
+      }
+    }
+    if (
+      classification.organizerClassification === "remote_instance" &&
+      remotePreparation === undefined
+    ) {
+      throw new TaskHandlerError("remote_instance_incompatible");
+    }
     const organizer = await dependencies.repository.upsertAccount({
       instanceOrigin: status.author.instanceOrigin,
       mastodonAccountId: status.author.mastodonAccountId,
+      canonicalActorUri: status.author.canonicalActorUri,
+      homeInstanceOrigin,
+      homeMastodonAccountId:
+        classification.organizerClassification === "same_instance"
+          ? status.author.mastodonAccountId
+          : null,
       acct: status.author.acct,
       url: status.author.url,
       lastSeenAt: receivedAt,
@@ -272,6 +313,12 @@ export function createProcessMentionNotificationHandler(
     const targetPost = await dependencies.repository.upsertTargetPost({
       instanceOrigin: dependencies.instanceOrigin,
       mastodonStatusId: status.mastodonStatusId,
+      canonicalStatusUri: status.uri,
+      homeInstanceOrigin,
+      homeMastodonStatusId:
+        classification.organizerClassification === "same_instance"
+          ? status.mastodonStatusId
+          : null,
       url: targetUrl,
       visibility: status.visibility,
       authorAccountId: organizer.accountId,
@@ -293,6 +340,7 @@ export function createProcessMentionNotificationHandler(
     const creationLink = await dependencies.repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: organizer.accountId,
+      oauthRegistrationId: remotePreparation?.registrationId ?? null,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
       expiresAt: secret.expiresAt,
@@ -304,6 +352,26 @@ export function createProcessMentionNotificationHandler(
       runAt: receivedAt,
     });
   };
+}
+
+function remotePreparationError(error: unknown, now: Date): TaskHandlerError {
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    error.code.startsWith("remote_")
+      ? error.code
+      : "remote_instance_incompatible";
+  const retryable =
+    typeof error === "object" &&
+    error !== null &&
+    "retryable" in error &&
+    error.retryable === true;
+  return new TaskHandlerError(code, {
+    retryable,
+    retryAt: retryable ? new Date(now.getTime() + 5 * 60 * 1_000) : undefined,
+  });
 }
 
 function classifyUnsupportedMentionFeedback(

@@ -23,6 +23,8 @@ export const mastodonFakeIds = {
   mismatchedAccount: "2001",
   targetStatus: "3000",
   mentionNotification: "4000",
+  remoteOrganizerAccount: "2200",
+  remoteTargetStatus: "3300",
 } as const;
 
 export const mastodonFakeTokens = {
@@ -36,6 +38,7 @@ const FIXED_TOKEN_CREATED_AT = 1_752_825_600;
 
 export interface MastodonAccountFixture {
   id: string;
+  uri?: string;
   username: string;
   acct: string;
   display_name: string;
@@ -111,6 +114,13 @@ interface PendingAuthorization {
   codeChallengeMethod?: string;
 }
 
+interface RegisteredApplication {
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly redirectUris: readonly string[];
+  readonly scopes: string;
+}
+
 export interface OAuthAuthorizationInput {
   clientId: string;
   redirectUri: string;
@@ -122,6 +132,7 @@ export interface OAuthAuthorizationInput {
 export interface OAuthTokenInput {
   code: string;
   clientId: string;
+  clientSecret: string;
   redirectUri: string;
   codeVerifier?: string;
 }
@@ -151,6 +162,9 @@ function createAccount(
 
   return {
     id,
+    uri: accountOrigin.startsWith("https:")
+      ? `${accountOrigin}/users/${username}`
+      : undefined,
     username,
     acct,
     display_name: username,
@@ -196,6 +210,13 @@ export class MastodonScenarioStore {
   private readonly notificationListeners = new Set<() => number>();
   private notificationEmissions = 0;
   private publicationAttempts = 0;
+  private registrationSequence = 0;
+  private revocationCount = 0;
+  private readonly registrations = new Map<string, RegisteredApplication>();
+
+  constructor(
+    private readonly remoteMastodonOrigin = "https://remote.example",
+  ) {}
 
   reset(scenario: MastodonScenarioName = "supported-public"): void {
     this.scenario = scenario;
@@ -204,6 +225,9 @@ export class MastodonScenarioStore {
     this.pendingAuthorization = undefined;
     this.notificationEmissions = 0;
     this.publicationAttempts = 0;
+    this.registrationSequence = 0;
+    this.revocationCount = 0;
+    this.registrations.clear();
   }
 
   snapshot(): MastodonScenarioSnapshot {
@@ -212,6 +236,8 @@ export class MastodonScenarioStore {
       notificationEmissions: this.notificationEmissions,
       publicationAttempts: this.publicationAttempts,
       publications: structuredClone(this.publications),
+      registrations: this.registrations.size,
+      revocations: this.revocationCount,
     };
   }
 
@@ -263,22 +289,35 @@ export class MastodonScenarioStore {
   }
 
   getTargetAuthor(origin: string): MastodonAccountFixture {
-    const remote = this.scenario === "remote-organizer-unsupported";
-    return createAccount(
-      mastodonFakeIds.organizerAccount,
+    const remote = this.isRemoteScenario();
+    const account = createAccount(
+      remote && normalizeOrigin(origin) === this.remoteMastodonOrigin
+        ? mastodonFakeIds.remoteOrganizerAccount
+        : mastodonFakeIds.organizerAccount,
       "organizer",
-      remote ? "organizer@remote.example" : "organizer",
-      origin,
+      remote
+        ? `organizer@${new URL(this.remoteMastodonOrigin).hostname}`
+        : "organizer",
+      remote ? this.remoteMastodonOrigin : origin,
     );
+    if (this.scenario === "remote-organizer-unsupported") {
+      delete account.uri;
+    }
+    return account;
   }
 
   getAuthorizedAccount(origin: string): MastodonAccountFixture {
-    if (this.scenario === "oauth-author-mismatch") {
+    if (
+      this.scenario === "oauth-author-mismatch" ||
+      this.scenario === "remote-oauth-author-mismatch"
+    ) {
       return createAccount(
         mastodonFakeIds.mismatchedAccount,
         "different_author",
-        "different_author",
-        origin,
+        this.isRemoteScenario()
+          ? `different_author@${new URL(this.remoteMastodonOrigin).hostname}`
+          : "different_author",
+        this.isRemoteScenario() ? this.remoteMastodonOrigin : origin,
       );
     }
 
@@ -292,7 +331,11 @@ export class MastodonScenarioStore {
     const visibility = this.getVisibility();
 
     return {
-      id: mastodonFakeIds.targetStatus,
+      id:
+        this.isRemoteScenario() &&
+        normalizedOrigin === this.remoteMastodonOrigin
+          ? mastodonFakeIds.remoteTargetStatus
+          : mastodonFakeIds.targetStatus,
       created_at: FIXED_CREATED_AT,
       in_reply_to_id: null,
       in_reply_to_account_id: null,
@@ -300,8 +343,12 @@ export class MastodonScenarioStore {
       spoiler_text: "奖品详情",
       visibility,
       language: "en",
-      uri: `${normalizedOrigin}/users/${author.username}/statuses/${mastodonFakeIds.targetStatus}`,
-      url: `${normalizedOrigin}/@${author.username}/${mastodonFakeIds.targetStatus}`,
+      uri: `${
+        this.isRemoteScenario() ? this.remoteMastodonOrigin : normalizedOrigin
+      }/users/${author.username}/statuses/${mastodonFakeIds.targetStatus}`,
+      url: `${
+        this.isRemoteScenario() ? this.remoteMastodonOrigin : normalizedOrigin
+      }/@${author.username}/${mastodonFakeIds.targetStatus}`,
       replies_count: 0,
       reblogs_count: 0,
       favourites_count: 3,
@@ -343,6 +390,9 @@ export class MastodonScenarioStore {
   }
 
   issueAuthorization(input: OAuthAuthorizationInput): string {
+    if (!this.isKnownApplication(input.clientId, input.redirectUri)) {
+      return "invalid-authorization-code";
+    }
     this.pendingAuthorization = { ...input };
     return AUTHORIZATION_CODE;
   }
@@ -360,6 +410,7 @@ export class MastodonScenarioStore {
       !pending ||
       input.code !== AUTHORIZATION_CODE ||
       input.clientId !== pending.clientId ||
+      !this.isValidClientSecret(input.clientId, input.clientSecret) ||
       input.redirectUri !== pending.redirectUri ||
       !this.isValidCodeVerifier(pending, input.codeVerifier)
     ) {
@@ -373,6 +424,56 @@ export class MastodonScenarioStore {
       scope: pending.scope,
       created_at: FIXED_TOKEN_CREATED_AT,
     };
+  }
+
+  registerApplication(input: {
+    redirectUris: readonly string[];
+    scopes: string;
+  }): { client_id: string; client_secret: string } {
+    this.registrationSequence += 1;
+    const clientId = `remote-client-${this.registrationSequence}`;
+    const clientSecret = `remote-secret-${this.registrationSequence}`;
+    this.registrations.set(clientId, {
+      clientId,
+      clientSecret,
+      redirectUris: [...input.redirectUris],
+      scopes: input.scopes,
+    });
+    return { client_id: clientId, client_secret: clientSecret };
+  }
+
+  revokeToken(token: string | undefined): boolean {
+    if (!this.isOrganizerToken(token)) return false;
+    this.revocationCount += 1;
+    return true;
+  }
+
+  getSearchStatus(origin: string): MastodonStatusFixture {
+    const status = this.getStatus(origin);
+    return this.scenario === "remote-status-mismatch"
+      ? {
+          ...status,
+          uri: `${this.remoteMastodonOrigin}/users/organizer/statuses/wrong`,
+        }
+      : status;
+  }
+
+  private isRemoteScenario(): boolean {
+    return this.scenario.startsWith("remote-");
+  }
+
+  private isKnownApplication(clientId: string, redirectUri: string): boolean {
+    if (clientId === "compose-client") return true;
+    return (
+      this.registrations.get(clientId)?.redirectUris.includes(redirectUri) ===
+      true
+    );
+  }
+
+  private isValidClientSecret(clientId: string, clientSecret: string): boolean {
+    if (clientId === "compose-client")
+      return clientSecret === "compose-client-secret";
+    return this.registrations.get(clientId)?.clientSecret === clientSecret;
   }
 
   subscribeToNotifications(listener: () => number): () => void {

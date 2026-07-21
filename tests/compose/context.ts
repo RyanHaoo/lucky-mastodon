@@ -18,6 +18,7 @@ export interface ComposeContext {
   databaseUrl: string;
   environmentFile: string;
   externalFakeOrigin: string;
+  remoteMastodonOrigin: string;
   images: string[];
   postgresDatabase: string;
   postgresPassword: string;
@@ -46,6 +47,7 @@ export async function createComposeContext(
   ]);
   const webOrigin = `http://127.0.0.1:${webPort}`;
   const externalFakeOrigin = `http://127.0.0.1:${externalFakePort}`;
+  const remoteMastodonOrigin = "https://organizer.remote.test";
   const artifactDirectory = path.join(
     repositoryRoot,
     "artifacts",
@@ -70,6 +72,9 @@ export async function createComposeContext(
     MASTODON_CLIENT_ID: "compose-client",
     MASTODON_CLIENT_SECRET: "compose-client-secret",
     MASTODON_ORIGIN: externalFakeOrigin,
+    MASTODON_SYSTEM_TEST_REMOTE_ORIGIN: remoteMastodonOrigin,
+    MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED: "true",
+    MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN: "http://external-fakes:4000",
     POSTGRES_DB: `lucky_mastodon_${purpose}`,
     POSTGRES_PASSWORD: postgresPassword,
     POSTGRES_PORT: String(postgresPort),
@@ -102,6 +107,7 @@ export async function createComposeContext(
     databaseUrl: `postgresql://${values.POSTGRES_USER}:${postgresPassword}@127.0.0.1:${postgresPort}/${values.POSTGRES_DB}`,
     environmentFile,
     externalFakeOrigin,
+    remoteMastodonOrigin,
     images: [
       `${projectName}-web:${applicationVersion}`,
       `${projectName}-worker:${applicationVersion}`,

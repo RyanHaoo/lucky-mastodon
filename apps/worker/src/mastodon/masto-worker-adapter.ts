@@ -185,7 +185,7 @@ function toMentionNotificationDto(
       ? {
           id: notification.status.id,
           created_at: notification.status.createdAt,
-          uri: notification.status.uri,
+          uri: canonicalUriOrNull(notification.status.uri),
           url: notification.status.url,
           visibility: notification.status.visibility,
           spoiler_text: notification.status.spoilerText,
@@ -206,7 +206,7 @@ function toStatusDto(status: mastodon.v1.Status) {
   return {
     id: status.id,
     created_at: status.createdAt,
-    uri: status.uri,
+    uri: canonicalUriOrNull(status.uri),
     url: status.url,
     visibility: status.visibility,
     spoiler_text: status.spoilerText,
@@ -222,8 +222,12 @@ function toStatusDto(status: mastodon.v1.Status) {
 }
 
 function toAccountDto(account: mastodon.v1.Account) {
+  const accountWithUri = account as mastodon.v1.Account & {
+    readonly uri?: string | null;
+  };
   return {
     id: account.id,
+    uri: accountWithUri.uri,
     username: account.username,
     acct: account.acct,
     display_name: account.displayName,
@@ -233,6 +237,10 @@ function toAccountDto(account: mastodon.v1.Account) {
 
 function normalizeOrigin(origin: string): string {
   return new URL(origin).origin;
+}
+
+function canonicalUriOrNull(uri: string): string | null {
+  return uri.startsWith("https://") ? uri : null;
 }
 
 function isNotFoundError(error: unknown): boolean {

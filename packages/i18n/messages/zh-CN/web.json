@@ -23,7 +23,10 @@
       "oauthDenied": "授权已取消。你可以重新开始授权。",
       "oauthExchangeFailed": "暂时无法完成 Mastodon 授权。请稍后重试。",
       "insufficientScope": "授权范围不足，无法创建抽奖。请重新授权并允许所需权限。",
-      "authorMismatch": "授权账号不是目标嘟文的发布者。请使用正确账号重新授权。"
+      "authorMismatch": "授权账号不是目标嘟文的发布者。请使用正确账号重新授权。",
+      "browserBindingMismatch": "授权回调与当前浏览器不匹配。请从创建链接重新开始授权。",
+      "remoteOriginBlocked": "该实例目前不接受新的活动授权。请联系服务运营者。",
+      "targetMismatch": "目标嘟文无法在发布者实例上完成权威校验。请重新发布受支持的创建请求。"
     },
     "confirmation": {
       "eyebrow": "创建抽奖",

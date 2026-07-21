@@ -236,6 +236,60 @@ export class PublicGiveawayRepository {
     return targetPost ?? null;
   }
 
+  async bindRemoteResolvedIdentity(input: {
+    accountId: string;
+    targetPostId: string;
+    homeInstanceOrigin: string;
+    homeMastodonAccountId: string;
+    homeMastodonStatusId: string;
+  }): Promise<boolean> {
+    return this.database.transaction(async (transaction) => {
+      const [account] = await transaction
+        .update(schema.accounts)
+        .set({
+          homeInstanceOrigin: input.homeInstanceOrigin,
+          homeMastodonAccountId: input.homeMastodonAccountId,
+        })
+        .where(
+          and(
+            eq(schema.accounts.accountId, input.accountId),
+            or(
+              isNull(schema.accounts.homeMastodonAccountId),
+              eq(
+                schema.accounts.homeMastodonAccountId,
+                input.homeMastodonAccountId,
+              ),
+            ),
+          ),
+        )
+        .returning({ accountId: schema.accounts.accountId });
+      const [target] = await transaction
+        .update(schema.targetPosts)
+        .set({
+          homeInstanceOrigin: input.homeInstanceOrigin,
+          homeMastodonStatusId: input.homeMastodonStatusId,
+        })
+        .where(
+          and(
+            eq(schema.targetPosts.targetPostId, input.targetPostId),
+            eq(schema.targetPosts.authorAccountId, input.accountId),
+            or(
+              isNull(schema.targetPosts.homeMastodonStatusId),
+              eq(
+                schema.targetPosts.homeMastodonStatusId,
+                input.homeMastodonStatusId,
+              ),
+            ),
+          ),
+        )
+        .returning({ targetPostId: schema.targetPosts.targetPostId });
+      if (!account || !target) {
+        throw new Error("Remote identity cannot be rebound.");
+      }
+      return true;
+    });
+  }
+
   async createOrGetRemoteOauthRegistration(
     input: typeof schema.remoteOauthRegistrations.$inferInsert,
   ): Promise<RemoteOauthRegistrationRecord> {
@@ -272,6 +326,19 @@ export class PublicGiveawayRepository {
       .select()
       .from(schema.remoteOauthRegistrations)
       .where(eq(schema.remoteOauthRegistrations.registrationId, registrationId))
+      .limit(1);
+    return registration ?? null;
+  }
+
+  async findRemoteOauthRegistrationByKey(
+    registrationKey: string,
+  ): Promise<RemoteOauthRegistrationRecord | null> {
+    const [registration] = await this.database
+      .select()
+      .from(schema.remoteOauthRegistrations)
+      .where(
+        eq(schema.remoteOauthRegistrations.registrationKey, registrationKey),
+      )
       .limit(1);
     return registration ?? null;
   }

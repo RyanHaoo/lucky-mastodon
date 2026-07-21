@@ -18,7 +18,15 @@ function getRequestOrigin(request: Request): string {
   return `${protocol}://${host}`;
 }
 
-function getOrigin(request: Request): string {
+function getOrigin(request: Request, remoteMastodonOrigin?: string): string {
+  const testOrigin = request.get("x-lucky-mastodon-test-origin");
+  if (
+    remoteMastodonOrigin &&
+    testOrigin &&
+    new URL(testOrigin).origin === new URL(remoteMastodonOrigin).origin
+  ) {
+    return new URL(remoteMastodonOrigin).origin;
+  }
   const configuredOrigin = process.env.EXTERNAL_FAKE_ORIGIN;
   return configuredOrigin
     ? new URL(configuredOrigin).origin
@@ -50,7 +58,10 @@ function sendExternalFailure(response: express.Response): void {
   response.status(503).json({ error: "Service Unavailable" });
 }
 
-export function createMastodonRouter(store: MastodonScenarioStore): Router {
+export function createMastodonRouter(
+  store: MastodonScenarioStore,
+  options: { readonly remoteMastodonOrigin?: string } = {},
+): Router {
   const router = Router();
 
   router.use(express.urlencoded({ extended: false, limit: "1mb" }));
@@ -77,6 +88,46 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
   router.delete("/mastodon/__test/state", (_request, response) => {
     store.reset();
     response.status(204).end();
+  });
+
+  router.get("/.well-known/oauth-authorization-server", (request, response) => {
+    const origin = getOrigin(request, options.remoteMastodonOrigin);
+    response.status(200).json({
+      issuer: `${origin}/`,
+      authorization_endpoint: `${origin}/oauth/authorize`,
+      token_endpoint: `${origin}/oauth/token`,
+      revocation_endpoint: `${origin}/oauth/revoke`,
+      app_registration_endpoint: `${origin}/api/v1/apps`,
+      grant_types_supported: ["authorization_code"],
+      code_challenge_methods_supported: ["S256"],
+      scopes_supported: [
+        "read:accounts",
+        "read:blocks",
+        "read:favourites",
+        "read:search",
+        "read:statuses",
+      ],
+    });
+  });
+
+  router.post("/api/v1/apps", (request, response) => {
+    const redirectUris = request.body?.redirect_uris;
+    const scopes = getString(request.body?.scopes);
+    if (
+      !Array.isArray(redirectUris) ||
+      redirectUris.length !== 1 ||
+      typeof redirectUris[0] !== "string" ||
+      !scopes
+    ) {
+      response.status(422).json({ error: "invalid_registration" });
+      return;
+    }
+    response.status(200).json(
+      store.registerApplication({
+        redirectUris,
+        scopes,
+      }),
+    );
   });
 
   router.get("/oauth/authorize", (request, response) => {
@@ -135,6 +186,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
     const token = store.exchangeAuthorizationCode({
       code,
       clientId,
+      clientSecret,
       redirectUri,
       codeVerifier: getString(request.body?.code_verifier),
     });
@@ -144,6 +196,14 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
     }
 
     response.status(200).json(token);
+  });
+
+  router.post("/oauth/revoke", (request, response) => {
+    if (!store.revokeToken(getString(request.body?.token))) {
+      response.status(400).json({ error: "invalid_token" });
+      return;
+    }
+    response.status(200).end();
   });
 
   router.get("/api/v1/accounts/verify_credentials", (request, response) => {
@@ -158,7 +218,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    const origin = getOrigin(request);
+    const origin = getOrigin(request, options.remoteMastodonOrigin);
     const account = store.isBotToken(token)
       ? store.getBotAccount(origin)
       : store.getAuthorizedAccount(origin);
@@ -182,7 +242,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    const origin = getOrigin(request);
+    const origin = getOrigin(request, options.remoteMastodonOrigin);
     const domain = new URL(origin).host;
     response.status(200).json({
       domain,
@@ -267,7 +327,11 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    response.status(200).json(store.getNotification(getOrigin(request)));
+    response
+      .status(200)
+      .json(
+        store.getNotification(getOrigin(request, options.remoteMastodonOrigin)),
+      );
   });
 
   router.get("/api/v1/accounts/:id", (request, response) => {
@@ -276,7 +340,10 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    const account = store.getAccount(request.params.id, getOrigin(request));
+    const account = store.getAccount(
+      request.params.id,
+      getOrigin(request, options.remoteMastodonOrigin),
+    );
     if (!account) {
       response.status(404).json({ error: "Record not found" });
       return;
@@ -296,7 +363,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    const origin = getOrigin(request);
+    const origin = getOrigin(request, options.remoteMastodonOrigin);
     const page = store.getFavouritePage(
       getString(request.query.max_id),
       origin,
@@ -314,7 +381,10 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
   });
 
   router.get("/api/v1/statuses/:id", (request, response) => {
-    if (request.params.id !== mastodonFakeIds.targetStatus) {
+    if (
+      request.params.id !== mastodonFakeIds.targetStatus &&
+      request.params.id !== mastodonFakeIds.remoteTargetStatus
+    ) {
       response.status(404).json({ error: "Record not found" });
       return;
     }
@@ -324,7 +394,32 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    response.status(200).json(store.getStatus(getOrigin(request)));
+    response
+      .status(200)
+      .json(store.getStatus(getOrigin(request, options.remoteMastodonOrigin)));
+  });
+
+  router.get("/api/v2/search", (request, response) => {
+    if (!store.isOrganizerToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    const origin = getOrigin(request, options.remoteMastodonOrigin);
+    const status = store.getSearchStatus(origin);
+    if (
+      request.query.type !== "statuses" ||
+      request.query.resolve !== "true" ||
+      request.query.limit !== "1" ||
+      (request.query.q !== status.uri &&
+        request.query.q !==
+          `${origin}/users/organizer/statuses/${mastodonFakeIds.targetStatus}`)
+    ) {
+      response.status(200).json({ accounts: [], statuses: [], hashtags: [] });
+      return;
+    }
+    response
+      .status(200)
+      .json({ accounts: [], statuses: [status], hashtags: [] });
   });
 
   router.get("/api/v1/blocks", (request, response) => {
@@ -338,7 +433,13 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
       return;
     }
 
-    response.status(200).json(store.getBlockedAccounts(getOrigin(request)));
+    response
+      .status(200)
+      .json(
+        store.getBlockedAccounts(
+          getOrigin(request, options.remoteMastodonOrigin),
+        ),
+      );
   });
 
   router.post("/api/v1/statuses", (request, response) => {
@@ -366,7 +467,7 @@ export function createMastodonRouter(store: MastodonScenarioStore): Router {
         visibility,
         idempotencyKey: request.get("idempotency-key") ?? null,
       },
-      getOrigin(request),
+      getOrigin(request, options.remoteMastodonOrigin),
     );
 
     response.status(200).json(publication.status);

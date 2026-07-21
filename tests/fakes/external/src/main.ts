@@ -13,13 +13,15 @@ import { createExternalFakeServer } from "./server.js";
 
 const config = parseExternalFakeConfig(process.env);
 
-const mastodonStore = new MastodonScenarioStore();
+const mastodonStore = new MastodonScenarioStore(config.remoteMastodonOrigin);
 const modelStore = new ModelScenarioStore();
 const randomnessStore = new RandomnessScenarioStore();
 const app = createExternalFakeApp({
   routers: [
     createHealthRouter(),
-    createMastodonRouter(mastodonStore),
+    createMastodonRouter(mastodonStore, {
+      remoteMastodonOrigin: config.remoteMastodonOrigin,
+    }),
     createModelRouter(modelStore),
     createRandomnessRouter(randomnessStore),
   ],

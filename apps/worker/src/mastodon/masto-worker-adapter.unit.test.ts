@@ -150,6 +150,46 @@ describe("Masto Worker adapter", () => {
     expect(rest.notificationSelect).toHaveBeenCalledWith("notification/1");
   });
 
+  it("preserves remote canonical actor/status URIs and Bot-local reply IDs", async () => {
+    const rest = createRestFixtures();
+    rest.notificationFetch.mockResolvedValue(
+      createNotification({
+        account: {
+          ...organizerAccount,
+          acct: "organizer@remote.example",
+          uri: "https://remote.example/users/organizer",
+        },
+        status: createStatus({
+          id: "bot-local-status-42",
+          uri: "https://remote.example/users/organizer/statuses/9001",
+          account: {
+            ...organizerAccount,
+            acct: "organizer@remote.example",
+            uri: "https://remote.example/users/organizer",
+          },
+        }),
+      }),
+    );
+
+    const notification = await createAdapter().loadNotification("remote-1");
+
+    expect(notification).toMatchObject({
+      account: {
+        mastodonAccountId: "organizer-1",
+        canonicalActorUri: "https://remote.example/users/organizer",
+      },
+      status: {
+        mastodonStatusId: "bot-local-status-42",
+        uri: "https://remote.example/users/organizer/statuses/9001",
+        author: {
+          mastodonAccountId: "organizer-1",
+          canonicalActorUri: "https://remote.example/users/organizer",
+          instanceOrigin: "https://remote.example",
+        },
+      },
+    });
+  });
+
   it("falls back to the canonical origin when no transport override is configured", () => {
     createRestFixtures();
 

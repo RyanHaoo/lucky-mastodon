@@ -9,6 +9,9 @@ export const mastodonScenarioNames = [
   "private-unsupported",
   "direct-unsupported",
   "remote-organizer-unsupported",
+  "remote-supported",
+  "remote-oauth-author-mismatch",
+  "remote-status-mismatch",
   "oauth-author-mismatch",
   "external-failure",
 ] as const;
@@ -30,6 +33,8 @@ export interface MastodonScenarioSnapshot {
   readonly notificationEmissions: number;
   readonly publicationAttempts: number;
   readonly publications: readonly CapturedMastodonPublication[];
+  readonly registrations: number;
+  readonly revocations: number;
 }
 
 export function isMastodonScenarioName(

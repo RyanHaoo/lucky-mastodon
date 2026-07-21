@@ -3,11 +3,17 @@ services:
     environment:
       LLM_API_BASE_URL: http://external-fakes:4000/model/v1
       MASTODON_API_ORIGIN: http://external-fakes:4000
+      MASTODON_SYSTEM_TEST_REMOTE_ORIGIN: https://organizer.remote.test
+      MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED: "true"
+      MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN: http://external-fakes:4000
 
   worker:
     command: ["node", "index.cjs", "--use-system-test-randomness"]
     environment:
       MASTODON_API_ORIGIN: http://external-fakes:4000
+      MASTODON_SYSTEM_TEST_REMOTE_ORIGIN: https://organizer.remote.test
+      MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED: "true"
+      MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN: http://external-fakes:4000
 
   postgres:
     ports:
@@ -37,6 +43,7 @@ services:
     environment:
       EXTERNAL_FAKE_HOST: 0.0.0.0
       EXTERNAL_FAKE_ORIGIN: ${MASTODON_ORIGIN:?Set MASTODON_ORIGIN in the test environment}
+      EXTERNAL_FAKE_REMOTE_MASTODON_ORIGIN: https://organizer.remote.test
       EXTERNAL_FAKE_PORT: 4000
     networks:
       - application

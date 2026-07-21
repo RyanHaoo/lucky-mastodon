@@ -251,6 +251,42 @@ describe("public giveaway mention classification", () => {
     });
   });
 
+  it("supports a remote organizer when canonical actor and status URIs share the home origin", () => {
+    const remoteAccount = {
+      ...organizerAccount,
+      uri: "https://remote.example/users/organizer",
+      acct: "organizer@remote.example",
+      url: "https://remote.example/@organizer",
+    };
+    const notification = normalizeMastodonMentionNotification(
+      {
+        id: "notification-remote-supported",
+        type: "mention",
+        account: remoteAccount,
+        status: createStatus("public", remoteAccount, {
+          uri: "https://remote.example/users/organizer/statuses/1",
+        }),
+      },
+      instanceOrigin,
+    );
+
+    expect(
+      classifyPublicGiveawayMention(notification, {
+        botAccountId: "bot-1",
+        supportedInstanceOrigin: instanceOrigin,
+      }),
+    ).toMatchObject({
+      supported: true,
+      organizerClassification: "remote_instance",
+      targetStatus: {
+        uri: "https://remote.example/users/organizer/statuses/1",
+        author: {
+          canonicalActorUri: "https://remote.example/users/organizer",
+        },
+      },
+    });
+  });
+
   it("requires the target status to directly mention the Bot account", () => {
     const notification = normalizeMastodonMentionNotification(
       {

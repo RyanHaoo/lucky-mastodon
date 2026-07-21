@@ -27,10 +27,13 @@ interface RunningFake {
 
 const runningFakes = new Set<RunningFake>();
 
-async function startFake(): Promise<RunningFake> {
-  const store = new MastodonScenarioStore();
+async function startFake(remoteMastodonOrigin?: string): Promise<RunningFake> {
+  const store = new MastodonScenarioStore(remoteMastodonOrigin);
   const app = createExternalFakeApp({
-    routers: [createHealthRouter(), createMastodonRouter(store)],
+    routers: [
+      createHealthRouter(),
+      createMastodonRouter(store, { remoteMastodonOrigin }),
+    ],
   });
   const streaming = createMastodonStreamingServer(store);
   const server = createExternalFakeServer({
@@ -138,6 +141,104 @@ afterEach(async () => {
 });
 
 describe("deterministic Mastodon creation fake", () => {
+  it("supports remote metadata, registration, PKCE, identity, and exact status resolution", async () => {
+    const remoteOrigin = "https://organizer.remote.test";
+    const running = await startFake(remoteOrigin);
+    await selectScenario(running.baseUrl, "remote-supported");
+    const remoteHeaders = {
+      "x-lucky-mastodon-test-origin": remoteOrigin,
+    };
+
+    const metadataResponse = await fetch(
+      `${running.baseUrl}/.well-known/oauth-authorization-server`,
+      { headers: remoteHeaders },
+    );
+    await expect(metadataResponse.json()).resolves.toMatchObject({
+      issuer: `${remoteOrigin}/`,
+      authorization_endpoint: `${remoteOrigin}/oauth/authorize`,
+      code_challenge_methods_supported: ["S256"],
+    });
+    const registrationResponse = await fetch(`${running.baseUrl}/api/v1/apps`, {
+      method: "POST",
+      headers: {
+        ...remoteHeaders,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        client_name: "Lucky Mastodon",
+        redirect_uris: ["https://web.test/api/auth/mastodon/callback"],
+        scopes:
+          "read:accounts read:blocks read:favourites read:search read:statuses",
+        website: "https://web.test",
+      }),
+    });
+    const registration = (await registrationResponse.json()) as {
+      client_id: string;
+      client_secret: string;
+    };
+    const verifier = "deterministic-remote-pkce-verifier";
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const authorize = new URL("/oauth/authorize", running.baseUrl);
+    authorize.search = new URLSearchParams({
+      response_type: "code",
+      client_id: registration.client_id,
+      redirect_uri: "https://web.test/api/auth/mastodon/callback",
+      scope:
+        "read:accounts read:blocks read:favourites read:search read:statuses",
+      state: "remote-state",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }).toString();
+    const authorizeResponse = await fetch(authorize, { redirect: "manual" });
+    const callback = new URL(authorizeResponse.headers.get("location") ?? "");
+    const tokenResponse = await fetch(`${running.baseUrl}/oauth/token`, {
+      method: "POST",
+      headers: {
+        ...remoteHeaders,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: callback.searchParams.get("code") ?? "",
+        client_id: registration.client_id,
+        client_secret: registration.client_secret,
+        redirect_uri: "https://web.test/api/auth/mastodon/callback",
+        code_verifier: verifier,
+      }),
+    });
+    const token = (await tokenResponse.json()) as { access_token: string };
+    const authHeaders = {
+      ...remoteHeaders,
+      authorization: `Bearer ${token.access_token}`,
+    };
+    const accountResponse = await fetch(
+      `${running.baseUrl}/api/v1/accounts/verify_credentials`,
+      { headers: authHeaders },
+    );
+    await expect(accountResponse.json()).resolves.toMatchObject({
+      id: mastodonFakeIds.remoteOrganizerAccount,
+      uri: `${remoteOrigin}/users/organizer`,
+    });
+    const canonicalStatus = `${remoteOrigin}/users/organizer/statuses/${mastodonFakeIds.targetStatus}`;
+    const search = new URL("/api/v2/search", running.baseUrl);
+    search.search = new URLSearchParams({
+      q: canonicalStatus,
+      type: "statuses",
+      resolve: "true",
+      limit: "1",
+    }).toString();
+    const searchResponse = await fetch(search, { headers: authHeaders });
+    await expect(searchResponse.json()).resolves.toMatchObject({
+      statuses: [
+        {
+          id: mastodonFakeIds.remoteTargetStatus,
+          uri: canonicalStatus,
+          account: { id: mastodonFakeIds.remoteOrganizerAccount },
+        },
+      ],
+    });
+  });
+
   it("verifies the Bot token as the configured Bot account", async () => {
     const running = await startFake();
     const response = await fetch(

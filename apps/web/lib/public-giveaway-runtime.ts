@@ -1,15 +1,23 @@
 import {
+  type CredentialEnvelope,
+  decryptCredential,
   loadPublicGiveawayTimeline,
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
 } from "@lucky-mastodon/db";
-import { parseBlockedMastodonOrigins } from "@lucky-mastodon/mastodon";
+import {
+  createSystemTestRemoteMastodonFetch,
+  parseBlockedMastodonOrigins,
+} from "@lucky-mastodon/mastodon";
 
 import {
   createMemoryOAuthAttemptStore,
   createMemoryPendingGrantStore,
 } from "@/app/[locale]/create/[token]/create-flow";
-import { createMastodonOAuthClient } from "@/lib/mastodon-oauth-client";
+import {
+  createMastodonOAuthClient,
+  createRemoteBoundMastodonOAuthClient,
+} from "@/lib/mastodon-oauth-client";
 import {
   getModelAssistanceCapability,
   parseModelServiceConfiguration,
@@ -58,6 +66,32 @@ function createRuntime() {
   ).origin;
   const readRuntime = getPublicGiveawayReadRuntime();
   const modelServiceConfiguration = parseModelServiceConfiguration();
+  const credentialEncryptionKey = requiredEnvironment(
+    "CREDENTIAL_ENCRYPTION_KEY",
+  );
+  const redirectUri = new URL(
+    "/api/auth/mastodon/callback",
+    appOrigin,
+  ).toString();
+  const localOauthClient = createMastodonOAuthClient({
+    origin: mastodonOrigin,
+    apiOrigin: mastodonApiOrigin,
+    clientId: requiredEnvironment("MASTODON_CLIENT_ID"),
+    clientSecret: requiredEnvironment("MASTODON_CLIENT_SECRET"),
+    redirectUri,
+  });
+  const systemTestRemoteFetch = createSystemTestRemoteMastodonFetch({
+    enabled:
+      process.env.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED === "true",
+    appOrigin,
+    botOrigin: mastodonOrigin,
+    botApiOrigin: mastodonApiOrigin,
+    remoteOrigin:
+      process.env.MASTODON_SYSTEM_TEST_REMOTE_ORIGIN?.trim() || undefined,
+    transportOrigin:
+      process.env.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN?.trim() ||
+      undefined,
+  });
 
   return {
     appOrigin,
@@ -65,17 +99,45 @@ function createRuntime() {
     blockedMastodonOrigins: parseBlockedMastodonOrigins(
       process.env.MASTODON_BLOCKED_ORIGINS,
     ),
-    credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
+    credentialEncryptionKey,
     repository: readRuntime.repository,
     attempts: createMemoryOAuthAttemptStore(),
     pendingGrants: createMemoryPendingGrantStore(),
-    oauthClient: createMastodonOAuthClient({
-      origin: mastodonOrigin,
-      apiOrigin: mastodonApiOrigin,
-      clientId: requiredEnvironment("MASTODON_CLIENT_ID"),
-      clientSecret: requiredEnvironment("MASTODON_CLIENT_SECRET"),
-      redirectUri: new URL("/api/auth/mastodon/callback", appOrigin).toString(),
-    }),
+    oauthClient: localOauthClient,
+    resolveOAuthClient: async (input: {
+      origin: string;
+      oauthRegistrationId: string | null;
+    }) => {
+      if (input.oauthRegistrationId === null) {
+        if (new URL(input.origin).origin !== mastodonOrigin) {
+          throw new Error("Remote OAuth registration is required");
+        }
+        return localOauthClient;
+      }
+      const registration =
+        await readRuntime.repository.findRemoteOauthRegistration(
+          input.oauthRegistrationId,
+        );
+      if (
+        !registration ||
+        registration.status !== "active" ||
+        registration.instanceOrigin !== new URL(input.origin).origin ||
+        registration.redirectUri !== redirectUri
+      ) {
+        throw new Error("Remote OAuth registration binding is invalid");
+      }
+      const clientSecret = decryptCredential(
+        JSON.parse(registration.encryptedClientSecret) as CredentialEnvelope,
+        credentialEncryptionKey,
+      );
+      return createRemoteBoundMastodonOAuthClient({
+        origin: registration.instanceOrigin,
+        clientId: registration.clientId,
+        clientSecret,
+        redirectUri,
+        fetch: systemTestRemoteFetch,
+      });
+    },
     modelServiceConfiguration,
     modelAssistance: getModelAssistanceCapability(),
   };

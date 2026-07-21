@@ -1,19 +1,25 @@
 export interface ExternalFakeConfig {
   host: string;
   port: number;
+  remoteMastodonOrigin: string;
 }
 
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 4000;
+const DEFAULT_REMOTE_MASTODON_ORIGIN = "https://remote.example";
 
 export function parseExternalFakeConfig(
   environment: NodeJS.ProcessEnv,
 ): ExternalFakeConfig {
   const host = environment.EXTERNAL_FAKE_HOST?.trim() || DEFAULT_HOST;
   const rawPort = environment.EXTERNAL_FAKE_PORT;
+  const remoteMastodonOrigin = new URL(
+    environment.EXTERNAL_FAKE_REMOTE_MASTODON_ORIGIN?.trim() ||
+      DEFAULT_REMOTE_MASTODON_ORIGIN,
+  ).origin;
 
   if (rawPort === undefined) {
-    return { host, port: DEFAULT_PORT };
+    return { host, port: DEFAULT_PORT, remoteMastodonOrigin };
   }
 
   if (!/^\d+$/.test(rawPort)) {
@@ -29,5 +35,5 @@ export function parseExternalFakeConfig(
     );
   }
 
-  return { host, port };
+  return { host, port, remoteMastodonOrigin };
 }

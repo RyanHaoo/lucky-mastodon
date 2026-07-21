@@ -1,3 +1,9 @@
+import {
+  createRemoteMastodonClient,
+  REMOTE_MASTODON_REQUIRED_SCOPES,
+  type RemoteMastodonClient,
+} from "@lucky-mastodon/mastodon";
+
 import type { MastodonOAuthClient } from "@/app/[locale]/create/[token]/create-flow";
 
 interface MastodonOAuthClientOptions {
@@ -17,6 +23,12 @@ export function createMastodonOAuthClient(
   const apiOrigin = new URL(options.apiOrigin ?? origin).origin;
 
   return {
+    requiredScopes: [
+      "read:accounts",
+      "read:statuses",
+      "read:favourites",
+      "read:blocks",
+    ],
     createAuthorizationUrl(input) {
       const url = new URL("/oauth/authorize", origin);
       url.search = new URLSearchParams({
@@ -72,7 +84,100 @@ export function createMastodonOAuthClient(
       if (typeof body.id !== "string" || !body.id) {
         throw new Error("Credential response omitted the account identity");
       }
-      return { id: body.id };
+      return { id: body.id, canonicalActorUri: null };
+    },
+
+    async revoke(accessToken) {
+      await request(new URL("/oauth/revoke", apiOrigin), {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: options.clientId,
+          client_secret: options.clientSecret,
+          token: accessToken,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    },
+  };
+}
+
+interface RemoteMastodonOAuthClientOptions {
+  readonly origin: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly redirectUri: string;
+  readonly fetch?: Parameters<typeof createRemoteMastodonClient>[0]["fetch"];
+}
+
+export async function createRemoteBoundMastodonOAuthClient(
+  options: RemoteMastodonOAuthClientOptions,
+): Promise<MastodonOAuthClient> {
+  const remote = createRemoteMastodonClient({
+    origin: options.origin,
+    fetch: options.fetch,
+  });
+  const metadata = await remote.discoverOAuthMetadata();
+  return remoteOAuthClient(remote, metadata.authorizationEndpoint, options);
+}
+
+function remoteOAuthClient(
+  remote: RemoteMastodonClient,
+  authorizationEndpoint: string,
+  options: RemoteMastodonOAuthClientOptions,
+): MastodonOAuthClient {
+  return {
+    requiredScopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+    createAuthorizationUrl(input) {
+      return remote.buildAuthorizationUrl({
+        authorizationEndpoint,
+        callbackUri: options.redirectUri,
+        clientId: options.clientId,
+        state: input.state,
+        codeChallenge: input.codeChallenge,
+      });
+    },
+    async exchangeCode(input) {
+      const token = await remote.exchangeAuthorizationCode({
+        code: input.code,
+        codeVerifier: input.codeVerifier,
+        callbackUri: options.redirectUri,
+        clientId: options.clientId,
+        clientSecret: options.clientSecret,
+      });
+      return { accessToken: token.accessToken, scopes: token.grantedScopes };
+    },
+    async verifyCredentials(accessToken, canonicalActorUri) {
+      if (!canonicalActorUri) {
+        throw new Error("Remote actor binding is required");
+      }
+      const account = await remote.verifyCredentials(
+        accessToken,
+        canonicalActorUri,
+      );
+      return {
+        id: account.mastodonAccountId,
+        canonicalActorUri: account.canonicalActorUri,
+      };
+    },
+    async resolveStatus(accessToken, binding) {
+      const status = await remote.resolveAuthoritativeStatus(accessToken, {
+        canonicalStatusUri: binding.canonicalStatusUri,
+        canonicalActorUri: binding.canonicalActorUri,
+        homeMastodonAccountId: binding.homeMastodonAccountId,
+        visibility: binding.visibility,
+      });
+      return {
+        homeMastodonStatusId: status.mastodonStatusId,
+        homeMastodonAccountId: status.author.mastodonAccountId,
+      };
+    },
+    revoke(accessToken) {
+      return remote.revokeToken({
+        accessToken,
+        clientId: options.clientId,
+        clientSecret: options.clientSecret,
+      });
     },
   };
 }

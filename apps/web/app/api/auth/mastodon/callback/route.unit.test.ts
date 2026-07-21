@@ -7,6 +7,7 @@ const { completeOAuth, getRuntime } = vi.hoisted(() => ({
 
 vi.mock("@/app/[locale]/create/[token]/create-flow", () => ({
   completeMastodonOAuth: completeOAuth,
+  OAUTH_ATTEMPT_COOKIE: "lucky_oauth_attempt",
   WEB_SESSION_COOKIE: "lucky_session",
   WEB_SESSION_TTL_MS: 900_000,
 }));
@@ -33,6 +34,7 @@ describe("Mastodon OAuth callback route", () => {
     const response = await GET(
       new Request(
         "https://app.example/api/auth/mastodon/callback?state=state-1&code=code-1",
+        { headers: { cookie: "lucky_oauth_attempt=browser-nonce" } },
       ),
     );
 
@@ -45,11 +47,15 @@ describe("Mastodon OAuth callback route", () => {
     expect(response.headers.get("set-cookie")).toContain("HttpOnly");
     expect(response.headers.get("set-cookie")).toContain("Secure");
     expect(response.headers.get("set-cookie")).toContain("SameSite=lax");
+    expect(response.headers.get("set-cookie")).toContain(
+      "lucky_oauth_attempt=;",
+    );
     expect(completeOAuth).toHaveBeenCalledWith(
       expect.objectContaining({
         state: "state-1",
         code: "code-1",
         error: undefined,
+        browserNonce: "browser-nonce",
       }),
       expect.anything(),
     );
@@ -72,7 +78,9 @@ describe("Mastodon OAuth callback route", () => {
     expect(response.headers.get("location")).toBe(
       "http://app.example/zh-CN/create/token-1?oauthError=authorization_denied",
     );
-    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(response.headers.get("set-cookie")).toContain(
+      "lucky_oauth_attempt=;",
+    );
     expect(completeOAuth).toHaveBeenCalledWith(
       expect.objectContaining({
         state: undefined,

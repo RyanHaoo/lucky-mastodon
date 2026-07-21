@@ -96,26 +96,26 @@ wrong actor, origin, cookie, state, or status stores no event credential.
 
 ### Tests first
 
-- [ ] T019 [P] [US1] Add failing Bot-status normalization tests for canonical `status.uri`, `account.uri`, and retained Bot-local reply IDs in `apps/worker/src/mastodon/masto-worker-adapter.unit.test.ts`
-- [ ] T020 [P] [US1] Add failing remote mention tests for origin binding, block checks, compatibility probing, registration reuse, duplicate representations, bounded retry, and one setup publication in `apps/worker/src/tasks/public-giveaway-creation.unit.test.ts`
-- [ ] T021 [P] [US1] Add failing bound OAuth tests for metadata endpoints, PKCE exchange, complete scopes, exact actor/status verification, immediate failed-token revocation, and secret-free errors in `apps/web/lib/mastodon-oauth-client.unit.test.ts`
-- [ ] T022 [P] [US1] Add failing setup-start and callback tests for state consumption, attempt-cookie binding, locale/purpose isolation, provider denial, restart, swapped callbacks, and query-parameter distrust in `apps/web/app/api/auth/mastodon/start/route.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
-- [ ] T023 [P] [US1] Add failing creation-flow tests for ephemeral remote attempts, pending grants, expiry, authoritative bindings, and same-instance regression in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts`
-- [ ] T024 [P] [US1] Add failing PostgreSQL concurrency tests for canonical remote notification/link convergence and encrypted registration reuse in `packages/db/test/public-giveaway-core.integration.test.ts`
-- [ ] T025 [P] [US1] Add failing fake-service contract tests for distinct origins, OAuth metadata, app registration, PKCE, account verification, and exact-URL status search in `tests/fakes/external/src/mastodon/public-giveaway-core.unit.test.ts` and `tests/fakes/external/src/contracts.unit.test.ts`
+- [X] T019 [P] [US1] Add failing Bot-status normalization tests for canonical `status.uri`, `account.uri`, and retained Bot-local reply IDs in `apps/worker/src/mastodon/masto-worker-adapter.unit.test.ts`
+- [X] T020 [P] [US1] Add failing remote mention tests for origin binding, block checks, compatibility probing, registration reuse, duplicate representations, bounded retry, and one setup publication in `apps/worker/src/tasks/public-giveaway-creation.unit.test.ts`
+- [X] T021 [P] [US1] Add failing bound OAuth tests for metadata endpoints, PKCE exchange, complete scopes, exact actor/status verification, immediate failed-token revocation, and secret-free errors in `apps/web/lib/mastodon-oauth-client.unit.test.ts`
+- [X] T022 [P] [US1] Add failing setup-start and callback tests for state consumption, attempt-cookie binding, locale/purpose isolation, provider denial, restart, swapped callbacks, and query-parameter distrust in `apps/web/app/api/auth/mastodon/start/route.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
+- [X] T023 [P] [US1] Add failing creation-flow tests for ephemeral remote attempts, pending grants, expiry, authoritative bindings, and same-instance regression in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts`
+- [X] T024 [P] [US1] Add failing PostgreSQL concurrency tests for canonical remote notification/link convergence and encrypted registration reuse in `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T025 [P] [US1] Add failing fake-service contract tests for distinct origins, OAuth metadata, app registration, PKCE, account verification, and exact-URL status search in `tests/fakes/external/src/mastodon/public-giveaway-core.unit.test.ts` and `tests/fakes/external/src/contracts.unit.test.ts`
 
 ### Implementation
 
-- [ ] T026 [US1] Preserve canonical actor/status URIs alongside Bot-local IDs in `apps/worker/src/mastodon/masto-worker-adapter.ts`
-- [ ] T027 [US1] Extend remote mention preparation through guarded compatibility, registration reuse, canonical upserts, link creation, and stable unsupported feedback in `apps/worker/src/tasks/public-giveaway-creation.ts`
-- [ ] T028 [US1] Compose the trusted Bot adapter and guarded remote adapter for mention work in `apps/worker/src/index.ts`
-- [ ] T029 [US1] Refactor registration/token operations into an exact-origin, PKCE-capable, injected remote OAuth client in `apps/web/lib/mastodon-oauth-client.ts`
-- [ ] T030 [US1] Extend in-memory OAuth attempts and pending grants with cookie digest, purpose, registration, canonical URI, home-ID, one-time consumption, and expiry bindings in `apps/web/app/[locale]/create/[token]/create-flow.ts`
-- [ ] T031 [US1] Implement browser-bound remote setup start and shared callback dispatch in `apps/web/app/api/auth/mastodon/start/route.ts` and `apps/web/app/api/auth/mastodon/callback/route.ts`
-- [ ] T032 [US1] Compose registration lookup, guarded remote clients, and ephemeral stores in `apps/web/lib/public-giveaway-runtime.ts`
-- [ ] T033 [US1] Render the authorized remote organizer through the existing manual/assisted confirmation page and localized recovery states in `apps/web/app/[locale]/create/[token]/page.tsx`, `packages/i18n/messages/zh-CN/web.json`, and `packages/i18n/src/web.ts`
-- [ ] T034 [US1] Implement remote metadata, registration, PKCE token, verify-credentials, exact-status-search, and guarded two-origin system-test transport behavior in `tests/fakes/external/src/mastodon/router.ts`, `tests/fakes/external/src/mastodon/scenario-store.ts`, `tests/fakes/external/src/contracts.ts`, `tests/fakes/external/src/config.ts`, `tests/compose/context.ts`, `tests/compose/local-test-client.ts`, and `compose.test.yaml`
-- [ ] T035 [US1] Add an isolated browser scenario that stops at the remote confirmation form and proves wrong-account and swapped-callback refusal in `tests/e2e/public-giveaway-core.spec.ts`
+- [X] T026 [US1] Preserve canonical actor/status URIs alongside Bot-local IDs in `apps/worker/src/mastodon/masto-worker-adapter.ts`
+- [X] T027 [US1] Extend remote mention preparation through guarded compatibility, registration reuse, canonical upserts, link creation, and stable unsupported feedback in `apps/worker/src/tasks/public-giveaway-creation.ts`
+- [X] T028 [US1] Compose the trusted Bot adapter and guarded remote adapter for mention work in `apps/worker/src/index.ts`
+- [X] T029 [US1] Refactor registration/token operations into an exact-origin, PKCE-capable, injected remote OAuth client in `apps/web/lib/mastodon-oauth-client.ts`
+- [X] T030 [US1] Extend in-memory OAuth attempts and pending grants with cookie digest, purpose, registration, canonical URI, home-ID, one-time consumption, and expiry bindings in `apps/web/app/[locale]/create/[token]/create-flow.ts`
+- [X] T031 [US1] Implement browser-bound remote setup start and shared callback dispatch in `apps/web/app/api/auth/mastodon/start/route.ts` and `apps/web/app/api/auth/mastodon/callback/route.ts`
+- [X] T032 [US1] Compose registration lookup, guarded remote clients, and ephemeral stores in `apps/web/lib/public-giveaway-runtime.ts`
+- [X] T033 [US1] Render the authorized remote organizer through the existing manual/assisted confirmation page and localized recovery states in `apps/web/app/[locale]/create/[token]/page.tsx`, `packages/i18n/messages/zh-CN/web.json`, and `packages/i18n/src/web.ts`
+- [X] T034 [US1] Implement remote metadata, registration, PKCE token, verify-credentials, exact-status-search, and guarded two-origin system-test transport behavior in `tests/fakes/external/src/mastodon/router.ts`, `tests/fakes/external/src/mastodon/scenario-store.ts`, `tests/fakes/external/src/contracts.ts`, `tests/fakes/external/src/config.ts`, `tests/compose/context.ts`, `tests/compose/local-test-client.ts`, and `compose.test.yaml`
+- [X] T035 [US1] Add an isolated browser scenario that stops at the remote confirmation form and proves wrong-account and swapped-callback refusal in `tests/e2e/public-giveaway-core.spec.ts`
 
 **Gate C — remote authorization**:
 

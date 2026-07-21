@@ -54,6 +54,7 @@ function createRepository(): CreationFlowRepository {
     }),
     findWebSession: vi.fn().mockResolvedValue(null),
     createWebSession: vi.fn().mockResolvedValue({ sessionId: "session-1" }),
+    bindRemoteResolvedIdentity: vi.fn().mockResolvedValue(undefined),
     createEventWithAuthorization: vi.fn().mockResolvedValue({
       kind: "created",
       event: {
@@ -168,7 +169,12 @@ describe("same-instance OAuth", () => {
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
 
     const callback = await completeMastodonOAuth(
-      { state: started.state, code: "authorization-code", now: NOW },
+      {
+        state: started.state,
+        code: "authorization-code",
+        browserNonce: started.browserNonce,
+        now: NOW,
+      },
       {
         repository,
         oauthClient,
@@ -214,7 +220,12 @@ describe("same-instance OAuth", () => {
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
 
     const result = await completeMastodonOAuth(
-      { state: started.state, error: "access_denied", now: NOW },
+      {
+        state: started.state,
+        error: "access_denied",
+        browserNonce: started.browserNonce,
+        now: NOW,
+      },
       {
         repository,
         oauthClient,
@@ -246,7 +257,12 @@ describe("same-instance OAuth", () => {
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
 
     const result = await completeMastodonOAuth(
-      { state: started.state, code: "authorization-code", now: NOW },
+      {
+        state: started.state,
+        code: "authorization-code",
+        browserNonce: started.browserNonce,
+        now: NOW,
+      },
       {
         repository,
         oauthClient,
@@ -257,6 +273,220 @@ describe("same-instance OAuth", () => {
 
     expect(result).toMatchObject({ ok: false, code: "author_mismatch" });
     expect(repository.createWebSession).not.toHaveBeenCalled();
+  });
+
+  it("rejects a callback that is not bound to the browser that started OAuth", async () => {
+    const attempts = createMemoryOAuthAttemptStore();
+    const started = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      {
+        repository,
+        oauthClient,
+        attempts,
+        mastodonOrigin: "https://social.example",
+      },
+    );
+    if (!started.ok) throw new Error("Expected OAuth start to succeed");
+
+    const result = await completeMastodonOAuth(
+      {
+        state: started.state,
+        code: "authorization-code",
+        browserNonce: "different-browser",
+        now: NOW,
+      },
+      {
+        repository,
+        oauthClient,
+        attempts,
+        pendingGrants: createMemoryPendingGrantStore(),
+      },
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      code: "browser_binding_mismatch",
+      redirectPath: "/zh-CN/create/invalid",
+    });
+    expect(oauthClient.exchangeCode).not.toHaveBeenCalled();
+  });
+});
+
+describe("remote organizer OAuth", () => {
+  it("binds the ephemeral attempt and pending grant to the authoritative origin, actor, and status", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findValidCreationLink).mockResolvedValue({
+      creationLinkId: "link-remote",
+      targetPostId: "post-remote",
+      organizerAccountId: "account-remote",
+      oauthRegistrationId: "registration-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    });
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({
+      creationLinkId: "link-remote",
+      targetPostId: "post-remote",
+      organizerAccountId: "account-remote",
+      oauthRegistrationId: "registration-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "post-remote",
+      instanceOrigin: "https://bot.example",
+      mastodonStatusId: "bot-local-status-1",
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      homeInstanceOrigin: "https://remote.example",
+      homeMastodonStatusId: null,
+      url: "https://remote.example/@organizer/1",
+      authorAccountId: "account-remote",
+      contentSnapshot: "Giveaway",
+      contentWarningSnapshot: "",
+      publishedAt: new Date("2026-07-18T01:00:00.000Z"),
+      visibility: "public",
+    });
+    vi.mocked(repository.findAccount).mockResolvedValue({
+      accountId: "account-remote",
+      instanceOrigin: "https://remote.example",
+      mastodonAccountId: "bot-local-account-1",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      homeInstanceOrigin: "https://remote.example",
+      homeMastodonAccountId: null,
+      acct: "organizer@remote.example",
+    });
+    const remoteClient: MastodonOAuthClient = {
+      requiredScopes: [
+        "read:accounts",
+        "read:blocks",
+        "read:favourites",
+        "read:search",
+        "read:statuses",
+      ],
+      createAuthorizationUrl: vi
+        .fn()
+        .mockReturnValue("https://remote.example/oauth/authorize"),
+      exchangeCode: vi.fn().mockResolvedValue({
+        accessToken: "remote-token",
+        scopes: [
+          "read:accounts",
+          "read:blocks",
+          "read:favourites",
+          "read:search",
+          "read:statuses",
+        ],
+      }),
+      verifyCredentials: vi.fn().mockResolvedValue({
+        id: "home-account-1",
+        canonicalActorUri: "https://remote.example/users/organizer",
+      }),
+      resolveStatus: vi.fn().mockResolvedValue({
+        homeMastodonStatusId: "home-status-1",
+        homeMastodonAccountId: "home-account-1",
+      }),
+      revoke: vi.fn(),
+    };
+    const resolveOAuthClient = vi.fn().mockResolvedValue(remoteClient);
+    const attempts = createMemoryOAuthAttemptStore();
+    const pendingGrants = createMemoryPendingGrantStore();
+
+    const started = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      {
+        repository,
+        oauthClient: createOAuthClient(),
+        resolveOAuthClient,
+        attempts,
+        mastodonOrigin: "https://bot.example",
+      },
+    );
+    if (!started.ok) throw new Error("Expected remote OAuth start to succeed");
+    const result = await completeMastodonOAuth(
+      {
+        state: started.state,
+        code: "remote-code",
+        browserNonce: started.browserNonce,
+        now: NOW,
+      },
+      {
+        repository,
+        oauthClient: createOAuthClient(),
+        attempts,
+        pendingGrants,
+        createSessionReference: () => SESSION_REFERENCE,
+      },
+    );
+
+    expect(resolveOAuthClient).toHaveBeenCalledWith({
+      origin: "https://remote.example",
+      oauthRegistrationId: "registration-1",
+    });
+    expect(remoteClient.verifyCredentials).toHaveBeenCalledWith(
+      "remote-token",
+      "https://remote.example/users/organizer",
+    );
+    expect(remoteClient.resolveStatus).toHaveBeenCalledWith("remote-token", {
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      homeMastodonAccountId: "home-account-1",
+      visibility: "public",
+    });
+    expect(repository.bindRemoteResolvedIdentity).toHaveBeenCalledWith({
+      accountId: "account-remote",
+      targetPostId: "post-remote",
+      homeInstanceOrigin: "https://remote.example",
+      homeMastodonAccountId: "home-account-1",
+      homeMastodonStatusId: "home-status-1",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      sessionReference: SESSION_REFERENCE,
+    });
+    expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toMatchObject({
+      credential: "remote-token",
+      origin: "https://remote.example",
+      oauthRegistrationId: "registration-1",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      homeMastodonAccountId: "home-account-1",
+      homeMastodonStatusId: "home-status-1",
+    });
+  });
+
+  it("revokes a newly issued token when authoritative identity verification fails", async () => {
+    const repository = createRepository();
+    const attempts = createMemoryOAuthAttemptStore();
+    const pendingGrants = createMemoryPendingGrantStore();
+    const oauthClient = createOAuthClient();
+    oauthClient.revoke = vi.fn();
+    vi.mocked(oauthClient.verifyCredentials).mockRejectedValue(
+      new Error("remote response details"),
+    );
+    const started = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      {
+        repository,
+        oauthClient,
+        attempts,
+        mastodonOrigin: "https://social.example",
+      },
+    );
+    if (!started.ok) throw new Error("Expected OAuth start to succeed");
+
+    const result = await completeMastodonOAuth(
+      {
+        state: started.state,
+        code: "code-1",
+        browserNonce: started.browserNonce,
+        now: NOW,
+      },
+      { repository, oauthClient, attempts, pendingGrants },
+    );
+
+    expect(result).toMatchObject({ ok: false, code: "oauth_exchange_failed" });
+    expect(oauthClient.revoke).toHaveBeenCalledWith("organizer-access-token");
+    expect(JSON.stringify(result)).not.toContain("remote response details");
   });
 });
 

@@ -10,6 +10,9 @@ import { captureE2eScreenshot } from "./support/screenshots";
 const messages = getWebMessages("zh-CN").PublicGiveaway;
 const databaseUrl = requiredEnvironment("PLAYWRIGHT_DATABASE_URL");
 const externalFakeOrigin = requiredEnvironment("EXTERNAL_FAKE_ORIGIN");
+const remoteMastodonOrigin = requiredEnvironment(
+  "PLAYWRIGHT_REMOTE_MASTODON_ORIGIN",
+);
 const webOrigin = requiredEnvironment("PLAYWRIGHT_BASE_URL");
 const localTestClient = createLocalTestClient({
   externalFakeOrigin,
@@ -502,6 +505,51 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await concurrentPage.close();
 });
 
+test("authorizes only the bound remote actor, browser, state, and status", async ({
+  browser,
+  context,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await resetCoreDatabase();
+  await context.clearCookies();
+  const mismatched = await localTestClient.prepareCreationFlow({
+    mastodonScenario: "remote-oauth-author-mismatch",
+    model: { scenario: "complete" },
+  });
+  await page.goto(mismatched.creationUrl);
+  await page.goto(await startRemoteAuthorization(page));
+  await expect(page).toHaveURL(/oauthError=oauth_exchange_failed/);
+  await expectNoPersistedEvent();
+
+  await resetCoreDatabase();
+  await context.clearCookies();
+  const supported = await localTestClient.prepareCreationFlow({
+    mastodonScenario: "remote-supported",
+    model: { scenario: "complete" },
+  });
+  const otherContext = await browser.newContext();
+  const otherPage = await otherContext.newPage();
+  await Promise.all([
+    page.goto(supported.creationUrl),
+    otherPage.goto(supported.creationUrl),
+  ]);
+  const callbacks = await Promise.all([
+    startRemoteAuthorization(page),
+    startRemoteAuthorization(otherPage),
+  ]);
+
+  await Promise.all([
+    page.goto(callbacks[1] ?? ""),
+    otherPage.goto(callbacks[0] ?? ""),
+  ]);
+  await expect(page).toHaveURL(/oauthError=browser_binding_mismatch/);
+  await expect(otherPage).toHaveURL(/oauthError=browser_binding_mismatch/);
+  await expectNoPersistedEvent();
+  await captureE2eScreenshot(page, testInfo, "remote-swapped-callback-refused");
+  await otherContext.close();
+});
+
 function dataValue(page: Page, label: string) {
   return page
     .locator("dt", { hasText: label })
@@ -523,12 +571,59 @@ async function openAuthorizedCreationPage(
     page.getByRole("heading", { name: messages.authorization.title }),
   ).toBeVisible();
   await captureE2eScreenshot(page, testInfo, "authorization-page");
-  await page.getByRole("link", { name: messages.authorization.cta }).click();
+  if (scenario.startsWith("remote-")) {
+    await page.goto(await startRemoteAuthorization(page));
+  } else {
+    await page.getByRole("link", { name: messages.authorization.cta }).click();
+  }
   await expect(
     page.getByRole("heading", { name: messages.confirmation.title }),
   ).toBeVisible();
   await captureE2eScreenshot(page, testInfo, "confirmation-form");
   return creationUrl;
+}
+
+async function startRemoteAuthorization(page: Page): Promise<string> {
+  const href = await page
+    .getByRole("link", { name: messages.authorization.cta })
+    .getAttribute("href");
+  if (!href) throw new Error("Remote authorization start link is missing.");
+  const startResponse = await page.request.get(
+    new URL(href, webOrigin).toString(),
+    {
+      maxRedirects: 0,
+    },
+  );
+  expect(startResponse.status()).toBe(307);
+  const authorizationUrl = startResponse.headers().location;
+  if (!authorizationUrl)
+    throw new Error("Remote authorization redirect is missing.");
+  expect(new URL(authorizationUrl).origin).toBe(remoteMastodonOrigin);
+  const authorizationResponse =
+    await fetchMappedRemoteRequest(authorizationUrl);
+  expect(authorizationResponse.status).toBe(302);
+  const callback = authorizationResponse.headers.get("location");
+  if (!callback) throw new Error("Remote OAuth callback is missing.");
+  return callback;
+}
+
+async function fetchMappedRemoteRequest(remoteUrl: string): Promise<Response> {
+  const source = new URL(remoteUrl);
+  const mapped = new URL(
+    `${source.pathname}${source.search}`,
+    externalFakeOrigin,
+  );
+  return fetch(mapped, {
+    redirect: "manual",
+    headers: { "x-lucky-mastodon-test-origin": remoteMastodonOrigin },
+  });
+}
+
+async function expectNoPersistedEvent(): Promise<void> {
+  const result = await pool.query<{ count: string }>(
+    `SELECT count(*) FROM public_giveaways`,
+  );
+  expect(Number(result.rows[0]?.count)).toBe(0);
 }
 
 async function fillManualDraft(

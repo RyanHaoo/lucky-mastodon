@@ -30,6 +30,9 @@ const oauthFailureKeys = {
   oauth_exchange_failed: "oauthExchangeFailed",
   insufficient_scope: "insufficientScope",
   author_mismatch: "authorMismatch",
+  browser_binding_mismatch: "browserBindingMismatch",
+  remote_origin_blocked: "remoteOriginBlocked",
+  target_mismatch: "targetMismatch",
 } as const satisfies Record<OAuthFailureCode, string>;
 
 export default async function CreatePage({

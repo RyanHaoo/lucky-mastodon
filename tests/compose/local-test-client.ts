@@ -13,6 +13,8 @@ export const creationMastodonScenarioNames = [
   "candidate-zero",
   "candidate-within-winner-count",
   "candidate-requires-randomness",
+  "remote-supported",
+  "remote-oauth-author-mismatch",
 ] as const satisfies readonly MastodonScenarioName[];
 
 export type CreationMastodonScenarioName =

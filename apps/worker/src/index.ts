@@ -1,11 +1,18 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import {
+  encryptCredential,
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
 } from "@lucky-mastodon/db";
 import { defaultLocale } from "@lucky-mastodon/i18n";
-import { parseBlockedMastodonOrigins } from "@lucky-mastodon/mastodon";
+import {
+  assertRemoteMastodonOriginAllowed,
+  createRemoteMastodonClient,
+  createSystemTestRemoteMastodonFetch,
+  parseBlockedMastodonOrigins,
+  REMOTE_MASTODON_REQUIRED_SCOPES,
+} from "@lucky-mastodon/mastodon";
 import express from "express";
 import rootPackage from "../../../package.json" with { type: "json" };
 import { parseWorkerHealthPort } from "./health-port.js";
@@ -52,6 +59,9 @@ interface WorkerRuntimeConfig {
   readonly mastodonOrigin: string;
   readonly blockedMastodonOrigins: ReadonlySet<string>;
   readonly healthPort: number;
+  readonly systemTestRemoteOrigin?: string;
+  readonly systemTestRemoteTransportOrigin?: string;
+  readonly systemTestRemoteTransportEnabled: boolean;
 }
 
 async function main(useSystemTestRandomness: boolean): Promise<void> {
@@ -90,6 +100,15 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
     const randomness = useSystemTestRandomness
       ? createSystemTestRandomnessBoundary()
       : createQuicknetRandomnessBoundary();
+    const systemTestRemoteFetch = createSystemTestRemoteMastodonFetch({
+      enabled:
+        useSystemTestRandomness && config.systemTestRemoteTransportEnabled,
+      appOrigin: config.appOrigin,
+      botOrigin: config.mastodonOrigin,
+      botApiOrigin: config.mastodonApiOrigin,
+      remoteOrigin: config.systemTestRemoteOrigin,
+      transportOrigin: config.systemTestRemoteTransportOrigin,
+    });
 
     if (shutdownController.signal.aborted) {
       return;
@@ -107,6 +126,58 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             createdAt,
             config.credentialEncryptionKey,
           ),
+        prepareRemoteOrigin: async ({ origin }) => {
+          const allowedOrigin = assertRemoteMastodonOriginAllowed(
+            origin,
+            config.blockedMastodonOrigins,
+          );
+          const redirectUri = new URL(
+            "/api/auth/mastodon/callback",
+            config.appOrigin,
+          ).toString();
+          const registrationVersion = "remote-organizer-v1";
+          const registrationKey = createHash("sha256")
+            .update(
+              JSON.stringify({
+                origin: allowedOrigin,
+                redirectUri,
+                scopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+                registrationVersion,
+              }),
+            )
+            .digest("hex");
+          const existing =
+            await repository.findRemoteOauthRegistrationByKey(registrationKey);
+          if (existing?.status === "active") {
+            return { registrationId: existing.registrationId };
+          }
+          const remote = createRemoteMastodonClient({
+            origin: allowedOrigin,
+            fetch: systemTestRemoteFetch,
+          });
+          await remote.discoverOAuthMetadata();
+          const registered = await remote.registerApplication({
+            callbackUri: redirectUri,
+            website: config.appOrigin,
+          });
+          const persisted = await repository.createOrGetRemoteOauthRegistration(
+            {
+              registrationKey,
+              instanceOrigin: allowedOrigin,
+              redirectUri,
+              scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+              registrationVersion,
+              clientId: registered.clientId,
+              encryptedClientSecret: JSON.stringify(
+                encryptCredential(
+                  registered.clientSecret,
+                  config.credentialEncryptionKey,
+                ),
+              ),
+            },
+          );
+          return { registrationId: persisted.registrationId };
+        },
       }),
       publish_creation_link: createPublishCreationLinkHandler({
         repository: creationRepository,
@@ -211,6 +282,13 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
       process.env.MASTODON_BLOCKED_ORIGINS,
     ),
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
+    systemTestRemoteOrigin:
+      process.env.MASTODON_SYSTEM_TEST_REMOTE_ORIGIN?.trim() || undefined,
+    systemTestRemoteTransportOrigin:
+      process.env.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN?.trim() ||
+      undefined,
+    systemTestRemoteTransportEnabled:
+      process.env.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED === "true",
   };
 }
 

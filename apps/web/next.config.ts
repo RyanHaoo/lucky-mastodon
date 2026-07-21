@@ -14,8 +14,15 @@ const nextConfig: NextConfig = {
     resolveAlias: {
       "@lucky-mastodon/domain":
         "../../packages/domain/src/public-giveaway-core.ts",
-      "@lucky-mastodon/mastodon":
+      "@lucky-mastodon/mastodon": "../../packages/mastodon/src/index.ts",
+      "./public-giveaway-core.js":
         "../../packages/mastodon/src/public-giveaway-core.ts",
+      "./remote-instance-client.js":
+        "../../packages/mastodon/src/remote-instance-client.ts",
+      "./remote-origin-policy.js":
+        "../../packages/mastodon/src/remote-origin-policy.ts",
+      "./system-test-remote-transport.js":
+        "../../packages/mastodon/src/system-test-remote-transport.ts",
       "./public-giveaway-repositories.js":
         "../../packages/db/src/public-giveaway-repositories.ts",
       "./public-giveaway-read-model.js":
