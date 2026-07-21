@@ -13,6 +13,7 @@ import {
 import {
   createMemoryOAuthAttemptStore,
   createMemoryPendingGrantStore,
+  type PendingOAuthGrant,
 } from "@/app/[locale]/create/[token]/create-flow";
 import {
   createMastodonOAuthClient,
@@ -92,6 +93,40 @@ function createRuntime() {
       process.env.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN?.trim() ||
       undefined,
   });
+  const resolveOAuthClient = async (input: {
+    origin: string;
+    oauthRegistrationId: string | null;
+  }) => {
+    if (input.oauthRegistrationId === null) {
+      if (new URL(input.origin).origin !== mastodonOrigin) {
+        throw new Error("Remote OAuth registration is required");
+      }
+      return localOauthClient;
+    }
+    const registration =
+      await readRuntime.repository.findRemoteOauthRegistration(
+        input.oauthRegistrationId,
+      );
+    if (
+      !registration ||
+      registration.status !== "active" ||
+      registration.instanceOrigin !== new URL(input.origin).origin ||
+      registration.redirectUri !== redirectUri
+    ) {
+      throw new Error("Remote OAuth registration binding is invalid");
+    }
+    const clientSecret = decryptCredential(
+      JSON.parse(registration.encryptedClientSecret) as CredentialEnvelope,
+      credentialEncryptionKey,
+    );
+    return createRemoteBoundMastodonOAuthClient({
+      origin: registration.instanceOrigin,
+      clientId: registration.clientId,
+      clientSecret,
+      redirectUri,
+      fetch: systemTestRemoteFetch,
+    });
+  };
 
   return {
     appOrigin,
@@ -104,39 +139,50 @@ function createRuntime() {
     attempts: createMemoryOAuthAttemptStore(),
     pendingGrants: createMemoryPendingGrantStore(),
     oauthClient: localOauthClient,
-    resolveOAuthClient: async (input: {
-      origin: string;
-      oauthRegistrationId: string | null;
+    resolveOAuthClient,
+    revalidatePendingGrant: async ({
+      grant,
+      visibility,
+    }: {
+      grant: PendingOAuthGrant;
+      visibility: "public" | "unlisted";
     }) => {
-      if (input.oauthRegistrationId === null) {
-        if (new URL(input.origin).origin !== mastodonOrigin) {
-          throw new Error("Remote OAuth registration is required");
-        }
-        return localOauthClient;
-      }
-      const registration =
-        await readRuntime.repository.findRemoteOauthRegistration(
-          input.oauthRegistrationId,
-        );
       if (
-        !registration ||
-        registration.status !== "active" ||
-        registration.instanceOrigin !== new URL(input.origin).origin ||
-        registration.redirectUri !== redirectUri
+        grant.oauthRegistrationId === null ||
+        grant.oauthRegistrationId === undefined
       ) {
-        throw new Error("Remote OAuth registration binding is invalid");
+        return;
       }
-      const clientSecret = decryptCredential(
-        JSON.parse(registration.encryptedClientSecret) as CredentialEnvelope,
-        credentialEncryptionKey,
-      );
-      return createRemoteBoundMastodonOAuthClient({
-        origin: registration.instanceOrigin,
-        clientId: registration.clientId,
-        clientSecret,
-        redirectUri,
-        fetch: systemTestRemoteFetch,
+      if (
+        !grant.origin ||
+        !grant.canonicalActorUri ||
+        !grant.canonicalStatusUri ||
+        !grant.homeMastodonAccountId ||
+        !grant.homeMastodonStatusId
+      ) {
+        throw new Error("Remote pending grant binding is incomplete");
+      }
+      const client = await resolveOAuthClient({
+        origin: grant.origin,
+        oauthRegistrationId: grant.oauthRegistrationId,
       });
+      if (!client.readStatus) {
+        throw new Error("Remote status revalidation is unavailable");
+      }
+      await client.readStatus(grant.credential, {
+        canonicalStatusUri: grant.canonicalStatusUri,
+        canonicalActorUri: grant.canonicalActorUri,
+        homeMastodonStatusId: grant.homeMastodonStatusId,
+        homeMastodonAccountId: grant.homeMastodonAccountId,
+        visibility,
+      });
+    },
+    discardPendingGrant: async (grant: PendingOAuthGrant) => {
+      const client = await resolveOAuthClient({
+        origin: grant.origin ?? mastodonOrigin,
+        oauthRegistrationId: grant.oauthRegistrationId ?? null,
+      });
+      await client.revoke?.(grant.credential);
     },
     modelServiceConfiguration,
     modelAssistance: getModelAssistanceCapability(),

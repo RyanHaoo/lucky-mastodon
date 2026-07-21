@@ -231,8 +231,8 @@ describe("candidate snapshot material", () => {
     expect(hash).toHaveBeenCalledWith(material);
   });
 
-  it("labels the draw rule with the supplied application version", () => {
-    expect(createDrawRuleVersion("0.1.0")).toBe("0.1.0");
+  it("labels the canonical-actor draw rule independently from legacy snapshots", () => {
+    expect(createDrawRuleVersion("0.1.0")).toBe("0.1.0/canonical-actor-v2");
   });
 });
 
@@ -281,7 +281,7 @@ describe("deterministic winner selection", () => {
         candidate: firstCandidate,
         snapshotDigest: "snapshot-digest",
         randomnessValue: "public-randomness",
-        drawRuleVersion: "0.1.0",
+        drawRuleVersion: "0.1.0/canonical-actor-v2",
       }),
     );
   });

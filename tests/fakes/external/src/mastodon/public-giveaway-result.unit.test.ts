@@ -14,9 +14,10 @@ import {
 
 const runningServers = new Set<Server>();
 
-async function startFake(): Promise<string> {
+async function startFake(remoteMastodonOrigin?: string): Promise<string> {
+  const store = new MastodonScenarioStore(remoteMastodonOrigin);
   const app = createExternalFakeApp({
-    routers: [createMastodonRouter(new MastodonScenarioStore())],
+    routers: [createMastodonRouter(store, { remoteMastodonOrigin })],
   });
   const server = createExternalFakeServer({ app });
 
@@ -53,7 +54,9 @@ async function collectFavorites(
     `${baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}/favourited_by`;
 
   while (pageUrl) {
-    const response = await fetch(pageUrl);
+    const response = await fetch(pageUrl, {
+      headers: { authorization: `Bearer ${mastodonFakeTokens.organizer}` },
+    });
     expect(response.status).toBe(200);
     accounts.push(...((await response.json()) as MastodonAccountFixture[]));
     pageUrl = response.headers.get("link")?.match(/<([^>]+)>; rel="next"/)?.[1];
@@ -75,6 +78,46 @@ afterEach(async () => {
 });
 
 describe("deterministic Mastodon result fake", () => {
+  it("serves origin-bound remote status, favorites, blocks, and idempotent revocation", async () => {
+    const remoteOrigin = "https://organizer.remote.test";
+    const baseUrl = await startFake(remoteOrigin);
+    await selectScenario(baseUrl, "remote-supported");
+    const headers = {
+      authorization: `Bearer ${mastodonFakeTokens.organizer}`,
+      "x-lucky-mastodon-test-origin": remoteOrigin,
+    };
+
+    const statusResponse = await fetch(
+      `${baseUrl}/api/v1/statuses/${mastodonFakeIds.remoteTargetStatus}`,
+      { headers },
+    );
+    await expect(statusResponse.json()).resolves.toMatchObject({
+      id: mastodonFakeIds.remoteTargetStatus,
+      uri: `${remoteOrigin}/users/organizer/statuses/${mastodonFakeIds.targetStatus}`,
+      account: { uri: `${remoteOrigin}/users/organizer` },
+    });
+    const favoritesResponse = await fetch(
+      `${baseUrl}/api/v1/statuses/${mastodonFakeIds.remoteTargetStatus}/favourited_by`,
+      { headers },
+    );
+    const favorites =
+      (await favoritesResponse.json()) as MastodonAccountFixture[];
+    expect(favorites[0]?.uri).toBe(`${remoteOrigin}/users/participant_one`);
+    const blocksResponse = await fetch(`${baseUrl}/api/v1/blocks`, {
+      headers,
+    });
+    expect(blocksResponse.status).toBe(200);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const revokeResponse = await fetch(`${baseUrl}/oauth/revoke`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: mastodonFakeTokens.organizer }),
+      });
+      expect(revokeResponse.status).toBe(200);
+    }
+  });
+
   it.each([
     ["candidate-zero", 0],
     ["candidate-within-winner-count", 2],
@@ -152,6 +195,7 @@ describe("deterministic Mastodon result fake", () => {
     );
     const favoritesResponse = await fetch(
       `${baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}/favourited_by`,
+      { headers: { authorization: `Bearer ${mastodonFakeTokens.organizer}` } },
     );
     const blocksResponse = await fetch(`${baseUrl}/api/v1/blocks`, {
       headers: {

@@ -207,6 +207,85 @@ describe("remote organizer persistence foundation", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("atomically binds a remote event and schedules its T-24 health check", async () => {
+    const suffix = randomUUID();
+    const remoteOrigin = "https://organizer.test";
+    const account = await repository.upsertAccount({
+      instanceOrigin: "https://bot.test",
+      mastodonAccountId: `bot-copy-${suffix}`,
+      canonicalActorUri: `${remoteOrigin}/users/organizer-${suffix}`,
+      homeInstanceOrigin: remoteOrigin,
+      homeMastodonAccountId: `home-account-${suffix}`,
+      acct: `organizer-${suffix}@organizer.test`,
+    });
+    const targetPost = await repository.upsertTargetPost({
+      instanceOrigin: "https://bot.test",
+      mastodonStatusId: `bot-status-${suffix}`,
+      canonicalStatusUri: `${remoteOrigin}/users/organizer-${suffix}/statuses/1`,
+      homeInstanceOrigin: remoteOrigin,
+      homeMastodonStatusId: `home-status-${suffix}`,
+      url: `${remoteOrigin}/@organizer-${suffix}/1`,
+      visibility: "public",
+      authorAccountId: account.accountId,
+      contentSnapshot: "Remote giveaway",
+    });
+    const registration = await repository.createOrGetRemoteOauthRegistration({
+      registrationKey: `registration-${suffix}`,
+      instanceOrigin: remoteOrigin,
+      redirectUri: "https://app.test/api/auth/mastodon/callback",
+      scopeSet: ["read:accounts", "read:statuses"],
+      registrationVersion: "v1",
+      clientId: `client-${suffix}`,
+      encryptedClientSecret: "v1.encrypted-client-secret",
+    });
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      oauthRegistrationId: registration.registrationId,
+      tokenDigest: `digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-03T00:00:00.000Z"),
+    });
+    const now = new Date("2030-01-01T00:00:00.000Z");
+    const deadlineAt = new Date("2030-01-02T01:00:00.000Z");
+
+    const created = await repository.createEventWithAuthorization({
+      creationLinkId: link.creationLinkId,
+      publicId: `remote-${suffix}`,
+      deadlineAt,
+      displayTimezone: "Asia/Shanghai",
+      winnerCount: 1,
+      eligibilityRule: "favorite_only",
+      scopeSet: ["read:accounts", "read:statuses"],
+      encryptedCredential: "v1.remote-token",
+      instanceOrigin: remoteOrigin,
+      oauthRegistrationId: registration.registrationId,
+      closeTaskIdempotencyKey: `close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `publish-${suffix}`,
+      now,
+    });
+
+    expect(
+      await repository.findEventAuthorization(created.event.eventId),
+    ).toMatchObject({
+      instanceOrigin: remoteOrigin,
+      oauthRegistrationId: registration.registrationId,
+      encryptedCredential: "v1.remote-token",
+    });
+    const tasks = await database
+      .select()
+      .from(durableTasks)
+      .where(eq(durableTasks.payload, { eventId: created.event.eventId }));
+    expect(tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          taskType: "check_event_authorization",
+          runAt: new Date("2030-01-01T01:00:00.000Z"),
+        }),
+      ]),
+    );
+  });
+
   it("enforces credential state and deletes ciphertext idempotently", async () => {
     const { event } = await createEvent();
     await expect(

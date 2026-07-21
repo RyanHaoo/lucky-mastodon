@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import {
+  decryptCredential,
   encryptCredential,
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
@@ -23,6 +24,7 @@ import {
   createSystemTestRandomnessBoundary,
 } from "./randomness/drand-randomness.js";
 import { createDurableTaskExecutor } from "./tasks/durable-task-executor.js";
+import { createCleanupEventAuthorizationHandler } from "./tasks/public-giveaway-authorization.js";
 import {
   createEncryptedCreationSecret,
   createProcessMentionNotificationHandler,
@@ -212,7 +214,53 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             encryptedCredential,
             config.credentialEncryptionKey,
           ),
-        createReader: (accessToken) => mastodon.createEventReader(accessToken),
+        createReader: async (accessToken, context) => {
+          if (!context.oauthRegistrationId) {
+            return mastodon.createEventReader(accessToken);
+          }
+          const registration = await repository.findRemoteOauthRegistration(
+            context.oauthRegistrationId,
+          );
+          if (
+            !registration ||
+            registration.status !== "active" ||
+            registration.instanceOrigin !== context.instanceOrigin ||
+            context.targetPost.homeInstanceOrigin !== context.instanceOrigin ||
+            context.organizer.homeInstanceOrigin !== context.instanceOrigin ||
+            !context.targetPost.homeMastodonStatusId ||
+            !context.targetPost.canonicalStatusUri ||
+            !context.organizer.homeMastodonAccountId ||
+            !context.organizer.canonicalActorUri
+          ) {
+            throw new Error("Remote event authorization binding is invalid.");
+          }
+          const remote = createRemoteMastodonClient({
+            origin: registration.instanceOrigin,
+            fetch: systemTestRemoteFetch,
+          });
+          const binding = {
+            canonicalStatusUri: context.targetPost.canonicalStatusUri,
+            canonicalActorUri: context.organizer.canonicalActorUri,
+            homeMastodonAccountId: context.organizer.homeMastodonAccountId,
+            visibility: context.targetPost.visibility as "public" | "unlisted",
+          };
+          return {
+            readTargetStatus: () =>
+              remote.readAuthoritativeStatus(
+                accessToken,
+                context.targetPost.homeMastodonStatusId as string,
+                binding,
+              ),
+            listOrganizerBlocks: ({ cursor }) =>
+              remote.listBlocks(accessToken, cursor),
+            listFavoriteAccounts: ({ cursor }) =>
+              remote.listFavorites(
+                accessToken,
+                context.targetPost.homeMastodonStatusId as string,
+                cursor,
+              ),
+          };
+        },
       }),
       finalize_public_giveaway_snapshot:
         createFinalizePublicGiveawaySnapshotHandler({
@@ -229,6 +277,20 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         publish: (request) => mastodon.publish(request),
         publicWebOrigin: config.appOrigin,
         locale: defaultLocale,
+      }),
+      cleanup_event_authorization: createCleanupEventAuthorizationHandler({
+        repository,
+        decryptCredential: (encryptedCredential) =>
+          decryptCredential(
+            JSON.parse(encryptedCredential),
+            config.credentialEncryptionKey,
+          ),
+        revokeRemoteToken: async (input) => {
+          await createRemoteMastodonClient({
+            origin: input.instanceOrigin,
+            fetch: systemTestRemoteFetch,
+          }).revokeToken(input);
+        },
       }),
     };
     const executor = createDurableTaskExecutor({

@@ -27,7 +27,7 @@ describe("public giveaway candidate freezing", () => {
       ok: true,
       value: {
         candidateCount: 2,
-        drawRuleVersion: "0.1.0",
+        drawRuleVersion: "0.1.0/canonical-actor-v2",
         candidates: [
           {
             accountId: "account-a",
@@ -190,7 +190,7 @@ describe("public giveaway result determination", () => {
         candidateCount: 3,
         winnerCount: 2,
         snapshotDigest: expect.any(String),
-        drawRuleVersion: "0.1.0",
+        drawRuleVersion: "0.1.0/canonical-actor-v2",
       },
     });
     expect(selectionHash).not.toHaveBeenCalled();

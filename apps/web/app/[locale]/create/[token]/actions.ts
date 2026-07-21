@@ -59,6 +59,8 @@ export async function confirmPublicGiveaway(
       credentialEncryptionKey: webRuntime.credentialEncryptionKey,
       defaultTitle: getWebMessages(locale).PublicGiveaway.defaultTitle,
       createPublicId: () => randomUUID().replaceAll("-", ""),
+      revalidatePendingGrant: webRuntime.revalidatePendingGrant,
+      discardPendingGrant: webRuntime.discardPendingGrant,
       createPublicUrl: (publicId) =>
         `/${locale}/giveaways/${encodeURIComponent(publicId)}`,
     },

@@ -3,15 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   attempts: { kind: "attempts" },
   connection: { database: { kind: "database" }, client: { kind: "client" } },
+  decryptCredential: vi.fn(() => "remote-client-secret"),
   loadTimeline: vi.fn(),
   oauthClient: { kind: "oauth-client" },
   oauthFactory: vi.fn(),
+  remoteOauthClient: { readStatus: vi.fn(), revoke: vi.fn() },
+  remoteOauthFactory: vi.fn(),
   openDatabase: vi.fn(),
   pendingGrants: { kind: "pending-grants" },
-  repository: { kind: "repository" },
+  repository: { kind: "repository", findRemoteOauthRegistration: vi.fn() },
 }));
 
 vi.mock("@lucky-mastodon/db", () => ({
+  decryptCredential: mocks.decryptCredential,
   loadPublicGiveawayTimeline: mocks.loadTimeline,
   openPublicGiveawayDatabase: mocks.openDatabase,
   PublicGiveawayRepository: function PublicGiveawayRepositoryMock(
@@ -27,6 +31,7 @@ vi.mock("@/app/[locale]/create/[token]/create-flow", () => ({
 }));
 vi.mock("@/lib/mastodon-oauth-client", () => ({
   createMastodonOAuthClient: mocks.oauthFactory,
+  createRemoteBoundMastodonOAuthClient: mocks.remoteOauthFactory,
 }));
 
 const environment = {
@@ -54,6 +59,10 @@ describe("public giveaway web runtime", () => {
     delete (globalThis as Record<string, unknown>).luckyMastodonReadRuntime;
     mocks.openDatabase.mockReturnValue(mocks.connection);
     mocks.oauthFactory.mockReturnValue(mocks.oauthClient);
+    mocks.remoteOauthFactory.mockReturnValue(mocks.remoteOauthClient);
+    mocks.repository.findRemoteOauthRegistration.mockReset();
+    mocks.remoteOauthClient.readStatus.mockReset();
+    mocks.remoteOauthClient.revoke.mockReset();
   });
 
   afterEach(() => {
@@ -114,6 +123,83 @@ describe("public giveaway web runtime", () => {
         apiOrigin: "https://social.example",
       }),
     );
+  });
+
+  it("resolves, revalidates, and revokes an exact remote registration binding", async () => {
+    mocks.repository.findRemoteOauthRegistration.mockResolvedValue({
+      registrationId: "registration-1",
+      instanceOrigin: "https://remote.example",
+      redirectUri: "https://app.example/api/auth/mastodon/callback",
+      status: "active",
+      clientId: "remote-client-1",
+      encryptedClientSecret: JSON.stringify({ version: 1 }),
+    });
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+    const runtime = getPublicGiveawayWebRuntime();
+    const grant = {
+      creationLinkId: "link-1",
+      organizerAccountId: "account-1",
+      credential: "remote-token",
+      scopes: ["read:accounts"],
+      origin: "https://remote.example",
+      oauthRegistrationId: "registration-1",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      homeMastodonAccountId: "home-account-1",
+      homeMastodonStatusId: "home-status-1",
+      expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+    };
+
+    await runtime.revalidatePendingGrant({ grant, visibility: "public" });
+    await runtime.discardPendingGrant(grant);
+
+    expect(mocks.remoteOauthFactory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        origin: "https://remote.example",
+        clientId: "remote-client-1",
+        clientSecret: "remote-client-secret",
+      }),
+    );
+    expect(mocks.remoteOauthClient.readStatus).toHaveBeenCalledWith(
+      "remote-token",
+      {
+        canonicalActorUri: grant.canonicalActorUri,
+        canonicalStatusUri: grant.canonicalStatusUri,
+        homeMastodonAccountId: "home-account-1",
+        homeMastodonStatusId: "home-status-1",
+        visibility: "public",
+      },
+    );
+    expect(mocks.remoteOauthClient.revoke).toHaveBeenCalledWith("remote-token");
+  });
+
+  it("rejects unregistered origins and incomplete remote grants", async () => {
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+    const runtime = getPublicGiveawayWebRuntime();
+    await expect(
+      runtime.resolveOAuthClient({
+        origin: "https://remote.example",
+        oauthRegistrationId: null,
+      }),
+    ).rejects.toThrow("Remote OAuth registration is required");
+    await expect(
+      runtime.revalidatePendingGrant({
+        grant: {
+          creationLinkId: "link-1",
+          organizerAccountId: "account-1",
+          credential: "token",
+          scopes: [],
+          origin: "https://remote.example",
+          oauthRegistrationId: "registration-1",
+          expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+        },
+        visibility: "public",
+      }),
+    ).rejects.toThrow("Remote pending grant binding is incomplete");
   });
 
   it("rejects an incomplete server environment before opening PostgreSQL", async () => {

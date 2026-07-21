@@ -172,6 +172,18 @@ function remoteOAuthClient(
         homeMastodonAccountId: status.author.mastodonAccountId,
       };
     },
+    async readStatus(accessToken, binding) {
+      await remote.readAuthoritativeStatus(
+        accessToken,
+        binding.homeMastodonStatusId,
+        {
+          canonicalStatusUri: binding.canonicalStatusUri,
+          canonicalActorUri: binding.canonicalActorUri,
+          homeMastodonAccountId: binding.homeMastodonAccountId,
+          visibility: binding.visibility,
+        },
+      );
+    },
     revoke(accessToken) {
       return remote.revokeToken({
         accessToken,

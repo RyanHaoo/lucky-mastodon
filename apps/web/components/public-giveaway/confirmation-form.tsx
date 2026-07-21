@@ -102,6 +102,7 @@ const errorMessageKeys = {
   unauthorized: "unauthorized",
   invalid_link: "invalidLink",
   integrity_failure: "integrityFailure",
+  authorization_invalid: "authorizationInvalid",
   unsupported_input: "unsupportedInput",
   submission_failed: "submissionFailed",
 } as const satisfies Record<

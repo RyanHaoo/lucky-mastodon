@@ -110,6 +110,8 @@ export interface CreationFlowRepository {
     eligibilityRule: "favorite_only";
     scopeSet?: string[] | null;
     encryptedCredential?: string | null;
+    instanceOrigin?: string | null;
+    oauthRegistrationId?: string | null;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
@@ -162,6 +164,16 @@ export interface MastodonOAuthClient {
     homeMastodonStatusId: string;
     homeMastodonAccountId: string;
   }>;
+  readStatus?(
+    accessToken: string,
+    binding: {
+      canonicalStatusUri: string;
+      canonicalActorUri: string;
+      homeMastodonStatusId: string;
+      homeMastodonAccountId: string;
+      visibility: "public" | "unlisted";
+    },
+  ): Promise<void>;
   revoke?(accessToken: string): Promise<void>;
 }
 
@@ -886,6 +898,7 @@ export type ConfirmationErrorCode =
   | "unauthorized"
   | "invalid_link"
   | "integrity_failure"
+  | "authorization_invalid"
   | "unsupported_input"
   | "submission_failed";
 
@@ -920,6 +933,11 @@ export async function confirmPublicGiveawayWithDependencies(
     defaultTitle?: string;
     createPublicId?: () => string;
     createPublicUrl?: (publicId: string) => string;
+    revalidatePendingGrant?: (input: {
+      grant: PendingOAuthGrant;
+      visibility: "public" | "unlisted";
+    }) => Promise<void>;
+    discardPendingGrant?: (grant: PendingOAuthGrant) => Promise<void>;
   },
 ): Promise<ConfirmationActionState> {
   const values = readConfirmationValues(input.formData);
@@ -1053,6 +1071,28 @@ export async function confirmPublicGiveawayWithDependencies(
     return { status: "error", code: "unauthorized", values };
   }
 
+  const targetPost = await dependencies.repository.findTargetPost(
+    link.targetPostId,
+  );
+  if (
+    !targetPost ||
+    (targetPost.visibility !== "public" && targetPost.visibility !== "unlisted")
+  ) {
+    return { status: "error", code: "invalid_link", values };
+  }
+  if (dependencies.revalidatePendingGrant) {
+    try {
+      await dependencies.revalidatePendingGrant({
+        grant,
+        visibility: targetPost.visibility,
+      });
+    } catch {
+      dependencies.pendingGrants.delete(input.sessionReference);
+      await dependencies.discardPendingGrant?.(grant).catch(() => undefined);
+      return { status: "error", code: "authorization_invalid", values };
+    }
+  }
+
   const encryptedCredential = grant
     ? JSON.stringify(
         encryptCredential(
@@ -1076,6 +1116,8 @@ export async function confirmPublicGiveawayWithDependencies(
         eligibilityRule: "favorite_only",
         scopeSet: grant ? [...grant.scopes] : null,
         encryptedCredential,
+        instanceOrigin: grant.origin ?? targetPost.instanceOrigin,
+        oauthRegistrationId: grant.oauthRegistrationId ?? null,
         closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
         eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
         now: input.now,
@@ -1101,6 +1143,9 @@ function confirmationErrorFrom(error: unknown): ConfirmationErrorCode {
   }
   if (error.message === "CREATION_AUTHORIZATION_REQUIRED") {
     return "unauthorized";
+  }
+  if (error.message === "CREATION_AUTHORIZATION_BINDING_INVALID") {
+    return "authorization_invalid";
   }
   return "submission_failed";
 }

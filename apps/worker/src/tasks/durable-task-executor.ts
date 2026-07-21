@@ -57,6 +57,9 @@ export interface PublicGiveawayTaskHandlers {
   readonly publish_result_notification: (payload: {
     eventId: string;
   }) => Promise<void>;
+  readonly cleanup_event_authorization?: (payload: {
+    eventId: string;
+  }) => Promise<void>;
 }
 
 interface DurableTaskExecutorDependencies {
@@ -183,6 +186,13 @@ async function dispatchTask(
       });
     case "publish_result_notification":
       return handlers.publish_result_notification({
+        eventId: requiredString(task.payload, "eventId"),
+      });
+    case "cleanup_event_authorization":
+      if (!handlers.cleanup_event_authorization) {
+        throw new Error("Cleanup authorization handler is unavailable.");
+      }
+      return handlers.cleanup_event_authorization({
         eventId: requiredString(task.payload, "eventId"),
       });
     default:

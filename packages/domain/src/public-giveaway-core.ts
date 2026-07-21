@@ -379,7 +379,7 @@ export function createDrawRuleVersion(applicationVersion: string): string {
     throw new TypeError("Application version must not be empty");
   }
 
-  return applicationVersion;
+  return `${applicationVersion}/canonical-actor-v2`;
 }
 
 export interface WinnerSelectionMaterialInput {

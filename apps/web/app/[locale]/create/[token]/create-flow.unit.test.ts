@@ -830,6 +830,63 @@ describe("confirmation action", () => {
     expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toBeNull();
   });
 
+  it("revalidates the authoritative remote status and disposes a stale grant", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    const pendingGrants = createMemoryPendingGrantStore();
+    const grant = {
+      creationLinkId: "link-1",
+      organizerAccountId: "account-1",
+      credential: "remote-access-token",
+      scopes: ["read:accounts", "read:statuses"],
+      origin: "https://remote.example",
+      oauthRegistrationId: "registration-1",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalStatusUri:
+        "https://remote.example/users/organizer/statuses/status-1",
+      homeMastodonAccountId: "home-account-1",
+      homeMastodonStatusId: "home-status-1",
+      expiresAt: new Date("2026-07-18T02:30:00.000Z"),
+    } as const;
+    pendingGrants.set(SESSION_REFERENCE, grant);
+    const revalidatePendingGrant = vi
+      .fn()
+      .mockRejectedValue(new Error("status mismatch"));
+    const discardPendingGrant = vi.fn().mockResolvedValue(undefined);
+
+    await expect(
+      confirmPublicGiveawayWithDependencies(
+        {
+          token: TOKEN,
+          sessionReference: SESSION_REFERENCE,
+          formData: validFormData(),
+          now: NOW,
+        },
+        {
+          repository,
+          pendingGrants,
+          credentialEncryptionKey:
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          revalidatePendingGrant,
+          discardPendingGrant,
+        },
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      code: "authorization_invalid",
+    });
+
+    expect(revalidatePendingGrant).toHaveBeenCalledWith({
+      grant,
+      visibility: "public",
+    });
+    expect(discardPendingGrant).toHaveBeenCalledWith(grant);
+    expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toBeNull();
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+
   it("recovers the stored event after a committed response loss without a pending grant", async () => {
     const repository = createRepository();
     vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({

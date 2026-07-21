@@ -11,6 +11,7 @@ import {
 import {
   candidateSnapshots,
   candidates,
+  durableTasks,
   eventAuthorizations,
   publicGiveaways,
   randomnessRecords,
@@ -301,7 +302,21 @@ describe("immutable randomness and result persistence", () => {
         .from(eventAuthorizations)
         .where(eq(eventAuthorizations.eventId, event.eventId)),
     ).resolves.toEqual([
-      expect.objectContaining({ revokedAt: expect.any(Date) }),
+      expect.objectContaining({
+        credentialState: "cleanup_pending",
+        revokedAt: expect.any(Date),
+      }),
     ]);
+    await expect(
+      database
+        .select()
+        .from(durableTasks)
+        .where(
+          eq(
+            durableTasks.idempotencyKey,
+            `cleanup_event_authorization:${event.eventId}`,
+          ),
+        ),
+    ).resolves.toHaveLength(1);
   });
 });

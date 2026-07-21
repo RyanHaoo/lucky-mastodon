@@ -575,6 +575,7 @@ describe("deterministic Mastodon creation fake", () => {
     const running = await startFake();
     const firstResponse = await fetch(
       `${running.baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}/favourited_by`,
+      { headers: { authorization: "Bearer fake-organizer-access-token" } },
     );
     const firstPage = (await firstResponse.json()) as {
       id: string;
@@ -590,7 +591,9 @@ describe("deterministic Mastodon creation fake", () => {
     ]);
     expect(nextLink).toBeDefined();
 
-    const secondResponse = await fetch(nextLink ?? "missing-next-link");
+    const secondResponse = await fetch(nextLink ?? "missing-next-link", {
+      headers: { authorization: "Bearer fake-organizer-access-token" },
+    });
     await expect(secondResponse.json()).resolves.toEqual([
       expect.objectContaining({ id: "2101", acct: "participant_two" }),
       expect.objectContaining({ id: "2102", acct: "participant_three" }),

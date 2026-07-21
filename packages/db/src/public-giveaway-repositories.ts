@@ -552,6 +552,8 @@ export class PublicGiveawayRepository {
     eligibilityRule: "favorite_only";
     scopeSet?: string[] | null;
     encryptedCredential?: string | null;
+    instanceOrigin?: string | null;
+    oauthRegistrationId?: string | null;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
@@ -591,6 +593,52 @@ export class PublicGiveawayRepository {
         throw new Error("CREATION_AUTHORIZATION_REQUIRED");
       }
 
+      const [[targetPost], [organizer]] = await Promise.all([
+        transaction
+          .select()
+          .from(schema.targetPosts)
+          .where(eq(schema.targetPosts.targetPostId, link.targetPostId))
+          .limit(1),
+        transaction
+          .select()
+          .from(schema.accounts)
+          .where(eq(schema.accounts.accountId, link.organizerAccountId))
+          .limit(1),
+      ]);
+      if (!targetPost || !organizer) {
+        throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
+      }
+      const authorizationOrigin =
+        input.instanceOrigin ?? targetPost.instanceOrigin;
+      if (link.oauthRegistrationId) {
+        const [registration] = await transaction
+          .select()
+          .from(schema.remoteOauthRegistrations)
+          .where(
+            eq(
+              schema.remoteOauthRegistrations.registrationId,
+              link.oauthRegistrationId,
+            ),
+          )
+          .limit(1);
+        if (
+          input.oauthRegistrationId !== link.oauthRegistrationId ||
+          !registration ||
+          registration.status !== "active" ||
+          registration.instanceOrigin !== authorizationOrigin ||
+          targetPost.homeInstanceOrigin !== authorizationOrigin ||
+          organizer.homeInstanceOrigin !== authorizationOrigin ||
+          !targetPost.homeMastodonStatusId ||
+          !targetPost.canonicalStatusUri ||
+          !organizer.homeMastodonAccountId ||
+          !organizer.canonicalActorUri
+        ) {
+          throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
+        }
+      } else if (input.oauthRegistrationId) {
+        throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
+      }
+
       const [event] = await transaction
         .insert(schema.publicGiveaways)
         .values({
@@ -612,6 +660,8 @@ export class PublicGiveawayRepository {
       await transaction.insert(schema.eventAuthorizations).values({
         eventId: event.eventId,
         organizerAccountId: event.organizerAccountId,
+        instanceOrigin: authorizationOrigin,
+        oauthRegistrationId: input.oauthRegistrationId ?? null,
         scopeSet: input.scopeSet,
         encryptedCredential: input.encryptedCredential,
       });
@@ -627,6 +677,18 @@ export class PublicGiveawayRepository {
         payload: { eventId: event.eventId },
         runAt: input.deadlineAt,
       });
+
+      if (
+        link.oauthRegistrationId &&
+        input.deadlineAt.getTime() - input.now.getTime() >= 24 * 60 * 60 * 1_000
+      ) {
+        await transaction.insert(schema.durableTasks).values({
+          taskType: "check_event_authorization",
+          idempotencyKey: `check_event_authorization:${event.eventId}`,
+          payload: { eventId: event.eventId },
+          runAt: new Date(input.deadlineAt.getTime() - 24 * 60 * 60 * 1_000),
+        });
+      }
 
       await transaction.insert(schema.durableTasks).values({
         taskType: "publish_event_notification",
@@ -689,8 +751,22 @@ export class PublicGiveawayRepository {
       if (event) {
         await transaction
           .update(schema.eventAuthorizations)
-          .set({ revokedAt: now })
-          .where(eq(schema.eventAuthorizations.eventId, eventId));
+          .set({ credentialState: "cleanup_pending", revokedAt: now })
+          .where(
+            and(
+              eq(schema.eventAuthorizations.eventId, eventId),
+              eq(schema.eventAuthorizations.credentialState, "active"),
+            ),
+          );
+        await transaction
+          .insert(schema.durableTasks)
+          .values({
+            taskType: "cleanup_event_authorization",
+            idempotencyKey: `cleanup_event_authorization:${eventId}`,
+            payload: { eventId },
+            runAt: now,
+          })
+          .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
       }
       return event !== undefined;
     });
@@ -934,6 +1010,7 @@ export class PublicGiveawayRepository {
     expectedCursor: string;
     nextCursor: string;
     blockedMastodonAccountIds: string[];
+    blockedCanonicalActorUris?: string[];
     candidateAccountIds: string[];
     now: Date;
   }): Promise<{ applied: boolean; observationCount: number }> {
@@ -958,16 +1035,29 @@ export class PublicGiveawayRepository {
         };
       }
 
-      const blockedMastodonAccountIds = [
-        ...new Set(input.blockedMastodonAccountIds),
-      ];
-      if (blockedMastodonAccountIds.length > 0) {
+      const exclusions = new Map<
+        string,
+        { mastodonAccountId: string; canonicalActorUri: string | null }
+      >();
+      for (const mastodonAccountId of input.blockedMastodonAccountIds) {
+        exclusions.set(`local:${mastodonAccountId}`, {
+          mastodonAccountId,
+          canonicalActorUri: null,
+        });
+      }
+      for (const canonicalActorUri of input.blockedCanonicalActorUris ?? []) {
+        exclusions.set(`actor:${canonicalActorUri}`, {
+          mastodonAccountId: canonicalActorUri,
+          canonicalActorUri,
+        });
+      }
+      if (exclusions.size > 0) {
         await transaction
           .insert(schema.candidateExclusions)
           .values(
-            blockedMastodonAccountIds.map((mastodonAccountId) => ({
+            [...exclusions.values()].map((exclusion) => ({
               snapshotId: input.snapshotId,
-              mastodonAccountId,
+              ...exclusion,
               observedAt: input.now,
             })),
           )
@@ -1033,6 +1123,7 @@ export class PublicGiveawayRepository {
         displayAcct: schema.accounts.acct,
         instanceOrigin: schema.accounts.instanceOrigin,
         mastodonAccountId: schema.accounts.mastodonAccountId,
+        canonicalActorUri: schema.accounts.canonicalActorUri,
       })
       .from(schema.candidateObservations)
       .innerJoin(
@@ -1046,16 +1137,28 @@ export class PublicGiveawayRepository {
             schema.candidateExclusions.snapshotId,
             schema.candidateObservations.snapshotId,
           ),
-          eq(
-            schema.candidateExclusions.mastodonAccountId,
-            schema.accounts.mastodonAccountId,
+          or(
+            and(
+              eq(
+                schema.candidateExclusions.canonicalActorUri,
+                schema.accounts.canonicalActorUri,
+              ),
+              sql`${schema.accounts.canonicalActorUri} IS NOT NULL`,
+            ),
+            and(
+              isNull(schema.candidateExclusions.canonicalActorUri),
+              eq(
+                schema.candidateExclusions.mastodonAccountId,
+                schema.accounts.mastodonAccountId,
+              ),
+            ),
           ),
         ),
       )
       .where(
         and(
           eq(schema.candidateObservations.snapshotId, snapshotId),
-          isNull(schema.candidateExclusions.mastodonAccountId),
+          isNull(schema.candidateExclusions.snapshotId),
         ),
       )
       .orderBy(
@@ -1064,7 +1167,9 @@ export class PublicGiveawayRepository {
       );
     return rows.map((row) => ({
       accountId: row.accountId,
-      canonicalMaterial: `${row.instanceOrigin}\n${row.mastodonAccountId}`,
+      canonicalMaterial:
+        row.canonicalActorUri ??
+        `${row.instanceOrigin}\n${row.mastodonAccountId}`,
       displayAcct: row.displayAcct,
     }));
   }
@@ -1162,8 +1267,22 @@ export class PublicGiveawayRepository {
       if (event) {
         await transaction
           .update(schema.eventAuthorizations)
-          .set({ revokedAt: now })
-          .where(eq(schema.eventAuthorizations.eventId, input.eventId));
+          .set({ credentialState: "cleanup_pending", revokedAt: now })
+          .where(
+            and(
+              eq(schema.eventAuthorizations.eventId, input.eventId),
+              eq(schema.eventAuthorizations.credentialState, "active"),
+            ),
+          );
+        await transaction
+          .insert(schema.durableTasks)
+          .values({
+            taskType: "cleanup_event_authorization",
+            idempotencyKey: `cleanup_event_authorization:${input.eventId}`,
+            payload: { eventId: input.eventId },
+            runAt: now,
+          })
+          .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
       }
       return event !== undefined;
     });
@@ -1453,8 +1572,22 @@ export class PublicGiveawayRepository {
       if (event) {
         await transaction
           .update(schema.eventAuthorizations)
-          .set({ revokedAt: now })
-          .where(eq(schema.eventAuthorizations.eventId, eventId));
+          .set({ credentialState: "cleanup_pending", revokedAt: now })
+          .where(
+            and(
+              eq(schema.eventAuthorizations.eventId, eventId),
+              eq(schema.eventAuthorizations.credentialState, "active"),
+            ),
+          );
+        await transaction
+          .insert(schema.durableTasks)
+          .values({
+            taskType: "cleanup_event_authorization",
+            idempotencyKey: `cleanup_event_authorization:${eventId}`,
+            payload: { eventId },
+            runAt: now,
+          })
+          .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
       }
       return event !== undefined;
     });

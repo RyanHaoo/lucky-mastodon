@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  createDrawRuleVersion,
   createPublicGiveawayCandidateSnapshot,
   determinePublicGiveawayResult,
   MAX_PUBLIC_GIVEAWAY_CANDIDATES,
@@ -32,6 +33,9 @@ interface TargetPostReference {
   readonly mastodonStatusId?: string;
   readonly authorAccountId?: string;
   readonly visibility?: string;
+  readonly canonicalStatusUri?: string | null;
+  readonly homeInstanceOrigin?: string | null;
+  readonly homeMastodonStatusId?: string | null;
 }
 
 interface AccountReference {
@@ -39,6 +43,9 @@ interface AccountReference {
   readonly instanceOrigin?: string;
   readonly mastodonAccountId?: string;
   readonly acct?: string;
+  readonly canonicalActorUri?: string | null;
+  readonly homeInstanceOrigin?: string | null;
+  readonly homeMastodonAccountId?: string | null;
 }
 
 interface SnapshotReference {
@@ -79,9 +86,11 @@ export interface PublicGiveawayResultRepository {
   findEvent(eventId: string): Promise<EventReference | null>;
   findTargetPost(targetPostId: string): Promise<TargetPostReference | null>;
   findAccount(accountId: string): Promise<AccountReference | null>;
-  findEventAuthorization(
-    eventId: string,
-  ): Promise<{ encryptedCredential: string | null } | null>;
+  findEventAuthorization(eventId: string): Promise<{
+    encryptedCredential: string | null;
+    instanceOrigin?: string | null;
+    oauthRegistrationId?: string | null;
+  } | null>;
   findCandidateSnapshot(eventId: string): Promise<SnapshotReference | null>;
   startCandidateFreeze(input: {
     eventId: string;
@@ -94,6 +103,7 @@ export interface PublicGiveawayResultRepository {
     expectedCursor: string;
     nextCursor: string;
     blockedMastodonAccountIds: string[];
+    blockedCanonicalActorUris?: string[];
     candidateAccountIds: string[];
     now: Date;
   }): Promise<{ applied: boolean; observationCount: number }>;
@@ -128,6 +138,9 @@ export interface PublicGiveawayResultRepository {
     mastodonAccountId: string;
     acct: string;
     url: string | null;
+    canonicalActorUri?: string | null;
+    homeInstanceOrigin?: string | null;
+    homeMastodonAccountId?: string | null;
     lastSeenAt: Date;
   }): Promise<AccountReference>;
   findRandomnessRecord(eventId: string): Promise<RandomnessReference | null>;
@@ -213,7 +226,7 @@ export function createClosePublicGiveawayHandler(dependencies: {
     }
     await dependencies.repository.startCandidateFreeze({
       eventId,
-      drawRuleVersion: dependencies.applicationVersion,
+      drawRuleVersion: createDrawRuleVersion(dependencies.applicationVersion),
       initialCursor: "blocks:",
       now: dependencies.clock?.() ?? new Date(),
     });
@@ -223,7 +236,15 @@ export function createClosePublicGiveawayHandler(dependencies: {
 export function createFreezeFavoriteCandidatesHandler(dependencies: {
   repository: PublicGiveawayResultRepository;
   decryptCredential: (encryptedCredential: string) => string;
-  createReader: (accessToken: string) => PublicGiveawayMastodonReader;
+  createReader: (
+    accessToken: string,
+    context: {
+      instanceOrigin: string | null;
+      oauthRegistrationId: string | null;
+      targetPost: TargetPostReference;
+      organizer: AccountReference;
+    },
+  ) => PublicGiveawayMastodonReader | Promise<PublicGiveawayMastodonReader>;
   clock?: () => Date;
 }) {
   return async ({
@@ -264,8 +285,14 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       return;
     }
 
-    const reader = dependencies.createReader(
+    const reader = await dependencies.createReader(
       dependencies.decryptCredential(authorization.encryptedCredential),
+      {
+        instanceOrigin: authorization.instanceOrigin ?? null,
+        oauthRegistrationId: authorization.oauthRegistrationId ?? null,
+        targetPost,
+        organizer,
+      },
     );
     const cursor = parseCollectionCursor(snapshot.collectionCursor);
     try {
@@ -274,9 +301,17 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           const status = await reader.readTargetStatus({
             targetStatusId: targetPost.mastodonStatusId,
           });
+          const expectedStatusId = authorization.oauthRegistrationId
+            ? targetPost.homeMastodonStatusId
+            : targetPost.mastodonStatusId;
+          const expectedOrganizerId = authorization.oauthRegistrationId
+            ? organizer.homeMastodonAccountId
+            : organizer.mastodonAccountId;
           if (
-            status.mastodonStatusId !== targetPost.mastodonStatusId ||
-            status.author.mastodonAccountId !== organizer.mastodonAccountId
+            !expectedStatusId ||
+            !expectedOrganizerId ||
+            status.mastodonStatusId !== expectedStatusId ||
+            status.author.mastodonAccountId !== expectedOrganizerId
           ) {
             await dependencies.repository.failCandidateFreeze({
               eventId,
@@ -290,6 +325,9 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           cursor: cursor.cursor,
           limit: MASTODON_DEFAULT_PAGE_LIMIT,
         });
+        const blockedCanonicalActorUris = page.accounts.flatMap((account) =>
+          account.canonicalActorUri ? [account.canonicalActorUri] : [],
+        );
         await dependencies.repository.persistFreezePage({
           snapshotId,
           expectedCursor: snapshot.collectionCursor,
@@ -299,6 +337,9 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           blockedMastodonAccountIds: page.accounts.map(
             (account) => account.mastodonAccountId,
           ),
+          ...(blockedCanonicalActorUris.length > 0
+            ? { blockedCanonicalActorUris }
+            : {}),
           candidateAccountIds: [],
           now,
         });
@@ -315,6 +356,13 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           dependencies.repository.upsertAccount({
             instanceOrigin: account.instanceOrigin,
             mastodonAccountId: account.mastodonAccountId,
+            ...(account.canonicalActorUri
+              ? {
+                  canonicalActorUri: account.canonicalActorUri,
+                  homeInstanceOrigin: account.instanceOrigin,
+                  homeMastodonAccountId: account.mastodonAccountId,
+                }
+              : {}),
             acct: account.acct,
             url: account.url,
             lastSeenAt: now,

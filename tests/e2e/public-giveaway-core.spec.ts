@@ -241,7 +241,7 @@ test("completes the public manual path with timezone and retry recovery", async 
   ]);
   expect(result).toMatchObject({
     outcome: "selected_winners",
-    drawRuleVersion: "0.1.0",
+    drawRuleVersion: "0.1.0/canonical-actor-v2",
     randomnessRound: "1234567",
   });
   expect(result.randomnessValue).toBe(
@@ -550,6 +550,75 @@ test("authorizes only the bound remote actor, browser, state, and status", async
   await otherContext.close();
 });
 
+test("runs a remote giveaway through authoritative freeze and credential cleanup", async ({
+  context,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await resetCoreDatabase();
+  await context.clearCookies();
+  await openAuthorizedCreationPage(page, "remote-supported", testInfo);
+  const title = `Remote lifecycle ${Date.now()}`;
+  await fillManualDraft(page, {
+    title,
+    deadline: formatLocalDateTime(
+      new Date(Date.now() + 20 * 60_000),
+      "Asia/Shanghai",
+    ),
+    winnerCount: "1",
+  });
+  await page
+    .getByRole("button", { name: messages.confirmation.submit })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    messages.confirmation.success.created,
+  );
+
+  const event = await loadEventByTitle(title);
+  await advanceDeadlineAndCloseTask(event.eventId);
+  await expect
+    .poll(async () => (await loadEventByTitle(title)).state, {
+      timeout: 60_000,
+    })
+    .toBe("result_published");
+  await expect
+    .poll(
+      async () => {
+        const result = await pool.query<{
+          credential_state: string;
+          encrypted_credential: string | null;
+          revocation_outcome_code: string | null;
+        }>(
+          `SELECT credential_state, encrypted_credential, revocation_outcome_code
+             FROM event_authorizations
+            WHERE event_id = $1`,
+          [event.eventId],
+        );
+        return result.rows[0];
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual({
+      credential_state: "deleted",
+      encrypted_credential: null,
+      revocation_outcome_code: "remote_revoked",
+    });
+
+  const result = await loadPublishedResult(event.eventId);
+  expect(result.drawRuleVersion).toBe("0.1.0/canonical-actor-v2");
+  expect(await loadCandidateOrder(event.eventId)).toEqual([
+    "participant_one",
+    "participant_two",
+  ]);
+  const mastodonState = await readMastodonState();
+  expect(mastodonState.revocations).toBe(1);
+  expect(
+    mastodonState.publications.some((publication) =>
+      publication.idempotencyKey?.includes(":result_notification:"),
+    ),
+  ).toBe(true);
+});
+
 function dataValue(page: Page, label: string) {
   return page
     .locator("dt", { hasText: label })
@@ -664,6 +733,7 @@ function assertContentFreeModelState(
 }
 
 interface MastodonState {
+  revocations: number;
   publications: {
     id: string;
     status: string;

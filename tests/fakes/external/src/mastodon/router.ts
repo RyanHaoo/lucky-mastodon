@@ -353,7 +353,14 @@ export function createMastodonRouter(
   });
 
   router.get("/api/v1/statuses/:id/favourited_by", (request, response) => {
-    if (request.params.id !== mastodonFakeIds.targetStatus) {
+    if (!store.isOrganizerToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    if (
+      request.params.id !== mastodonFakeIds.targetStatus &&
+      request.params.id !== mastodonFakeIds.remoteTargetStatus
+    ) {
       response.status(404).json({ error: "Record not found" });
       return;
     }
@@ -370,7 +377,7 @@ export function createMastodonRouter(
     );
     if (page.nextCursor) {
       const next = new URL(
-        `/api/v1/statuses/${mastodonFakeIds.targetStatus}/favourited_by`,
+        `/api/v1/statuses/${request.params.id}/favourited_by`,
         origin,
       );
       next.searchParams.set("max_id", page.nextCursor);

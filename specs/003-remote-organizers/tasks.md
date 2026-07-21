@@ -145,24 +145,24 @@ locally retained credential after cleanup.
 
 ### Tests first
 
-- [ ] T036 [P] [US2] Add failing confirmation tests for authoritative status revalidation, prospective blocks, committed retry, stale Bot-copy refusal, and pending-token disposal in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts` and `apps/web/lib/public-giveaway-runtime.unit.test.ts`
-- [ ] T037 [P] [US2] Add failing PostgreSQL tests for atomic remote confirmation, concurrent idempotency, origin-bound authorization, scheduled work, candidate actor-URI deduplication, and cleanup deletion in `packages/db/test/public-giveaway-core.integration.test.ts` and `packages/db/test/public-giveaway-result.integration.test.ts`
-- [ ] T038 [P] [US2] Add failing candidate canonical-material and incremented draw-rule tests while preserving legacy snapshot results in `packages/domain/src/public-giveaway-core.unit.test.ts` and `packages/domain/src/public-giveaway-result.unit.test.ts`
-- [ ] T039 [P] [US2] Add failing Worker tests for remote authorization validation, home-status reads, favorite/block pagination, actor exclusions, 5,000-candidate limit, freeze immutability, publication idempotency, and cleanup in `apps/worker/src/tasks/public-giveaway-result.unit.test.ts` and `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
-- [ ] T040 [P] [US2] Add failing fake-service tests for origin-bound status reads, favorites, blocks, pagination, outages, and idempotent revocation in `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts`
+- [X] T036 [P] [US2] Add failing confirmation tests for authoritative status revalidation, prospective blocks, committed retry, stale Bot-copy refusal, and pending-token disposal in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts` and `apps/web/lib/public-giveaway-runtime.unit.test.ts`
+- [X] T037 [P] [US2] Add failing PostgreSQL tests for atomic remote confirmation, concurrent idempotency, origin-bound authorization, scheduled work, candidate actor-URI deduplication, and cleanup deletion in `packages/db/test/public-giveaway-core.integration.test.ts` and `packages/db/test/public-giveaway-result.integration.test.ts`
+- [X] T038 [P] [US2] Add failing candidate canonical-material and incremented draw-rule tests while preserving legacy snapshot results in `packages/domain/src/public-giveaway-core.unit.test.ts` and `packages/domain/src/public-giveaway-result.unit.test.ts`
+- [X] T039 [P] [US2] Add failing Worker tests for remote authorization validation, home-status reads, favorite/block pagination, actor exclusions, 5,000-candidate limit, freeze immutability, publication idempotency, and cleanup in `apps/worker/src/tasks/public-giveaway-result.unit.test.ts` and `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
+- [X] T040 [P] [US2] Add failing fake-service tests for origin-bound status reads, favorites, blocks, pagination, outages, and idempotent revocation in `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts`
 
 ### Implementation
 
-- [ ] T041 [US2] Revalidate the exact authoritative status and pass encrypted remote authorization bindings into confirmation in `apps/web/app/[locale]/create/[token]/actions.ts` and `apps/web/app/[locale]/create/[token]/create-flow.ts`
-- [ ] T042 [US2] Extend the confirmation transaction to create one event authorization, consume the link, retain committed-retry behavior, and schedule close/publication/health work in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T043 [US2] Use canonical actor URIs for new candidate material and organizer publication-limit identity, and increment the draw-rule version without rewriting legacy snapshots in `packages/domain/src/public-giveaway-core.ts`
-- [ ] T044 [US2] Collect remote favorites and organizer blocks through the event origin, freeze actor-URI candidates, and preserve existing result/publication recovery in `apps/worker/src/tasks/public-giveaway-result.ts`
-- [ ] T045 [US2] Implement one bounded remote revocation attempt followed by mandatory transactional ciphertext deletion in `apps/worker/src/tasks/public-giveaway-authorization.ts`
-- [ ] T046 [US2] Wire remote close/freeze and cleanup task handlers while retaining trusted Bot publications in `apps/worker/src/index.ts`
-- [ ] T047 [US2] Expose canonical actor-backed candidate/read-model data without leaking authorization or block data in `packages/db/src/public-giveaway-read-model.ts`
-- [ ] T048 [US2] Implement organizer-origin status, favorite, block, pagination, outage, and revoke endpoints in `tests/fakes/external/src/mastodon/router.ts` and `tests/fakes/external/src/mastodon/scenario-store.ts`
-- [ ] T049 [US2] Extend the typed two-origin scenario controls and snapshots for favorites, blocks, lifecycle work, and cleanup in `tests/compose/local-test-client.ts`, `tests/compose/context.ts`, and `tests/fakes/external/src/contracts.ts`
-- [ ] T050 [US2] Extend the isolated E2E flow through confirmation, authoritative collection, freeze, draw, Bot publication, public inspection, and credential cleanup in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
+- [X] T041 [US2] Revalidate the exact authoritative status and pass encrypted remote authorization bindings into confirmation in `apps/web/app/[locale]/create/[token]/actions.ts` and `apps/web/app/[locale]/create/[token]/create-flow.ts`
+- [X] T042 [US2] Extend the confirmation transaction to create one event authorization, consume the link, retain committed-retry behavior, and schedule close/publication/health work in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T043 [US2] Use canonical actor URIs for new candidate material and organizer publication-limit identity, and increment the draw-rule version without rewriting legacy snapshots in `packages/domain/src/public-giveaway-core.ts`
+- [X] T044 [US2] Collect remote favorites and organizer blocks through the event origin, freeze actor-URI candidates, and preserve existing result/publication recovery in `apps/worker/src/tasks/public-giveaway-result.ts`
+- [X] T045 [US2] Implement one bounded remote revocation attempt followed by mandatory transactional ciphertext deletion in `apps/worker/src/tasks/public-giveaway-authorization.ts`
+- [X] T046 [US2] Wire remote close/freeze and cleanup task handlers while retaining trusted Bot publications in `apps/worker/src/index.ts`
+- [X] T047 [US2] Expose canonical actor-backed candidate/read-model data without leaking authorization or block data in `packages/db/src/public-giveaway-read-model.ts`
+- [X] T048 [US2] Implement organizer-origin status, favorite, block, pagination, outage, and revoke endpoints in `tests/fakes/external/src/mastodon/router.ts` and `tests/fakes/external/src/mastodon/scenario-store.ts`
+- [X] T049 [US2] Extend the typed two-origin scenario controls and snapshots for favorites, blocks, lifecycle work, and cleanup in `tests/compose/local-test-client.ts`, `tests/compose/context.ts`, and `tests/fakes/external/src/contracts.ts`
+- [X] T050 [US2] Extend the isolated E2E flow through confirmation, authoritative collection, freeze, draw, Bot publication, public inspection, and credential cleanup in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
 
 **Gate D — remote event lifecycle**:
 

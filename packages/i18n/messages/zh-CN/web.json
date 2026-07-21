@@ -118,6 +118,7 @@
         "unauthorized": "授权已失效，请重新授权。",
         "invalidLink": "创建链接无效、已过期或已使用。",
         "integrityFailure": "已创建的抽奖状态异常，无法安全恢复。请联系站点管理员。",
+        "authorizationInvalid": "远程授权或原帖已失效。请重新开始授权。",
         "unsupportedInput": "提交内容包含暂不支持的设置。",
         "submissionFailed": "暂时无法创建抽奖，请稍后重试。"
       }
