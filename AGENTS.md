@@ -81,8 +81,10 @@ table below and the nearest component guide before making changes.
 ## Architecture Invariants
 
 - Treat the repository as one npm-workspaces application with one lockfile,
-  version, history, and release. Workspaces are not independently published,
-  versioned, or deployed.
+  version, history, and release. The root `package.json` is the sole application
+  version source; private workspace manifests omit `version`, and internal
+  workspace dependencies use `"*"`. Workspaces are not independently
+  published, versioned, or deployed.
 - Apps may import shared packages. Shared packages must not import apps, and the
   internal dependency graph must remain explicit and acyclic.
 - Code used by only one app stays in that app. Do not create a generic shared

@@ -1,6 +1,5 @@
 {
   "name": "@lucky-mastodon/worker",
-  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,10 +10,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@lucky-mastodon/db": "0.2.0",
-    "@lucky-mastodon/domain": "0.2.0",
-    "@lucky-mastodon/i18n": "0.2.0",
-    "@lucky-mastodon/mastodon": "0.2.0",
+    "@lucky-mastodon/db": "*",
+    "@lucky-mastodon/domain": "*",
+    "@lucky-mastodon/i18n": "*",
+    "@lucky-mastodon/mastodon": "*",
     "drand-client": "^1.4.2",
     "express": "^5.2.1",
     "masto": "^7.12.0"
