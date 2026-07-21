@@ -10,7 +10,7 @@ while product behavior remains authoritative in `doc/init/`.
 
 The repository implements Vitest unit/component coverage, PostgreSQL
 integration, protocol fakes, Playwright, accessibility, and isolated Compose
-workflows. The same-instance public/unlisted, favorite-only path has
+workflows. The local and deterministic two-origin public/unlisted, favorite-only paths have
 production-container coverage for manual creation, timezone behavior, optional
 model assistance, and the existing close/draw/publication flow; deferred
 product behavior remains covered only when its implementation exists.
@@ -167,6 +167,16 @@ It uses isolated host ports and deterministic scenarios. The external-fake host
 is a private repository test workspace; protocol implementations live in
 independently owned modules imported by its Express/Node composition entry
 point.
+
+Remote-organizer system tests present distinct canonical Bot and organizer
+origins while routing both logical servers to the private fake only through the
+Compose test overlay. `createLocalTestClient` is the sole scenario-control
+boundary. Production Compose is asserted not to expose the
+`MASTODON_SYSTEM_TEST_REMOTE_*` mapping; runtime guards additionally require
+explicit enablement, loopback Bot/application origins, an exact mapped origin,
+and manual redirects. The fake covers success plus unsafe redirect,
+incompatible metadata, missing S256/scopes, denial, malformed response, rate
+limit, outage, invalid authorization, renewal, and cleanup scenarios.
 
 The code-pinned Quicknet boundary is covered by Worker unit tests for its full
 endpoint, chain identity, signature verification, and one-shot deployment
@@ -454,15 +464,17 @@ the same check-only commands rather than introducing a separate test contract.
 ## Live Compatibility Validation
 
 Real Mastodon compatibility remains outside deterministic CI. The implemented
-same-instance core path has completed a manual staging exercise covering the
+local core path has completed a manual staging exercise covering the
 organizer creation link, OAuth and confirmation, candidate freeze, result
 publication, public details, and verified randomness from the pinned Quicknet
 chain.
 
-The broader live compatibility matrix remains open. It includes unlisted
-visibility, unsupported remote-organizer feedback, streaming origin and
-authentication variants, ping and pong behavior, disconnect recovery,
-pagination, rate limits, and relevant instance differences.
+The bounded two-live-instance remote-organizer exercise remains open. The
+deterministic suite covers distinct Bot/organizer origins, registration, PKCE,
+exact actor/status resolution, favorites, blocks, renewal, cleanup, unsafe
+destinations, redirect rejection, malformed metadata, denial, and outages.
+Content-free automated and live evidence is tracked in
+`doc/validation/remote-organizers.md`.
 
 Live validation uses dedicated test accounts and protected credentials. It does
 not replace deterministic unit, integration, or Compose system coverage.

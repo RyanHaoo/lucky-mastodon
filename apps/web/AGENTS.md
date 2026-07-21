@@ -39,6 +39,13 @@ timeline.
   `MASTODON_API_ORIGIN` is an optional server-side transport override for
   isolated tests or compatible proxy topologies and must never affect public
   links or OAuth authorization destinations.
+- Derive remote OAuth destinations only from the persisted canonical actor
+  binding and its guarded registration. Creation and renewal attempts must bind
+  purpose, link, event, origin, registration, actor, home-local account ID,
+  browser nonce, state, and PKCE verifier; never accept a domain from the form.
+- Renewal callbacks replace one active event authorization atomically and do
+  not create a web session. Revoke any newly issued token after a binding,
+  scope, replay, block, or replacement failure.
 - Treat stored Mastodon status content as untrusted HTML. Sanitize it on the
   server before converting it to React elements.
 - Keep deferred giveaway controls absent from the confirmation form. The server

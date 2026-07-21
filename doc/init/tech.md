@@ -17,10 +17,12 @@ functional behavior.
 - Maintain Next.js, the Worker, and shared packages in one workspace-based repository with one lockfile, one application version, and one release lifecycle.
 - Build separate purpose-specific `web` and `worker` images from the same commit and application version, and deploy them only as one matched Compose release.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
-- Bind the Bot account to one Mastodon instance. The implemented creation path
-  supports same-instance organizers of public and unlisted posts; private and
-  remote-organizer paths remain deferred. Each deployment supports exactly one
-  Bot and one Worker, and does not connect separate Lucky Mastodon deployments.
+- Bind the Bot account to one Mastodon instance while accepting compatible
+  remote organizers through federation. Remote HTTP uses guarded DNS/connect
+  validation, same-origin redirects/endpoints, bounded responses/timeouts,
+  canonical actor/status identity, S256 PKCE, and encrypted registration and
+  event credentials. Each deployment still supports exactly one Bot and one
+  Worker and does not connect separate Lucky Mastodon deployments.
 - Keep domain logic separate from the Mastodon API adapter to preserve a boundary for future Fediverse platform integrations.
 - Define Simplified Chinese (`zh-CN`) as the predefined and default MVP locale. All user-facing frontend and Bot messages must be resolved from localization catalogs or
   equivalent resources and must never be hard-coded in application logic.

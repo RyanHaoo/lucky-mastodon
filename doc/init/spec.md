@@ -11,8 +11,8 @@ This document defines the MVP's user-visible behavior and business rules and ser
 - **Event notification C**: The Bot notification sent after successful creation. It replies to A using A's public or unlisted visibility.
 - **Result notification D**: The Bot notification sent after a draw or failure.
 - **Organizer**: The author of target post A and the only user who can create
-  the event. The implemented path requires the organizer to belong to the Bot's
-  instance.
+  the event. A remote organizer is identified by the canonical actor URI and
+  must authorize on that actor's authoritative home instance.
 - **Public event**: An event whose target post A has `public` or `unlisted` visibility.
 
 ## Supported Scope
@@ -26,9 +26,11 @@ This document defines the MVP's user-visible behavior and business rules and ser
 
 At most one event may be created for the same target post. The target post may reply to another post, but the event still applies only to the target post itself.
 
-Remote organizers and private events retain the localized unsupported behavior.
-They do not enter authorization, confirmation, model assistance, or event
-creation in the current implementation.
+Remote organizers enter the same confirmation flow only after guarded
+compatibility discovery, exact actor/status binding, and event-scoped OAuth on
+their home instance. Each normalized domain is one instance identity; active
+events do not follow host/domain changes. Private events retain the localized
+unsupported behavior.
 
 ## Localization
 
@@ -231,8 +233,8 @@ If authorization is revoked, the target post becomes inaccessible, an instance A
 
 ## Explicitly Deferred Capabilities
 
-- Private target posts, remote organizers, boost or combined eligibility rules,
-  editing, and cancellation.
+- Private target posts, boost or combined eligibility rules, editing,
+  cancellation, and organizer/domain migration.
 - User defaults and a list of giveaways in which the user participated.
 - Persistent user-level authorization and authorization management.
 - Voting, weighting, follow requirements, and muted-account filtering.

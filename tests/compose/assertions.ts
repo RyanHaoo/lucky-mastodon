@@ -17,6 +17,11 @@ const modelEnvironmentNames = [
   "LLM_MAX_REQUESTS_PER_CREATION_LINK",
   "LLM_REQUEST_TIMEOUT_MS",
 ] as const;
+const systemTestRemoteTransportNames = [
+  "MASTODON_SYSTEM_TEST_REMOTE_ORIGIN",
+  "MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED",
+  "MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN",
+] as const;
 
 type ApplicationService = "web" | "worker";
 
@@ -170,6 +175,32 @@ export async function verifyServiceDefinitions(
           `${description} ${service} healthcheck unexpectedly probes a business dependency.`,
         );
       }
+    }
+  }
+  for (const service of ["web", "worker"] as const) {
+    const productionEnvironment =
+      baseConfig.services?.[service]?.environment ?? {};
+    const leakedTestSetting = systemTestRemoteTransportNames.find(
+      (name) => name in productionEnvironment,
+    );
+    if (leakedTestSetting) {
+      throw new Error(
+        `Production Compose ${service} unexpectedly exposes ${leakedTestSetting}.`,
+      );
+    }
+    const systemEnvironment =
+      systemConfig.services?.[service]?.environment ?? {};
+    if (
+      systemEnvironment.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED !==
+        "true" ||
+      systemEnvironment.MASTODON_SYSTEM_TEST_REMOTE_ORIGIN !==
+        "https://organizer.remote.test" ||
+      systemEnvironment.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN !==
+        "http://external-fakes:4000"
+    ) {
+      throw new Error(
+        `System test ${service} does not have the exact guarded remote transport mapping.`,
+      );
     }
   }
   if (

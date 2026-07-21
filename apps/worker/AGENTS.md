@@ -23,6 +23,13 @@ operational liveness interface only.
 - Route unsupported toot interactions through the reusable feedback task. Keep
   feedback idempotent and localized, and do not create giveaway records for an
   unsupported interaction.
+- Remote mention preparation must finish guarded compatibility discovery and
+  registration before creating a link. Terminal or third-attempt failures send
+  one content-free direct Bot response; never log remote payloads or secrets.
+- Remote favorites, organizer blocks, health checks, exact target revalidation,
+  renewal warnings, revocation, and cleanup use only the event's persisted home
+  origin/registration/actor/status bindings. Operator blocks apply to new setup
+  and renewal, not existing-token freeze work.
 - Use `MASTODON_ORIGIN` for canonical status/account URLs and
   `MASTODON_API_ORIGIN` only as an optional REST/WebSocket transport override.
 - During supported mention ingestion, map the project-owned target-status DTO

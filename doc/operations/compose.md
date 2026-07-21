@@ -27,7 +27,12 @@ Review the values before starting the stack:
 - `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` configure PostgreSQL.
 - `APP_ORIGIN` is the externally reachable web origin included in Bot links.
 - `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`, `MASTODON_CLIENT_SECRET`, and
-  `MASTODON_BOT_ACCESS_TOKEN` configure the same-instance Mastodon integration.
+  `MASTODON_BOT_ACCESS_TOKEN` configure the trusted Bot instance. Remote
+  organizer origins are derived from canonical actor/status URIs and never
+  entered by users.
+- `MASTODON_BLOCKED_ORIGINS` is a comma-separated list of normalized HTTPS
+  origins. A block stops new setup and renewal but does not invalidate an
+  already-confirmed event's existing credential.
 - `MASTODON_API_ORIGIN` optionally overrides only server-side Mastodon REST and
   streaming transport. Leave it blank for normal deployments so the canonical
   `MASTODON_ORIGIN` is used for both transport and public links.
@@ -61,6 +66,20 @@ and model whose actual policy satisfies the declaration shown to organizers.
 Production randomness is not runtime-configurable. The Worker pins the complete
 Quicknet endpoint, chain hash, and public key in code and always verifies chain
 metadata and beacon signatures.
+
+Remote discovery and API traffic reject credentials in URLs, HTTP, IP literals,
+custom ports, private/special DNS answers, DNS rebinding, cross-origin
+redirects, oversized responses, and incompatible OAuth metadata. Do not place a
+general forward proxy, redirector, or DNS override in front of this boundary.
+The `MASTODON_SYSTEM_TEST_REMOTE_*` settings are test-only and must never appear
+in production environment files or Compose overrides.
+
+Apply database migrations before starting the matched web/Worker release; the
+Compose `migrate` service enforces this order. After completion or freeze
+failure, cleanup attempts remote revocation once and then deletes local event
+credential ciphertext even when revocation cannot be confirmed. Operators may
+inspect only the stable cleanup outcome code; tokens, registration secrets,
+callbacks, block data, and raw remote responses must not enter diagnostics.
 
 `POSTGRES_PASSWORD` is required and has no default. Generate a URL-safe random
 value, such as 24 random bytes represented as 48 hexadecimal characters, and

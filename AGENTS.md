@@ -28,18 +28,17 @@ user-visible behavior and its required verification are implemented. Files in
 
 ## Current State
 
-The repository implements the same-instance public/unlisted, favorite-only
-giveaway core path: local organizer mention ingestion, complete target-post
-source snapshots, event-scoped OAuth, polished manual confirmation, automatic
-offset-first timezone selection, optional hoster-configured model assistance,
-transactional confirmation recovery, durable freeze/draw/publication work, a
-public timeline, and reusable unsupported-path feedback. PostgreSQL and the
-web/Worker Compose deployment are exercised by production-container E2E flows
-against deterministic local fakes. The same-instance core path has also
-completed a manual staging exercise against live Mastodon and the pinned,
-verified Quicknet chain. Private or remote-organizer events, boost rules,
-editing, cancellation, the broader live compatibility matrix, and the
-remaining final specification are deferred.
+The repository implements public/unlisted, favorite-only giveaways for local
+and remote organizers. Remote setup binds canonical actor/status identities,
+uses guarded per-origin OAuth registration and event-scoped authorization,
+collects favorites and blocks only from the organizer's home instance, supports
+one event-bound renewal, and deletes credentials after completion or freeze
+failure. Production-container E2E flows exercise two logical Mastodon origins,
+unsafe/incompatible stopping paths, renewal, cleanup, and the unchanged local
+path. The local path has completed a live Mastodon/Quicknet staging exercise;
+the bounded two-live-instance compatibility exercise remains a release gate.
+Private events, boost rules, editing, cancellation, and additional locales are
+deferred.
 
 ## Repository Shape
 

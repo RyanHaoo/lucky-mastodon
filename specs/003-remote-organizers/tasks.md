@@ -266,13 +266,13 @@ npm run test:system
 **Purpose**: Complete deterministic deployment wiring, documentation,
 maintainer guidance, regression verification, and bounded live evidence.
 
-- [ ] T075 [P] Add regression assertions proving the two-origin transport bypass cannot activate in production configuration in `tests/compose/harness.unit.test.ts`, `tests/fakes/external/src/external-fakes.unit.test.ts`, and `tests/compose/validation.env`
-- [ ] T076 [P] Add regression coverage for unchanged same-instance authorization, confirmation, freeze, publication, and cleanup in `tests/e2e/public-giveaway-core.spec.ts` and `packages/db/test/public-giveaway-core.integration.test.ts`
-- [ ] T077 [P] Update product intent, supported behavior, and architecture authority in `doc/init/prd.md`, `doc/init/spec.md`, and `doc/init/tech.md`
-- [ ] T078 [P] Document two-origin automation, dependency review, live compatibility evidence, and suite boundaries in `doc/testing.md` and `doc/validation/remote-organizers.md`
-- [ ] T079 [P] Document block configuration, migration order, outbound-network defense, diagnostics, recovery, and credential cleanup in `doc/operations/compose.md`, `.env.example`, and `.env.staging.example`
-- [ ] T080 [P] Update repository, web, Worker, package, and localization ownership guidance in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, `packages/AGENTS.md`, and `packages/i18n/AGENTS.md`
-- [ ] T081 Verify the production and isolated Compose configurations and complete the automated release gate defined in `specs/003-remote-organizers/quickstart.md`
+- [X] T075 [P] Add regression assertions proving the two-origin transport bypass cannot activate in production configuration in `tests/compose/harness.unit.test.ts`, `tests/fakes/external/src/external-fakes.unit.test.ts`, and `tests/compose/validation.env`
+- [X] T076 [P] Add regression coverage for unchanged same-instance authorization, confirmation, freeze, publication, and cleanup in `tests/e2e/public-giveaway-core.spec.ts` and `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T077 [P] Update product intent, supported behavior, and architecture authority in `doc/init/prd.md`, `doc/init/spec.md`, and `doc/init/tech.md`
+- [X] T078 [P] Document two-origin automation, dependency review, live compatibility evidence, and suite boundaries in `doc/testing.md` and `doc/validation/remote-organizers.md`
+- [X] T079 [P] Document block configuration, migration order, outbound-network defense, diagnostics, recovery, and credential cleanup in `doc/operations/compose.md`, `.env.example`, and `.env.staging.example`
+- [X] T080 [P] Update repository, web, Worker, package, and localization ownership guidance in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, `packages/AGENTS.md`, and `packages/i18n/AGENTS.md`
+- [X] T081 Verify the production and isolated Compose configurations and complete the automated release gate defined in `specs/003-remote-organizers/quickstart.md`
 - [ ] T082 Perform the bounded two-live-instance Mastodon 4.3+ compatibility exercise and record only content-free evidence in `doc/validation/remote-organizers.md`
 - [ ] T083 Update implemented scope and roadmap status only after T081 and T082 pass in `README.md` and `AGENTS.md`
 

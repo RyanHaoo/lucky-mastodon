@@ -12,9 +12,8 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 
 ## Target Audience
 
-- Mastodon users with lightweight giveaway needs. The implemented creation path
-  currently serves organizers on the Bot's own instance; remote-organizer
-  support remains a future capability.
+- Mastodon users with lightweight giveaway needs, whether the organizer is on
+  the Bot's instance or a supported remote Mastodon instance.
 - Participants in public events who want clear rules and explainable results.
 - Users primarily served in Simplified Chinese for the MVP, while the product structure should support additional languages at low cost.
 
@@ -37,8 +36,8 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 - It does not support voting, weighting, multiple entries, or eligibility determined precisely by interaction timestamps.
 - The MVP does not include user defaults, participation history, persistent user-level authorization, or an administrator dashboard.
 - Each deployment serves only one Bot account on a fixed Mastodon instance;
-  Lucky Mastodon deployments operate independently. Remote organizers are not
-  supported by the current creation path.
+  Lucky Mastodon deployments operate independently and do not migrate an
+  organizer or active event when a domain changes.
 - The MVP does not ship additional locales beyond the predefined `zh-CN` locale.
 - The project does not choose or certify a model provider, enforce an external
   provider's retention policy, or analyze images, audio, video, or other media
@@ -52,8 +51,9 @@ The post in which a user directly mentions `@bot` is the target post. The Bot re
 
 ### Public Events
 
-`public` and `unlisted` posts from same-instance organizers create public
-events. The organizer authorizes an event-scoped credential, reviews an
+`public` and `unlisted` posts from local or supported remote organizers create
+public events. The organizer authorizes an event-scoped credential on the
+authoritative home instance, reviews an
 explicit form, selects the currently implemented favorite/star eligibility
 rule, and confirms the inherited visibility. Confirmation is idempotent: a
 retry after a committed response returns the same event and cannot enqueue
@@ -97,7 +97,10 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 
 - Event creation triggered by a direct mention and confirmed through a
   protected creation link.
-- Separate event-scoped Mastodon OAuth authorization and organizer identity verification for same-instance organizers of public and unlisted posts.
+- Separate event-scoped Mastodon OAuth authorization and canonical organizer/status verification for local and remote organizers of public and unlisted posts.
+- Guarded remote-instance discovery, same-origin OAuth endpoints, S256 PKCE,
+  one cached encrypted app registration per origin, T-24 authorization health,
+  event-bound renewal, and mandatory credential cleanup.
 - A polished manual confirmation form with an explicit favorite/star selection,
   strict winner and deadline validation, automatic region-aware timezone
   selection, offset-first timezone search, and exact deadline preview.
@@ -118,10 +121,10 @@ The product does not display real-time participation counts while an event is ac
 
 ### Public Scope Is Deliberately Narrow
 
-The current release accepts only same-instance public and unlisted target posts
-and favorite/star eligibility. Private events, remote organizers, boost rules,
-editing, and cancellation require their own privacy, authorization, and
-interaction design; they are not partially enabled through the current form.
+The current release accepts public and unlisted target posts from the Bot's
+instance and compatible remote instances, with favorite/star eligibility.
+Private events, boost rules, editing, cancellation, and domain migration are
+not partially enabled through the current form.
 
 ### The LLM Is a Convenience, Not an Arbiter
 
@@ -158,8 +161,8 @@ Each deployment uses a single Bot hosted on a fixed Mastodon instance while acce
 
 ## Future Directions
 
-- Private events, remote-organizer authorization, boost-based eligibility,
-  editing, and cancellation.
+- Private events, boost-based eligibility, editing, cancellation, and explicit
+  domain/account migration.
 - Persistent user-level authorization, with corresponding authorization review and revocation controls.
 - English and additional locales for the interface and Bot messages, together with timezone-friendly names.
 - Adapters for additional Fediverse platforms.

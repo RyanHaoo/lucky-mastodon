@@ -9,6 +9,7 @@ import {
   type ComposeContext,
   createComposeContext,
   removeEnvironmentFile,
+  repositoryRoot,
 } from "./context.ts";
 import { cleanupComposeStack } from "./harness.ts";
 
@@ -95,5 +96,18 @@ describe("createComposeContext", () => {
         rmdir(test.artifactDirectory),
       ]);
     }
+  });
+
+  it("keeps the committed validation environment free of test transport bypass flags", async () => {
+    const validationEnvironment = await readFile(
+      path.join(repositoryRoot, "tests", "compose", "validation.env"),
+      "utf8",
+    );
+    expect(validationEnvironment).not.toContain(
+      "MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT",
+    );
+    expect(validationEnvironment).not.toContain(
+      "MASTODON_SYSTEM_TEST_REMOTE_ORIGIN",
+    );
   });
 });
