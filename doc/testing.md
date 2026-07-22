@@ -10,10 +10,12 @@ while product behavior remains authoritative in `doc/init/`.
 
 The repository implements Vitest unit/component coverage, PostgreSQL
 integration, protocol fakes, Playwright, accessibility, and isolated Compose
-workflows. The local and deterministic two-origin public/unlisted, favorite-only paths have
-production-container coverage for manual creation, timezone behavior, optional
-model assistance, and the existing close/draw/publication flow; deferred
-product behavior remains covered only when its implementation exists.
+workflows. The deterministic two-origin public/unlisted, favorite-only suite
+applies one organizer contract with the organizer origin equal to and different
+from the Bot origin. Production-container coverage includes creation, renewal,
+freeze, cleanup, timezone behavior, optional model assistance, and
+close/draw/publication; deferred product behavior remains covered only when its
+implementation exists.
 
 ## Testing Principles
 
@@ -143,14 +145,17 @@ transactions, idempotency, PostgreSQL-specific queries, locks, and leases.
 Drizzle record types remain within `packages/db`; repository contracts expose
 domain or application data.
 
-The migration history creates the core giveaway, authorization, snapshot,
-result, publication, and durable-task records. Integration tests apply it from
-an empty database and verify the repository invariants used by the core path.
-The assisted-creation migration and repository checks additionally verify
-legacy snapshot defaults, complete content-warning/publication snapshots, the
-non-negative attempt constraint, atomic per-link attempt reservation at the
-configured maximum, persistence across reloads, and rejection of missing,
-expired, or used links without consuming an attempt. Multi-connection tests
+The migration history is one generated fresh baseline for the pre-publication
+MVP. Integration tests apply it from an empty database and verify instance
+connection uniqueness, non-null event bindings, global account/target identity,
+concurrent representation upserts, later canonical-URI attachment, collision
+refusal, authorization, snapshots, results, publications, and durable tasks.
+There is no conversion or backfill test because local and staging data are reset
+for this baseline. Repository checks additionally verify complete
+content-warning/publication snapshots, the non-negative attempt constraint,
+atomic per-link attempt reservation at the configured maximum, persistence
+across reloads, and rejection of missing, expired, or used links without
+consuming an attempt. Multi-connection tests
 submit confirmation concurrently and verify one `created` plus one
 `already_created` result, including recovery after pending authorization state
 has been deleted and a retry payload has changed.
@@ -162,17 +167,18 @@ HTTP and WebSocket service, keeping request construction, authentication,
 serialization, response normalization, streaming handshake, closure, and the
 implemented recovery behavior real.
 
-The fake service replaces the remote Mastodon process, not the project adapter.
+The fake service replaces Mastodon processes, not the project adapter.
 It uses isolated host ports and deterministic scenarios. The external-fake host
 is a private repository test workspace; protocol implementations live in
 independently owned modules imported by its Express/Node composition entry
 point.
 
-Remote-organizer system tests present distinct canonical Bot and organizer
-origins while routing both logical servers to the private fake only through the
-Compose test overlay. `createLocalTestClient` is the sole scenario-control
-boundary. Production Compose is asserted not to expose the
-`MASTODON_SYSTEM_TEST_REMOTE_*` mapping; runtime guards additionally require
+System tests select `organizerOrigin` independently from Mastodon behavior and
+run the same assertions with `configured` and `other`. Both logical origins
+route to the private fake only through the Compose test overlay.
+`createLocalTestClient` is the sole scenario-control boundary. Production
+Compose is asserted not to expose the
+test-only origin mapping; runtime guards additionally require
 explicit enablement, loopback Bot/application origins, an exact mapped origin,
 and manual redirects. The fake covers success plus unsafe redirect,
 incompatible metadata, missing S256/scopes, denial, malformed response, rate
@@ -202,7 +208,7 @@ The harness emits a machine-readable ready block containing
 `dev-system>` prompt. It accepts:
 
 ```text
-prepare <mastodon-scenario> <model-scenario> [delay-ms]
+prepare <organizer-origin> <mastodon-scenario> <model-scenario> [delay-ms]
 model <model-scenario> [delay-ms]
 state
 help
@@ -210,7 +216,9 @@ stop
 ```
 
 `prepare` explicitly prepares one complete creation flow and returns the entry
-information needed for browser inspection. `model` changes only the model fake
+information needed for browser inspection. `organizer-origin` is `configured`
+or `other`; the Mastodon scenario controls behavior independently. `model`
+changes only the model fake
 for subsequent assistance calls. `state` reads content-safe fake state without
 mutating it, `help` prints the command contract, and `stop` performs graceful
 stack cleanup. Every command is delimited by `COMMAND_STARTED <command>` and
@@ -231,7 +239,9 @@ always tears down; it does not enter the interactive command loop.
 Interactive development and system E2E share the typed
 `createLocalTestClient` factory rather than issuing ad hoc requests to
 test-control routes. Its public operations are `prepareCreationFlow`,
-`configureModel`, and `readState`; their request, scenario, and state types come
+`prepareUnsupportedFlow`, `configureMastodon`, `configureModel`, and
+`readState`; creation preparation and Mastodon configuration accept independent
+organizer-origin and behavior fields. Their request, scenario, and state types come
 from `@lucky-mastodon/external-fakes/contracts`. The client is repository test
 tooling only and must not enter production application packages or browser
 bundles. External-fake route changes update the shared contracts, fake router,
@@ -286,11 +296,15 @@ Teardown runs from a finally-style path and handles interruption signals.
 
 Product E2E covers explicitly selected core user flows rather than every
 validation or business-rule scenario. Detailed combinations remain at unit and
-integration levels. The selected flows start with a supported public mention,
-complete OAuth, exercise manual and assisted confirmation, verify retry
-idempotency and active candidate privacy, advance only the persisted deadline
-and close-task schedule, and let the real Worker freeze, draw, publish, and
-expose the completed public timeline. Model scenarios verify successful and
+integration levels. The same core assertions are parameterized over configured
+and other organizer origins: a supported mention, connection-bound OAuth,
+manual and assisted confirmation, fully qualified organizer display, retry
+idempotency, active candidate privacy, invalid-token renewal at the configured
+pre-deadline check (T-24 by default), wrong-account and replay refusal, freeze,
+account-based exclusion, draw, Bot publication, revocation, and ciphertext
+cleanup. Additional journeys cover blocked, unsafe, incompatible, and
+unavailable instances plus URI-missing numeric fallback and later URI
+attachment. Model scenarios verify successful and
 partial proposals, manual fallback after failure or timeout, durable exhaustion,
 reload persistence, source-field privacy, and no duplicate event or publication
 work.
@@ -439,8 +453,11 @@ is aggregated before threshold enforcement. Future transport integrations may
 run alongside PostgreSQL when their resources remain isolated.
 
 On failure, infrastructure diagnostics are captured before teardown. Local
-artifacts remain Git-ignored. CI artifacts must not expose secrets,
-authorization material, private-event content, or reusable tokens.
+artifacts remain Git-ignored. Logs and artifacts are scanned to reject OAuth
+callback fragments, authorization codes or state, fixture credentials, target
+content, candidate handles or actor URIs, and organizer block fixtures. CI
+artifacts must not expose secrets, authorization material, private-event
+content, or reusable tokens.
 
 The implemented local commands are:
 
@@ -463,15 +480,16 @@ the same check-only commands rather than introducing a separate test contract.
 
 ## Live Compatibility Validation
 
-Real Mastodon compatibility remains outside deterministic CI. The implemented
-local core path has completed a manual staging exercise covering the
-organizer creation link, OAuth and confirmation, candidate freeze, result
+Real Mastodon compatibility remains outside deterministic CI. The earlier
+configured-origin core path has completed a manual staging exercise covering
+the organizer creation link, OAuth and confirmation, candidate freeze, result
 publication, public details, and verified randomness from the pinned Quicknet
 chain.
 
-The bounded two-live-instance remote-organizer exercise remains open. The
-deterministic suite covers distinct Bot/organizer origins, registration, PKCE,
-exact actor/status resolution, favorites, blocks, renewal, cleanup, unsafe
+The unified two-live-origin exercise remains open. The deterministic suite runs
+the same lifecycle with the organizer origin equal to and different from the Bot
+origin and covers configured/dynamic connection provisioning, PKCE, exact
+actor/status resolution, favorites, blocks, renewal, cleanup, unsafe
 destinations, redirect rejection, malformed metadata, denial, and outages.
 Content-free automated and live evidence is tracked in
 `doc/validation/remote-organizers.md`.
@@ -481,10 +499,10 @@ not replace deterministic unit, integration, or Compose system coverage.
 
 ## Core-Path Verification Status
 
-The modular TypeScript system harness owns Compose environment isolation,
-migrations, operational assertions, Playwright, destructive lifecycle checks,
-diagnostics, and teardown. Its E2E flow verifies the complete public,
-favorite-only happy path through production web and Worker containers. The
-scaffold-only homepage expectation has been retired. Manual staging validation
-has additionally exercised that same core path against live Mastodon and the
-pinned, verified Quicknet chain.
+The modular TypeScript system harness owns Compose environment isolation, the
+fresh baseline migration, operational assertions, Playwright, destructive
+lifecycle checks, content-safe diagnostics, and teardown. Its E2E flow verifies
+the public, favorite-only lifecycle through production web and Worker
+containers under both organizer-origin placements. Manual staging validation
+has exercised only the earlier configured-origin path against live Mastodon and
+the pinned, verified Quicknet chain; unified live validation remains open.

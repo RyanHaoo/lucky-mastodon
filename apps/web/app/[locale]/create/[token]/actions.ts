@@ -56,6 +56,7 @@ export async function confirmPublicGiveaway(
     {
       repository: webRuntime.repository,
       pendingGrants: webRuntime.pendingGrants,
+      authorizationCheckLeadTimeMs: webRuntime.authorizationCheckLeadTimeMs,
       credentialEncryptionKey: webRuntime.credentialEncryptionKey,
       defaultTitle: getWebMessages(locale).PublicGiveaway.defaultTitle,
       createPublicId: () => randomUUID().replaceAll("-", ""),

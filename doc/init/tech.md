@@ -1,4 +1,4 @@
-# Initial Technical Design for the Mastodon Giveaway Bot
+# Technical Design for the Mastodon Giveaway Bot
 
 ## Document Purpose
 
@@ -17,12 +17,13 @@ functional behavior.
 - Maintain Next.js, the Worker, and shared packages in one workspace-based repository with one lockfile, one application version, and one release lifecycle.
 - Build separate purpose-specific `web` and `worker` images from the same commit and application version, and deploy them only as one matched Compose release.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
-- Bind the Bot account to one Mastodon instance while accepting compatible
-  remote organizers through federation. Remote HTTP uses guarded DNS/connect
-  validation, same-origin redirects/endpoints, bounded responses/timeouts,
-  canonical actor/status identity, S256 PKCE, and encrypted registration and
-  event credentials. Each deployment still supports exactly one Bot and one
-  Worker and does not connect separate Lucky Mastodon deployments.
+- Bind the Bot account to one configured Mastodon instance while applying one
+  connection-bound event lifecycle to organizers on any supported instance.
+  Business code never classifies an organizer as local or remote. Dynamically
+  encountered origins use guarded DNS/connect validation, same-origin
+  redirects/endpoints, bounded responses/timeouts, S256 PKCE, and encrypted
+  registration credentials. Each deployment still supports exactly one Bot and
+  one Worker and does not connect separate Lucky Mastodon deployments.
 - Keep domain logic separate from the Mastodon API adapter to preserve a boundary for future Fediverse platform integrations.
 - Define Simplified Chinese (`zh-CN`) as the predefined and default MVP locale. All user-facing frontend and Bot messages must be resolved from localization catalogs or
   equivalent resources and must never be hard-coded in application logic.
@@ -83,7 +84,10 @@ the app even when it integrates with a shared external system.
 - `packages/domain` contains framework-neutral entities, value types, lifecycle rules, deterministic policies, use-case contracts, and structured result/error codes. It
   must not import Next.js, Express, database implementations, Masto.js types, or localization catalogs, and it must never produce user-facing localized text.
 - `packages/db` uses Drizzle ORM with node-postgres for PostgreSQL access and contains schema and migrations, repositories, transaction helpers, durable-task persistence,
-  locking primitives, and other persistence infrastructure used by both apps. It must not contain HTTP, UI, streaming-supervisor, or presentation behavior.
+  locking primitives, the instance-connection registry, global Mastodon
+  identities and connection-scoped representations, and other persistence
+  infrastructure used by both apps. It must not contain HTTP, UI,
+  streaming-supervisor, or presentation behavior.
 - `packages/i18n` is the canonical source of locale catalogs, localization types, catalog validation, and framework-neutral message lookup or formatting used across the
   application. Catalogs are subdivided by owning workspace and feature so consumers can load only their required messages. Namespaces such as `common`, `web`, `bot`, or
   `validation` are illustrative rather than fixed; new namespaces must have clear ownership and all supported locales must preserve the required catalog shape. Next-specific
@@ -140,15 +144,22 @@ Browser
        -> Server Components / Server Actions
        -> Route Handlers (application APIs and Mastodon OAuth callbacks)
        -> PostgreSQL
-       -> Mastodon REST API
+       -> Instance-connection registry -> Mastodon event REST client
        -> drand
        -> OpenAI-compatible model service (only after explicit disclosure and request)
 
 Worker
   -> Masto.js -> Mastodon Streaming API notification WebSocket
   -> PostgreSQL durable tasks and event state
-  -> Mastodon REST API / drand
+  -> Instance-connection registry -> Mastodon event REST client
+  -> Bot publication adapter / drand
 ```
+
+The registry resolves one active connection per normalized origin and exposes
+only the opaque connection ID to product workflows. Whether the connection uses
+hoster-provided configured credentials or encrypted dynamic registration is an
+infrastructure decision. `MASTODON_ORIGIN` is otherwise referenced only by the
+Bot channel and lower-layer connection/transport composition.
 
 The baseline Docker Compose deployment includes at least these services:
 
@@ -171,6 +182,14 @@ Next.js uses the App Router and the default Node.js runtime:
 
 The Next.js request process does not own the persistent Mastodon connection or advance event work in the background. A persistent connection cannot depend on the
 lifecycle of an HTTP request, and background tasks cannot depend on a Server Action, Route Handler, or in-process fire-and-forget work.
+
+Creation and renewal OAuth routes resolve a required opaque
+`instanceConnectionId`. Attempts bind purpose, creation link or event, browser
+nonce, connection, organizer, and target internal IDs. The configured
+connection reads its OAuth client ID and secret from the environment; other
+connections decrypt their dynamically registered client secret only at the
+server boundary. Neither route exposes provisioning kind to the browser or
+infers product behavior by comparing an organizer origin with the Bot origin.
 
 #### Assisted Creation Boundary
 
@@ -329,8 +348,19 @@ private mentions are set to `accept`. Neither `filter` nor catch-up reads may be
 ### Other Mastodon API Access
 
 The persistent connection replaces only periodic polling for Bot mention notifications. After an event closes, favorites, block lists, and target-post reads still
-use paginated Mastodon REST API requests. Publishing posts, OAuth, and token revocation also continue to use their corresponding REST endpoints. A unified Mastodon adapter
-executes these requests with timeouts, rate limiting, retries, and idempotency protection.
+use paginated Mastodon REST API requests. OAuth, credential verification, exact
+target resolution, favorites, blocks, health validation, and revocation all use
+one lower-layer event client resolved by the event's required instance
+connection. The configured origin may use `MASTODON_API_ORIGIN` as a trusted
+server-side transport override; dynamically encountered origins retain guarded
+HTTPS, DNS, redirect, timeout, and response-size enforcement. Masto.js remains
+limited to the Bot notification channel and Bot publication.
+
+The adapter preserves a qualified account `acct`. When Mastodon returns a bare
+local `acct`, it appends the WebFinger `domain` from `/api/v2/instance`, never
+the Bot's host. Cross-instance target resolution uses canonical status URI
+first and exact status URL second. Numeric status matching is accepted only on
+the same bound connection; an unresolved cross-instance target fails closed.
 
 ### Outbound Publication Safety Limits
 
@@ -349,7 +379,8 @@ The counters are stored in PostgreSQL so a Worker restart cannot reset them. If 
 
 ## Persistence and Asynchronous Tasks
 
-PostgreSQL stores event domain data, identity associations, encrypted authorization data, audit information, inbound notifications, processing positions, and recoverable
+PostgreSQL stores event domain data, global identities, connection-scoped
+representations, encrypted authorization data, audit information, inbound notifications, processing positions, and recoverable
 task state. The task table is the source of truth for work and supports at least:
 
 - Stable task IDs, task types, and idempotency keys.
@@ -358,13 +389,27 @@ task state. The task table is the source of truth for work and supports at least
 - Success, retryable failure, and terminal failure states.
 - The minimum necessary error summary and a manual retry entry point.
 
-Assisted creation adds an immutable content-warning snapshot and publication
-instant to the target post and a non-negative assistance-attempt count to the
-creation link. The additive migration gives legacy content warnings an empty
-string and permits a missing publication instant; those legacy rows remain
-manually creatable, while publication-relative model deadline proposals are
-discarded when their source instant is unavailable. Prompts and completions are
-never database fields.
+The pre-publication MVP migration history is one generated fresh baseline.
+Local and staging databases are reset before applying it; there is no legacy
+conversion, backfill, or mixed-schema compatibility path. The baseline includes
+immutable target content-warning/body/publication snapshots and a non-negative
+assistance-attempt count. Prompts and completions are never database fields.
+
+`mastodon_instance_connections` contains one active record per normalized
+origin. The configured record does not duplicate its OAuth client secret in
+PostgreSQL; dynamically registered client credentials are encrypted. Every
+creation link, event authorization, and renewal link carries a non-null
+connection ID.
+
+Global `accounts` and `target_posts` use internal IDs, optional canonical actor
+or status URIs, and non-null stable fallback keys. Their representation tables
+bind an entity to a connection and that instance's Mastodon numeric ID.
+Canonical URI matches take precedence over representation matches. A URI
+learned later attaches to the existing entity without changing its internal ID;
+canonical or representation rebinding fails closed. Candidate observations and
+exclusions reference global account IDs. Frozen draw material uses the
+canonical actor URI when present and otherwise
+`mastodon-account:<origin>:<id>`.
 
 Attempt reservation is one conditional PostgreSQL update against a valid,
 unused, unexpired link and the configured maximum. It occurs immediately before
@@ -386,7 +431,8 @@ periodically to recover from lost transient notifications.
 Time-consuming operations are decomposed into small, idempotent, durable tasks, such as paginated interaction collection, snapshot construction, randomness-source waiting,
 and notification publishing. Tasks resume from saved state rather than depending on process memory, a single timer, or one function invocation completing the entire operation.
 
-Candidate freezing uses one resumable collection pass. The system records the pass start and completion times, persists each completed page and its continuation cursor, and
+Candidate freezing uses one resumable collection pass through the event's
+connection. The system records the pass start and completion times, persists each completed page and its continuation cursor, and
 does not refresh completed pages during that pass. A failed page may be retried idempotently from its saved cursor. Accounts are deduplicated by stable Mastodon identity.
 An account that satisfies the selected interaction requirement at the start of the pass and retains every required interaction until completion must be present in the
 frozen candidate list unless a fixed exclusion applies. The implementation does not promise a specific outcome for eligibility-relevant interactions or block state that
@@ -398,12 +444,21 @@ If the pass cannot complete within its retry policy, the event enters freeze fai
 The Worker advances events based on `run_at` in the task table and does not depend on an external platform Cron:
 
 - Creating an event writes its stable closing task.
-- If the current deadline is at least 24 hours away, creation schedules one authorization-health task for 24 hours before that deadline. If less than 24 hours remains, it relies on authorization validation during freezing.
+- If the current deadline is at least the configured authorization-check lead
+  time away, creation schedules one authorization-health task for that lead
+  time before the deadline. The lead time defaults to 24 hours. If less time
+  remains, it relies on authorization validation during freezing.
 - After an event closes, tasks perform one resumable, paginated collection pass over interactions and block information and build a candidate snapshot from its persisted observations.
 - After freezing the candidate snapshot, the system writes the corresponding snapshot material for every candidate-count outcome.
 - If the candidate count exceeds the requested winner count, the system locks a future drand round and waits for its value. Otherwise, it records that randomness was unnecessary and determines the zero-winner or everyone-wins result directly.
 - Waiting for the randomness source, when required, and sending result notifications run as retryable tasks.
 - Once a result is determined, it cannot be drawn again; publication failure retries only the notification.
+
+Web parses `EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS` as a positive signed
+32-bit integer with a default of `86400` and passes the converted duration into
+the atomic event-creation transaction. Worker executes the persisted task
+schedule and does not read this setting. Changing it does not rewrite existing
+tasks.
 
 Every state transition must be protected by database transactions, version numbers, or conditional updates to prevent concurrent task execution or re-entry inside the
 Worker from freezing candidates, drawing a result, or publishing a post more than once.
@@ -413,26 +468,44 @@ Worker from freezing candidates, drawing a result, or publishing a post more tha
 Application login state and event authorization are separate:
 
 - Ordinary login identifies the organizer and grants access to management pages through a server-side session and secure cookies.
-- Creating an event obtains separate Mastodon authorization bound by the application to that event; it is not shared with the organizer's other events and does not become a browser-held login credential.
+- Creating an event obtains separate Mastodon authorization bound by the application to that event and its required instance connection; it is not shared with the organizer's other events and does not become a browser-held login credential.
 - Next.js performs authentication, authorization checks, and privileged Mastodon calls on the server.
-- After completed drawing or freeze failure, revoke and delete that event authorization.
+- After completed drawing or freeze failure, attempt token revocation through
+  the connection registry and delete the event credential ciphertext
+  transactionally even when revocation is unconfirmed.
 
-The pre-freeze authorization-health task performs one check 24 hours before the deadline when scheduled. An invalid credential causes one localized direct reauthorization
-notification containing an event-bound, one-time link. Successful reauthorization replaces the encrypted credential for that event. Freezing independently validates the
-credential again and follows normal freeze-failure handling if it is invalid. The specific Mastodon request used for the health check and its request-level retry behavior
-are deferred to implementation planning.
+The same identity and authorization rules apply to every organizer origin.
+Canonical actor and status URIs are preferred global identifiers. The approved
+fallback is the exact Mastodon numeric-ID representation on the bound instance
+connection; business code never compares the organizer origin with the Bot
+origin or selects behavior through a nullable registration field. URI or
+representation collision attempts fail closed.
 
-Remote-instance organizers remain deferred. Their future implementation must
-preserve the authorization, token-isolation, and failure-handling boundaries
-defined here; the current classifier routes them to localized unsupported
-feedback before creation.
+The pre-freeze authorization-health task performs one check at the configured
+lead time before the deadline when scheduled. An invalid credential causes one
+localized direct reauthorization notification containing an event-bound,
+one-time link. Successful
+reauthorization verifies the organizer through the bound connection and
+atomically replaces the encrypted credential at most once. Wrong-account,
+expired, replayed, purpose-swapped, browser-swapped, or connection-swapped
+callbacks leave the current credential unchanged. Freezing independently
+validates the credential and exact organizer/target representations again and
+follows normal freeze-failure handling if invalid.
+
+`MASTODON_BLOCKED_ORIGINS` applies when provisioning setup or accepting a
+renewal. Startup fails if it contains the configured Bot origin. Adding a block
+after confirmation does not stop existing-token freeze work, because that work
+must either complete through its bound connection or enter normal freeze
+failure and cleanup.
 
 The browser must not connect directly to PostgreSQL or receive database passwords, privileged Mastodon tokens, OAuth client secrets, session-signing keys, or internal task
 credentials. Public detail data and organizer management data must pass through separate application authorization boundaries.
 
-Event tokens must be encrypted with a separate application key before storage. The key exists only in the runtime environment. Logs, task payloads, and error messages
-must not contain plaintext tokens or complete sensitive OAuth callback parameters. The exact session format, encryption algorithm, key rotation, and revocation flow are left
-to the subsequent technical plan.
+Event tokens and dynamically registered client secrets must be encrypted with a
+separate application key before storage. The key exists only in the runtime
+environment. Logs, task payloads, and error messages must not contain plaintext
+tokens, client secrets, or complete sensitive OAuth callback parameters.
+Durable task payloads carry internal IDs, not credentials.
 
 ## External Dependencies
 
@@ -491,14 +564,15 @@ Random selection follows versioned, deterministic, public rules so that the same
 
 ## Deferred Technical Decisions
 
-- Database schema, fields, indexes, and task payloads.
 - Exact Dockerfile stage implementation, image names and registry, Compose syntax, reverse proxy, and health-check mechanics. The two-image, same-commit, same-version release
   contract defined above is not deferred.
-- Encryption algorithm and key-management approach for one-time tokens.
+- Key rotation and operational recovery for encrypted instance-registration and
+  event-token material.
 - Application session issuance, rotation, invalidation policy, and cookie configuration.
-- Remote organizer home-instance discovery and validation, OAuth application registration or configuration, authoritative target-post mapping, compatibility policy, and related security controls.
-- Worker bootstrapping and internal concurrency implementation, pinned Masto.js version, client adapter, WebSocket health-supervision mechanics, singleton advisory-lock key,
-  and task-claiming SQL implementation. The single long-running Worker process and its ownership boundaries defined above are not deferred.
+- Additional guarded-transport compatibility exceptions, if later Mastodon
+  versions require them. The implemented connection registry,
+  canonical-first identity model, OAuth binding, and authoritative target
+  mapping are not deferred.
 - Specific selection algorithm, candidate ordering rules, and verification page implementation.
 - Provider-native model protocols and project-enforced verification of an
   external service's retention or training policy. The implemented adapter is

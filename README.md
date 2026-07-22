@@ -8,9 +8,11 @@ without manually collecting favorites, boosts, or eligible accounts.
 > Lucky Mastodon is in early development. The repository implements and tests
 > the narrow public/unlisted, favorite-only core path against local service
 > fakes, including optional host-configured AI form suggestions and idempotent
-> confirmation. It has also completed a live staging exercise against Mastodon
-> and verified Quicknet randomness. The broader MVP and live compatibility
-> matrix remain incomplete, so it must not be used for real giveaways yet.
+> confirmation. The same organizer lifecycle is exercised with the organizer on
+> the Bot's instance and another instance. An earlier configured-origin path has
+> also completed a live staging exercise against Mastodon and verified Quicknet
+> randomness. The unified live compatibility gate and broader MVP remain
+> incomplete, so it must not be used for real giveaways yet.
 
 ## How It Is Intended to Work
 
@@ -59,7 +61,8 @@ complete user-visible behavior and required verification are available.
 
 - [x] Start a public, favorite-only giveaway from a supported Bot mention and
       issue an expiring direct creation link.
-- [x] Complete same-instance OAuth and an explicit confirmation form with a
+- [x] Complete connection-bound OAuth for organizers on supported instances and
+      an explicit confirmation form with a
       searchable offset-first timezone selector, favorite-rule selection, and
       optional host-configured AI suggestions that never submit the form.
 - [x] Keep public/unlisted creation idempotent across concurrent confirmation,
@@ -71,16 +74,16 @@ complete user-visible behavior and required verification are available.
 - [x] Report deferred mention paths through reusable localized Bot feedback.
 - [x] Verify the complete path in disposable production containers with local
       Mastodon, model-service, and randomness fakes.
-- [x] Validate the same-instance core path in staging against live Mastodon and
-      the pinned, verified Quicknet chain.
+- [x] Validate the earlier configured-origin core path in staging against live
+      Mastodon and the pinned, verified Quicknet chain.
 
 ### MVP
 
 - [ ] Start event creation from a post that directly mentions the Bot and issue
       a private, expiring creation link.
-- [ ] Verify local and remote-instance organizers through event-scoped Mastodon
-      authorization, warn when it needs renewal, and remove it when the event
-      ends.
+- [ ] Complete live compatibility validation of the unified event-scoped
+      authorization lifecycle across the Bot's instance and another instance,
+      including renewal and credential cleanup.
 - [x] Provide an explicit confirmation flow for title, deadline, winners,
       timezone, and interaction rules, with optional user-requested AI form help.
 - [ ] Support public and unlisted events using favorite, boost, AND, or OR

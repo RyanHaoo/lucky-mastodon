@@ -21,14 +21,15 @@ afterEach(async () => {
 
 describe("unsupported Mastodon mention fixtures", () => {
   it.each([
-    ["private-unsupported", "private", "organizer"],
-    ["direct-unsupported", "direct", "organizer"],
-    ["remote-organizer-unsupported", "public", "organizer@remote.example"],
+    ["configured", "private-unsupported", "private", "organizer"],
+    ["other", "private-unsupported", "private", "organizer@other.example"],
+    ["configured", "direct-unsupported", "direct", "organizer"],
+    ["other", "direct-unsupported", "direct", "organizer@other.example"],
   ] as const)(
-    "provides the expected %s notification shape",
-    (scenario, visibility, organizerAcct) => {
+    "provides the expected %s-origin %s notification shape",
+    (organizerOrigin, scenario, visibility, organizerAcct) => {
       const store = new MastodonScenarioStore();
-      store.reset(scenario);
+      store.reset(scenario, organizerOrigin);
 
       const notification = store.getNotification("https://social.example");
 
@@ -44,66 +45,113 @@ describe("unsupported Mastodon mention fixtures", () => {
       expect(store.snapshot().publications).toEqual([]);
     },
   );
-});
 
-describe("unsupported remote compatibility fixtures", () => {
-  it.each([
-    ["remote-rate-limited", 429],
-    ["remote-outage", 503],
-  ] as const)(
-    "returns deterministic %s metadata failure",
-    async (scenario, status) => {
-      const { baseUrl } = await startFake(scenario);
-      const response = await fetch(
-        `${baseUrl}/.well-known/oauth-authorization-server`,
-      );
-      expect(response.status).toBe(status);
+  it.each(["configured", "other"] as const)(
+    "keeps the approved numeric fallback when the %s-origin actor URI is absent",
+    (organizerOrigin) => {
+      const store = new MastodonScenarioStore();
+      store.reset("actor-uri-missing", organizerOrigin);
+
+      const notification = store.getNotification("https://social.example");
+
+      expect(notification.account.uri).toBeUndefined();
+      expect(notification.account.id).toBeDefined();
+      expect(notification.status.account.id).toBe(notification.account.id);
     },
   );
 
-  it("returns malformed metadata without retaining request data", async () => {
-    const { baseUrl, store } = await startFake("remote-response-malformed");
-    const response = await fetch(
-      `${baseUrl}/.well-known/oauth-authorization-server`,
+  it("restores configured-origin canonical URIs after a fallback observation", () => {
+    const store = new MastodonScenarioStore();
+    store.reset("actor-uri-missing", "configured");
+    store.setScenario("supported-public", "configured");
+
+    const notification = store.getNotification("http://127.0.0.1:4000");
+
+    expect(notification.account.uri).toBe(
+      "https://configured.test/users/organizer",
     );
-    await expect(response.json()).rejects.toThrow();
-    expect(store.snapshot()).toMatchObject({
-      scenario: "remote-response-malformed",
-      publications: [],
-      registrations: 0,
-    });
+    expect(notification.status.uri).toBe(
+      "https://configured.test/users/organizer/statuses/3000",
+    );
   });
+});
 
-  it.each([
-    ["remote-metadata-incompatible", "token_endpoint", undefined],
-    ["remote-pkce-unsupported", "code_challenge_methods_supported", ["plain"]],
-    ["remote-scope-unsupported", "scopes_supported", ["read:accounts"]],
-    [
-      "remote-cross-origin-redirect",
-      "authorization_endpoint",
-      "https://different.example/oauth/authorize",
-    ],
-  ] as const)(
-    "exposes the deterministic %s contract",
-    async (scenario, key, expected) => {
-      const { baseUrl } = await startFake(scenario);
+describe.each(["configured", "other"] as const)(
+  "unsupported compatibility fixtures for the %s origin",
+  (organizerOrigin) => {
+    it.each([
+      ["rate-limited", 429],
+      ["outage", 503],
+    ] as const)(
+      "returns deterministic %s metadata failure",
+      async (scenario, status) => {
+        const { baseUrl, requestHeaders } = await startFake(
+          scenario,
+          organizerOrigin,
+        );
+        const response = await fetch(
+          `${baseUrl}/.well-known/oauth-authorization-server`,
+          { headers: requestHeaders },
+        );
+        expect(response.status).toBe(status);
+      },
+    );
+
+    it("returns malformed metadata without retaining request data", async () => {
+      const { baseUrl, requestHeaders, store } = await startFake(
+        "response-malformed",
+        organizerOrigin,
+      );
       const response = await fetch(
         `${baseUrl}/.well-known/oauth-authorization-server`,
+        { headers: requestHeaders },
       );
-      expect(response.status).toBe(200);
-      const metadata = (await response.json()) as Record<string, unknown>;
-      expect(metadata[key]).toEqual(expected);
-    },
-  );
-});
+      await expect(response.json()).rejects.toThrow();
+      expect(store.snapshot()).toMatchObject({
+        scenario: "response-malformed",
+        organizerOrigin,
+        publications: [],
+        registrations: 0,
+      });
+    });
+
+    it.each([
+      ["metadata-incompatible", "token_endpoint", undefined],
+      ["pkce-unsupported", "code_challenge_methods_supported", ["plain"]],
+      ["scope-unsupported", "scopes_supported", ["read:accounts"]],
+      [
+        "cross-origin-redirect",
+        "authorization_endpoint",
+        "https://different.example/oauth/authorize",
+      ],
+    ] as const)(
+      "exposes the deterministic %s contract",
+      async (scenario, key, expected) => {
+        const { baseUrl, requestHeaders } = await startFake(
+          scenario,
+          organizerOrigin,
+        );
+        const response = await fetch(
+          `${baseUrl}/.well-known/oauth-authorization-server`,
+          { headers: requestHeaders },
+        );
+        expect(response.status).toBe(200);
+        const metadata = (await response.json()) as Record<string, unknown>;
+        expect(metadata[key]).toEqual(expected);
+      },
+    );
+  },
+);
 
 async function startFake(
   scenario: Parameters<MastodonScenarioStore["reset"]>[0],
+  organizerOrigin: Parameters<MastodonScenarioStore["reset"]>[1],
 ) {
-  const store = new MastodonScenarioStore();
-  store.reset(scenario);
+  const otherMastodonOrigin = "https://other.example";
+  const store = new MastodonScenarioStore(otherMastodonOrigin);
+  store.reset(scenario, organizerOrigin);
   const app = createExternalFakeApp({
-    routers: [createMastodonRouter(store)],
+    routers: [createMastodonRouter(store, { otherMastodonOrigin })],
   });
   const server = createExternalFakeServer({ app });
   await new Promise<void>((resolve, reject) => {
@@ -115,5 +163,13 @@ async function startFake(
   });
   servers.add(server);
   const address = server.address() as AddressInfo;
-  return { baseUrl: `http://127.0.0.1:${address.port}`, server, store };
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    requestHeaders:
+      organizerOrigin === "other"
+        ? { "x-lucky-mastodon-test-origin": otherMastodonOrigin }
+        : undefined,
+    server,
+    store,
+  };
 }

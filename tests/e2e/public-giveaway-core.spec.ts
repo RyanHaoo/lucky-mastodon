@@ -1,19 +1,24 @@
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { expect, type Page, test } from "@playwright/test";
 import { Pool } from "pg";
+import rootPackage from "../../package.json" with { type: "json" };
 import {
   type CreationMastodonScenarioName,
   createLocalTestClient,
+  type MastodonOrganizerOrigin,
 } from "../compose/local-test-client";
 import { captureE2eScreenshot } from "./support/screenshots";
 
 const messages = getWebMessages("zh-CN").PublicGiveaway;
 const databaseUrl = requiredEnvironment("PLAYWRIGHT_DATABASE_URL");
 const externalFakeOrigin = requiredEnvironment("EXTERNAL_FAKE_ORIGIN");
-const remoteMastodonOrigin = requiredEnvironment(
-  "PLAYWRIGHT_REMOTE_MASTODON_ORIGIN",
+const otherMastodonOrigin = requiredEnvironment(
+  "PLAYWRIGHT_OTHER_MASTODON_ORIGIN",
 );
 const webOrigin = requiredEnvironment("PLAYWRIGHT_BASE_URL");
+const configuredMastodonDomain = "configured.test";
+const otherMastodonDomain = new URL(otherMastodonOrigin).hostname;
+const expectedDrawRuleVersion = `${rootPackage.version}/canonical-actor-v2`;
 const localTestClient = createLocalTestClient({
   externalFakeOrigin,
   expectedWebOrigin: webOrigin,
@@ -235,13 +240,13 @@ test("completes the public manual path with timezone and retry recovery", async 
   const candidateOrder = await loadCandidateOrder(event.eventId);
   const winners = await loadWinners(event.eventId);
   expect(candidateOrder).toEqual([
-    "participant_one",
-    "participant_three",
-    "participant_four",
+    `participant_one@${configuredMastodonDomain}`,
+    `participant_three@${configuredMastodonDomain}`,
+    `participant_four@${configuredMastodonDomain}`,
   ]);
   expect(result).toMatchObject({
     outcome: "selected_winners",
-    drawRuleVersion: "0.1.0/canonical-actor-v2",
+    drawRuleVersion: expectedDrawRuleVersion,
     randomnessRound: "1234567",
   });
   expect(result.randomnessValue).toBe(
@@ -505,7 +510,7 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await concurrentPage.close();
 });
 
-test("authorizes only the bound remote actor, browser, state, and status", async ({
+test("authorizes only the bound actor, browser, state, and status", async ({
   browser,
   context,
   page,
@@ -514,29 +519,32 @@ test("authorizes only the bound remote actor, browser, state, and status", async
   await resetCoreDatabase();
   await context.clearCookies();
   const mismatched = await localTestClient.prepareCreationFlow({
-    mastodonScenario: "remote-oauth-author-mismatch",
+    organizerOrigin: "other",
+    mastodonScenario: "oauth-author-mismatch",
     model: { scenario: "complete" },
   });
   await page.goto(mismatched.creationUrl);
-  await page.goto(await startRemoteAuthorization(page));
+  await page.goto(await startAuthorization(page, "other"));
   await expect(page).toHaveURL(/oauthError=oauth_exchange_failed/);
   await expectNoPersistedEvent();
 
   await resetCoreDatabase();
   await context.clearCookies();
   const denied = await localTestClient.prepareCreationFlow({
-    mastodonScenario: "remote-oauth-denied",
+    organizerOrigin: "other",
+    mastodonScenario: "oauth-denied",
     model: { scenario: "complete" },
   });
   await page.goto(denied.creationUrl);
-  await page.goto(await startRemoteAuthorization(page));
+  await page.goto(await startAuthorization(page, "other"));
   await expect(page).toHaveURL(/oauthError=oauth_denied/);
   await expectNoPersistedEvent();
 
   await resetCoreDatabase();
   await context.clearCookies();
   const supported = await localTestClient.prepareCreationFlow({
-    mastodonScenario: "remote-supported",
+    organizerOrigin: "other",
+    mastodonScenario: "supported-public",
     model: { scenario: "complete" },
   });
   const otherContext = await browser.newContext();
@@ -546,8 +554,8 @@ test("authorizes only the bound remote actor, browser, state, and status", async
     otherPage.goto(supported.creationUrl),
   ]);
   const callbacks = await Promise.all([
-    startRemoteAuthorization(page),
-    startRemoteAuthorization(otherPage),
+    startAuthorization(page, "other"),
+    startAuthorization(otherPage, "other"),
   ]);
 
   await Promise.all([
@@ -557,21 +565,22 @@ test("authorizes only the bound remote actor, browser, state, and status", async
   await expect(page).toHaveURL(/oauthError=browser_binding_mismatch/);
   await expect(otherPage).toHaveURL(/oauthError=browser_binding_mismatch/);
   await expectNoPersistedEvent();
-  await captureE2eScreenshot(page, testInfo, "remote-swapped-callback-refused");
+  await captureE2eScreenshot(page, testInfo, "swapped-callback-refused");
   await otherContext.close();
 });
 
-test("stops unsafe, incompatible, and malformed remote setup with direct guidance", async () => {
+test("stops unsafe, incompatible, and malformed instance setup with direct guidance", async () => {
   test.setTimeout(120_000);
   for (const scenario of [
-    "remote-cross-origin-redirect",
-    "remote-metadata-incompatible",
-    "remote-pkce-unsupported",
-    "remote-scope-unsupported",
-    "remote-response-malformed",
+    "cross-origin-redirect",
+    "metadata-incompatible",
+    "pkce-unsupported",
+    "scope-unsupported",
+    "response-malformed",
   ] as const) {
     await resetCoreDatabase();
     await localTestClient.prepareUnsupportedFlow({
+      organizerOrigin: "other",
       mastodonScenario: scenario,
     });
     await expectNoPersistedEvent();
@@ -585,236 +594,343 @@ test("stops unsafe, incompatible, and malformed remote setup with direct guidanc
   }
 });
 
-test("runs a remote giveaway through authoritative freeze and credential cleanup", async ({
-  context,
-  page,
-}, testInfo) => {
-  test.setTimeout(120_000);
-  await resetCoreDatabase();
-  await context.clearCookies();
-  await openAuthorizedCreationPage(page, "remote-supported", testInfo);
-  const title = `Remote lifecycle ${Date.now()}`;
-  await fillManualDraft(page, {
-    title,
-    deadline: formatLocalDateTime(
-      new Date(Date.now() + 20 * 60_000),
-      "Asia/Shanghai",
-    ),
-    winnerCount: "1",
-  });
-  await page
-    .getByRole("button", { name: messages.confirmation.submit })
-    .click();
-  await expect(page.getByRole("status")).toContainText(
-    messages.confirmation.success.created,
-  );
+for (const organizerOrigin of ["configured", "other"] as const) {
+  test(`uses numeric identity fallback and later attaches the ${organizerOrigin}-origin actor URI`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await resetCoreDatabase();
+    await context.clearCookies();
+    await openAuthorizedCreationPage(
+      page,
+      "actor-uri-missing",
+      testInfo,
+      organizerOrigin,
+    );
 
-  const event = await loadEventByTitle(title);
-  await advanceDeadlineAndCloseTask(event.eventId);
-  await expect
-    .poll(async () => (await loadEventByTitle(title)).state, {
-      timeout: 60_000,
-    })
-    .toBe("result_published");
-  await expect
-    .poll(
-      async () => {
-        const result = await pool.query<{
-          credential_state: string;
-          encrypted_credential: string | null;
-          revocation_outcome_code: string | null;
-        }>(
-          `SELECT credential_state, encrypted_credential, revocation_outcome_code
-             FROM event_authorizations
-            WHERE event_id = $1`,
-          [event.eventId],
-        );
-        return result.rows[0];
-      },
-      { timeout: 30_000 },
-    )
-    .toEqual({
-      credential_state: "deleted",
-      encrypted_credential: null,
-      revocation_outcome_code: "remote_revoked",
+    const fallbackAccount = await pool.query<{
+      account_id: string;
+      canonical_actor_uri: string | null;
+      fallback_identity_key: string;
+      acct: string;
+    }>(
+      `SELECT account_id, canonical_actor_uri, fallback_identity_key, acct
+         FROM accounts
+        WHERE acct LIKE 'organizer%'
+        ORDER BY created_at DESC
+        LIMIT 1`,
+    );
+    expect(fallbackAccount.rows[0]).toMatchObject({
+      canonical_actor_uri: null,
+      fallback_identity_key: expect.stringMatching(/^mastodon-account:/u),
+      acct: expect.stringMatching(/^organizer@[^@]+$/u),
     });
 
-  const result = await loadPublishedResult(event.eventId);
-  expect(result.drawRuleVersion).toBe("0.1.0/canonical-actor-v2");
-  expect(await loadCandidateOrder(event.eventId)).toEqual([
-    "participant_one",
-    "participant_two",
-  ]);
-  const mastodonState = await readMastodonState();
-  expect(mastodonState.revocations).toBe(1);
-  expect(
-    mastodonState.publications.some((publication) =>
-      publication.idempotencyKey?.includes(":result_notification:"),
-    ),
-  ).toBe(true);
-});
+    await localTestClient.configureMastodon({
+      scenario: "supported-public",
+      organizerOrigin,
+      preserveState: true,
+    });
+    const title = `${organizerOrigin}-origin URI attachment ${Date.now()}`;
+    await fillManualDraft(page, {
+      title,
+      deadline: formatLocalDateTime(
+        new Date(Date.now() + 20 * 60_000),
+        "Asia/Shanghai",
+      ),
+    });
+    await page
+      .getByRole("button", { name: messages.confirmation.submit })
+      .click();
+    await expect(page.getByRole("status")).toContainText(
+      messages.confirmation.success.created,
+    );
 
-test("fails freeze safely and deletes an invalid remote credential", async ({
-  context,
-  page,
-}, testInfo) => {
-  test.setTimeout(120_000);
-  await resetCoreDatabase();
-  await context.clearCookies();
-  await openAuthorizedCreationPage(page, "remote-supported", testInfo);
-  const title = `Remote freeze failure ${Date.now()}`;
-  await fillManualDraft(page, {
-    title,
-    deadline: formatLocalDateTime(
-      new Date(Date.now() + 20 * 60_000),
-      "Asia/Shanghai",
-    ),
+    const attachedAccount = await pool.query<{
+      account_id: string;
+      canonical_actor_uri: string | null;
+    }>(
+      `SELECT account_id, canonical_actor_uri
+         FROM accounts
+        WHERE account_id = $1`,
+      [fallbackAccount.rows[0]?.account_id],
+    );
+    expect(attachedAccount.rows[0]?.account_id).toBe(
+      fallbackAccount.rows[0]?.account_id,
+    );
+    expect(attachedAccount.rows[0]?.canonical_actor_uri).toMatch(
+      /^https?:\/\//u,
+    );
   });
-  await page
-    .getByRole("button", { name: messages.confirmation.submit })
-    .click();
-  await expect(page.getByRole("status")).toContainText(
-    messages.confirmation.success.created,
-  );
-  const event = await loadEventByTitle(title);
-  await localTestClient.configureMastodon("remote-authorization-invalid", {
-    preserveState: true,
-  });
-  await advanceDeadlineAndCloseTask(event.eventId);
+}
 
-  await expect
-    .poll(async () => (await loadEventByTitle(title)).state, {
-      timeout: 60_000,
-    })
-    .toBe("failed");
-  await expect
-    .poll(
-      async () => {
-        const result = await pool.query<{
-          credential_state: string;
-          encrypted_credential: string | null;
-        }>(
-          `SELECT credential_state, encrypted_credential
+for (const organizerOrigin of ["configured", "other"] as const) {
+  test(`runs a ${organizerOrigin}-origin giveaway through authoritative freeze and credential cleanup`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await resetCoreDatabase();
+    await context.clearCookies();
+    await openAuthorizedCreationPage(
+      page,
+      "candidate-requires-randomness",
+      testInfo,
+      organizerOrigin,
+    );
+    const title = `${organizerOrigin}-origin lifecycle ${Date.now()}`;
+    await fillManualDraft(page, {
+      title,
+      deadline: formatLocalDateTime(
+        new Date(Date.now() + 20 * 60_000),
+        "Asia/Shanghai",
+      ),
+      winnerCount: "1",
+    });
+    await page
+      .getByRole("button", { name: messages.confirmation.submit })
+      .click();
+    await expect(page.getByRole("status")).toContainText(
+      messages.confirmation.success.created,
+    );
+
+    const event = await loadEventByTitle(title);
+    await advanceDeadlineAndCloseTask(event.eventId);
+    await expect
+      .poll(async () => (await loadEventByTitle(title)).state, {
+        timeout: 60_000,
+      })
+      .toBe("result_published");
+    await expect
+      .poll(
+        async () => {
+          const result = await pool.query<{
+            credential_state: string;
+            encrypted_credential: string | null;
+            revocation_outcome_code: string | null;
+          }>(
+            `SELECT credential_state, encrypted_credential, revocation_outcome_code
              FROM event_authorizations
             WHERE event_id = $1`,
+            [event.eventId],
+          );
+          return result.rows[0];
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual({
+        credential_state: "deleted",
+        encrypted_credential: null,
+        revocation_outcome_code: "instance_revoked",
+      });
+
+    const result = await loadPublishedResult(event.eventId);
+    expect(result.drawRuleVersion).toBe(expectedDrawRuleVersion);
+    const accountDomain =
+      organizerOrigin === "other"
+        ? otherMastodonDomain
+        : configuredMastodonDomain;
+    expect((await loadCandidateOrder(event.eventId)).sort()).toEqual(
+      [
+        `participant_one@${accountDomain}`,
+        `participant_three@${accountDomain}`,
+        `participant_four@${accountDomain}`,
+      ].sort(),
+    );
+    const mastodonState = await readMastodonState();
+    expect(mastodonState.revocations).toBe(1);
+    expect(
+      mastodonState.publications.some((publication) =>
+        publication.idempotencyKey?.includes(":result_notification:"),
+      ),
+    ).toBe(true);
+  });
+}
+
+for (const organizerOrigin of ["configured", "other"] as const) {
+  test(`fails ${organizerOrigin}-origin freeze safely and deletes an invalid event credential`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await resetCoreDatabase();
+    await context.clearCookies();
+    await openAuthorizedCreationPage(
+      page,
+      "supported-public",
+      testInfo,
+      organizerOrigin,
+    );
+    const title = `${organizerOrigin}-origin freeze failure ${Date.now()}`;
+    await fillManualDraft(page, {
+      title,
+      deadline: formatLocalDateTime(
+        new Date(Date.now() + 20 * 60_000),
+        "Asia/Shanghai",
+      ),
+    });
+    await page
+      .getByRole("button", { name: messages.confirmation.submit })
+      .click();
+    await expect(page.getByRole("status")).toContainText(
+      messages.confirmation.success.created,
+    );
+    const event = await loadEventByTitle(title);
+    await localTestClient.configureMastodon({
+      scenario: "authorization-invalid",
+      organizerOrigin,
+      preserveState: true,
+    });
+    await advanceDeadlineAndCloseTask(event.eventId);
+
+    await expect
+      .poll(async () => (await loadEventByTitle(title)).state, {
+        timeout: 60_000,
+      })
+      .toBe("failed");
+    await expect
+      .poll(
+        async () => {
+          const result = await pool.query<{
+            credential_state: string;
+            encrypted_credential: string | null;
+          }>(
+            `SELECT credential_state, encrypted_credential
+             FROM event_authorizations
+            WHERE event_id = $1`,
+            [event.eventId],
+          );
+          return result.rows[0];
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual({ credential_state: "deleted", encrypted_credential: null });
+    expect((await readMastodonState()).revocations).toBe(0);
+  });
+}
+
+for (const organizerOrigin of ["configured", "other"] as const) {
+  test(`renews an invalid ${organizerOrigin}-origin event authorization once before freeze`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await resetCoreDatabase();
+    await context.clearCookies();
+    await openAuthorizedCreationPage(
+      page,
+      "supported-public",
+      testInfo,
+      organizerOrigin,
+    );
+    const title = `${organizerOrigin}-origin renewal ${Date.now()}`;
+    await fillManualDraft(page, {
+      title,
+      deadline: formatLocalDateTime(
+        new Date(Date.now() + 25 * 60 * 60_000),
+        "Asia/Shanghai",
+      ),
+      winnerCount: "1",
+    });
+    await page
+      .getByRole("button", { name: messages.confirmation.submit })
+      .click();
+    await expect(page.getByRole("status")).toContainText(
+      messages.confirmation.success.created,
+    );
+    const event = await loadEventByTitle(title);
+    await expect
+      .poll(async () => {
+        const result = await pool.query<{
+          latest_event_publication_id: string | null;
+        }>(
+          `SELECT latest_event_publication_id FROM public_giveaways WHERE event_id = $1`,
           [event.eventId],
         );
-        return result.rows[0];
-      },
-      { timeout: 30_000 },
-    )
-    .toEqual({ credential_state: "deleted", encrypted_credential: null });
-  expect((await readMastodonState()).revocations).toBe(0);
-});
+        return result.rows[0]?.latest_event_publication_id ?? null;
+      })
+      .not.toBeNull();
 
-test("renews an invalid remote event authorization once before freeze", async ({
-  context,
-  page,
-}, testInfo) => {
-  test.setTimeout(120_000);
-  await resetCoreDatabase();
-  await context.clearCookies();
-  await openAuthorizedCreationPage(page, "remote-supported", testInfo);
-  const title = `Remote renewal ${Date.now()}`;
-  await fillManualDraft(page, {
-    title,
-    deadline: formatLocalDateTime(
-      new Date(Date.now() + 25 * 60 * 60_000),
-      "Asia/Shanghai",
-    ),
-    winnerCount: "1",
-  });
-  await page
-    .getByRole("button", { name: messages.confirmation.submit })
-    .click();
-  await expect(page.getByRole("status")).toContainText(
-    messages.confirmation.success.created,
-  );
-  const event = await loadEventByTitle(title);
-  await expect
-    .poll(async () => {
-      const result = await pool.query<{
-        latest_event_publication_id: string | null;
-      }>(
-        `SELECT latest_event_publication_id FROM public_giveaways WHERE event_id = $1`,
-        [event.eventId],
-      );
-      return result.rows[0]?.latest_event_publication_id ?? null;
-    })
-    .not.toBeNull();
+    await localTestClient.configureMastodon({
+      scenario: "authorization-invalid",
+      organizerOrigin,
+      preserveState: true,
+    });
+    await advancePendingTask(event.eventId, "check_event_authorization");
+    await expect
+      .poll(
+        async () => {
+          const publication = (await readMastodonState()).publications.find(
+            (candidate) =>
+              candidate.idempotencyKey?.startsWith("authorization_renewal:"),
+          );
+          return publication?.status.match(/https?:\/\/[^\s<>"']+/u)?.[0];
+        },
+        { timeout: 30_000 },
+      )
+      .toMatch(/^http/);
+    const renewalPublication = (await readMastodonState()).publications.find(
+      (candidate) =>
+        candidate.idempotencyKey?.startsWith("authorization_renewal:"),
+    );
+    const renewalUrl = renewalPublication?.status.match(
+      /https?:\/\/[^\s<>"']+/u,
+    )?.[0];
+    if (!renewalUrl) throw new Error("Renewal URL was not published.");
 
-  await localTestClient.configureMastodon("remote-authorization-invalid", {
-    preserveState: true,
-  });
-  await advancePendingTask(event.eventId, "check_event_authorization");
-  await expect
-    .poll(
-      async () => {
-        const publication = (await readMastodonState()).publications.find(
-          (candidate) =>
-            candidate.idempotencyKey?.startsWith("authorization_renewal:"),
-        );
-        return publication?.status.match(/https?:\/\/[^\s<>"']+/u)?.[0];
-      },
-      { timeout: 30_000 },
-    )
-    .toMatch(/^http/);
-  const renewalPublication = (await readMastodonState()).publications.find(
-    (candidate) =>
-      candidate.idempotencyKey?.startsWith("authorization_renewal:"),
-  );
-  const renewalUrl = renewalPublication?.status.match(
-    /https?:\/\/[^\s<>"']+/u,
-  )?.[0];
-  if (!renewalUrl) throw new Error("Renewal URL was not published.");
-
-  await page.goto(renewalUrl);
-  await expect(
-    page.getByRole("heading", { name: messages.renewal.title }),
-  ).toBeVisible();
-  await localTestClient.configureMastodon("remote-supported", {
-    preserveState: true,
-  });
-  const renewalHref = await page
-    .getByRole("link", { name: messages.renewal.cta })
-    .getAttribute("href");
-  if (!renewalHref) throw new Error("Renewal OAuth link is missing.");
-  const startResponse = await page.request.get(
-    new URL(renewalHref, webOrigin).toString(),
-    { maxRedirects: 0 },
-  );
-  const authorizationUrl = startResponse.headers().location;
-  if (!authorizationUrl) throw new Error("Renewal authorization is missing.");
-  const authorizationResponse =
-    await fetchMappedRemoteRequest(authorizationUrl);
-  const callback = authorizationResponse.headers.get("location");
-  if (!callback) throw new Error("Renewal callback is missing.");
-  await page.goto(callback);
-  await expect(
-    page.getByRole("heading", { name: messages.renewal.successTitle }),
-  ).toBeVisible();
-  const replaced = await pool.query<{
-    used_at: Date | null;
-    replaced_at: Date | null;
-  }>(
-    `SELECT authorization_renewal_links.used_at, event_authorizations.replaced_at
+    await page.goto(renewalUrl);
+    await expect(
+      page.getByRole("heading", { name: messages.renewal.title }),
+    ).toBeVisible();
+    await localTestClient.configureMastodon({
+      scenario: "supported-public",
+      organizerOrigin,
+      preserveState: true,
+    });
+    const renewalHref = await page
+      .getByRole("link", { name: messages.renewal.cta })
+      .getAttribute("href");
+    if (!renewalHref) throw new Error("Renewal OAuth link is missing.");
+    const startResponse = await page.request.get(
+      new URL(renewalHref, webOrigin).toString(),
+      { maxRedirects: 0 },
+    );
+    const authorizationUrl = startResponse.headers().location;
+    if (!authorizationUrl) throw new Error("Renewal authorization is missing.");
+    const authorizationResponse = await fetchMappedAuthorizationRequest(
+      authorizationUrl,
+      organizerOrigin,
+    );
+    const callback = authorizationResponse.headers.get("location");
+    if (!callback) throw new Error("Renewal callback is missing.");
+    await page.goto(callback);
+    await expect(
+      page.getByRole("heading", { name: messages.renewal.successTitle }),
+    ).toBeVisible();
+    const replaced = await pool.query<{
+      used_at: Date | null;
+      replaced_at: Date | null;
+    }>(
+      `SELECT authorization_renewal_links.used_at, event_authorizations.replaced_at
        FROM authorization_renewal_links
        JOIN event_authorizations USING (event_id)
       WHERE authorization_renewal_links.event_id = $1`,
-    [event.eventId],
-  );
-  expect(replaced.rows[0]?.used_at).toBeInstanceOf(Date);
-  expect(replaced.rows[0]?.replaced_at).toBeInstanceOf(Date);
+      [event.eventId],
+    );
+    expect(replaced.rows[0]?.used_at).toBeInstanceOf(Date);
+    expect(replaced.rows[0]?.replaced_at).toBeInstanceOf(Date);
 
-  await page.goto(callback);
-  await expect(page).toHaveURL(/oauthError=invalid_state/);
-  await advanceDeadlineAndCloseTask(event.eventId);
-  await expect
-    .poll(async () => (await loadEventByTitle(title)).state, {
-      timeout: 60_000,
-    })
-    .toBe("result_published");
-});
+    await page.goto(callback);
+    await expect(page).toHaveURL(/oauthError=invalid_state/);
+    await advanceDeadlineAndCloseTask(event.eventId);
+    await expect
+      .poll(async () => (await loadEventByTitle(title)).state, {
+        timeout: 60_000,
+      })
+      .toBe("result_published");
+  });
+}
 
 function dataValue(page: Page, label: string) {
   return page
@@ -826,8 +942,10 @@ async function openAuthorizedCreationPage(
   page: Page,
   scenario: CreationMastodonScenarioName,
   testInfo: Parameters<typeof captureE2eScreenshot>[1],
+  organizerOrigin: MastodonOrganizerOrigin = "configured",
 ): Promise<string> {
   const { creationUrl } = await localTestClient.prepareCreationFlow({
+    organizerOrigin,
     mastodonScenario: scenario,
     model: { scenario: "complete" },
   });
@@ -837,11 +955,7 @@ async function openAuthorizedCreationPage(
     page.getByRole("heading", { name: messages.authorization.title }),
   ).toBeVisible();
   await captureE2eScreenshot(page, testInfo, "authorization-page");
-  if (scenario.startsWith("remote-")) {
-    await page.goto(await startRemoteAuthorization(page));
-  } else {
-    await page.getByRole("link", { name: messages.authorization.cta }).click();
-  }
+  await page.goto(await startAuthorization(page, organizerOrigin));
   await expect(
     page.getByRole("heading", { name: messages.confirmation.title }),
   ).toBeVisible();
@@ -849,11 +963,14 @@ async function openAuthorizedCreationPage(
   return creationUrl;
 }
 
-async function startRemoteAuthorization(page: Page): Promise<string> {
+async function startAuthorization(
+  page: Page,
+  organizerOrigin: MastodonOrganizerOrigin,
+): Promise<string> {
   const href = await page
     .getByRole("link", { name: messages.authorization.cta })
     .getAttribute("href");
-  if (!href) throw new Error("Remote authorization start link is missing.");
+  if (!href) throw new Error("Authorization start link is missing.");
   const startResponse = await page.request.get(
     new URL(href, webOrigin).toString(),
     {
@@ -862,26 +979,35 @@ async function startRemoteAuthorization(page: Page): Promise<string> {
   );
   expect(startResponse.status()).toBe(307);
   const authorizationUrl = startResponse.headers().location;
-  if (!authorizationUrl)
-    throw new Error("Remote authorization redirect is missing.");
-  expect(new URL(authorizationUrl).origin).toBe(remoteMastodonOrigin);
-  const authorizationResponse =
-    await fetchMappedRemoteRequest(authorizationUrl);
+  if (!authorizationUrl) throw new Error("Authorization redirect is missing.");
+  const expectedOrigin =
+    organizerOrigin === "other" ? otherMastodonOrigin : externalFakeOrigin;
+  expect(new URL(authorizationUrl).origin).toBe(expectedOrigin);
+  const authorizationResponse = await fetchMappedAuthorizationRequest(
+    authorizationUrl,
+    organizerOrigin,
+  );
   expect(authorizationResponse.status).toBe(302);
   const callback = authorizationResponse.headers.get("location");
-  if (!callback) throw new Error("Remote OAuth callback is missing.");
+  if (!callback) throw new Error("OAuth callback is missing.");
   return callback;
 }
 
-async function fetchMappedRemoteRequest(remoteUrl: string): Promise<Response> {
-  const source = new URL(remoteUrl);
+async function fetchMappedAuthorizationRequest(
+  authorizationUrl: string,
+  organizerOrigin: MastodonOrganizerOrigin,
+): Promise<Response> {
+  const source = new URL(authorizationUrl);
   const mapped = new URL(
     `${source.pathname}${source.search}`,
     externalFakeOrigin,
   );
   return fetch(mapped, {
     redirect: "manual",
-    headers: { "x-lucky-mastodon-test-origin": remoteMastodonOrigin },
+    headers:
+      organizerOrigin === "other"
+        ? { "x-lucky-mastodon-test-origin": otherMastodonOrigin }
+        : undefined,
   });
 }
 
@@ -954,11 +1080,14 @@ async function resetCoreDatabase(): Promise<void> {
       SELECT string_agg(format('%I.%I', schemaname, tablename), ', ')
         INTO table_list
         FROM pg_tables
-       WHERE schemaname = 'public';
+       WHERE schemaname = 'public'
+         AND tablename <> 'mastodon_instance_connections';
       IF table_list IS NOT NULL THEN
         EXECUTE 'TRUNCATE TABLE ' || table_list || ' RESTART IDENTITY CASCADE';
       END IF;
-    END $$;`);
+    END $$;
+    DELETE FROM mastodon_instance_connections
+      WHERE credential_source = 'dynamic';`);
 }
 
 async function loadAssistanceAttemptCount(): Promise<number> {

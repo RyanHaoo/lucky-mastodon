@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   pendingGrants: { kind: "pending-grants" },
   repository: {
     kind: "repository",
+    bindResolvedInstanceRepresentations: vi.fn(),
     findMastodonInstanceConnection: vi.fn(),
   },
 }));
@@ -59,16 +60,25 @@ describe("public giveaway web runtime", () => {
     Object.assign(process.env, environment);
     delete process.env.MASTODON_API_ORIGIN;
     delete process.env.MASTODON_BLOCKED_ORIGINS;
+    delete process.env.EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS;
     delete (globalThis as Record<string, unknown>).luckyMastodonWebRuntime;
     delete (globalThis as Record<string, unknown>).luckyMastodonReadRuntime;
     mocks.openDatabase.mockReturnValue(mocks.connection);
     mocks.oauthFactory.mockReturnValue(mocks.oauthClient);
     mocks.remoteOauthFactory.mockReturnValue(mocks.remoteOauthClient);
     mocks.repository.findMastodonInstanceConnection.mockReset();
+    mocks.repository.bindResolvedInstanceRepresentations.mockReset();
+    mocks.repository.bindResolvedInstanceRepresentations.mockResolvedValue({
+      kind: "resolved",
+    });
     mocks.remoteOauthClient.resolveStatus.mockReset();
     mocks.remoteOauthClient.resolveStatus.mockResolvedValue({
       sourceMastodonAccountId: "home-account-1",
       sourceMastodonStatusId: "home-status-1",
+      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      acct: "organizer@remote.example",
+      url: "https://remote.example/@organizer",
     });
     mocks.remoteOauthClient.revoke.mockReset();
   });
@@ -79,6 +89,7 @@ describe("public giveaway web runtime", () => {
       ...Object.keys(modelEnvironment),
       "LLM_MAX_REQUESTS_PER_CREATION_LINK",
       "LLM_REQUEST_TIMEOUT_MS",
+      "EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS",
       "MASTODON_API_ORIGIN",
       "MASTODON_BLOCKED_ORIGINS",
     ]) {
@@ -95,6 +106,7 @@ describe("public giveaway web runtime", () => {
     expect(getPublicGiveawayWebRuntime()).toBe(runtime);
     expect(runtime).toMatchObject({
       appOrigin: "https://app.example",
+      authorizationCheckLeadTimeMs: 24 * 60 * 60 * 1_000,
       mastodonOrigin: "https://social.example",
       credentialEncryptionKey: "encryption-key",
       repository: mocks.repository,
@@ -198,6 +210,23 @@ describe("public giveaway web runtime", () => {
         visibility: "public",
       },
     );
+    expect(
+      mocks.repository.bindResolvedInstanceRepresentations,
+    ).toHaveBeenCalledWith({
+      instanceConnectionId: "connection-1",
+      account: {
+        accountId: "account-1",
+        mastodonAccountId: "home-account-1",
+        canonicalActorUri: "https://remote.example/users/organizer",
+        acct: "organizer@remote.example",
+        url: "https://remote.example/@organizer",
+      },
+      targetPost: {
+        targetPostId: "post-1",
+        mastodonStatusId: "home-status-1",
+        canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      },
+    });
     expect(mocks.remoteOauthClient.revoke).toHaveBeenCalledWith("remote-token");
   });
 
@@ -261,6 +290,29 @@ describe("public giveaway web runtime", () => {
 
     expect(() => getPublicGiveawayReadRuntime()).toThrow(
       "DATABASE_URL is required",
+    );
+    expect(mocks.openDatabase).not.toHaveBeenCalled();
+  });
+
+  it("loads a custom authorization-check lead time", async () => {
+    process.env.EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS = "3600";
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    expect(getPublicGiveawayWebRuntime().authorizationCheckLeadTimeMs).toBe(
+      60 * 60 * 1_000,
+    );
+  });
+
+  it("rejects an invalid authorization-check lead time before opening PostgreSQL", async () => {
+    process.env.EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS = "0";
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    expect(() => getPublicGiveawayWebRuntime()).toThrow(
+      "EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS must be a positive signed 32-bit integer.",
     );
     expect(mocks.openDatabase).not.toHaveBeenCalled();
   });

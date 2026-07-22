@@ -6,12 +6,19 @@ import {
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
 } from "@lucky-mastodon/db";
+import {
+  isMastodonInstanceResultCode,
+  MASTODON_INSTANCE_RESULT_CODES,
+  type MastodonInstanceResultCode,
+} from "@lucky-mastodon/domain";
 import { defaultLocale } from "@lucky-mastodon/i18n";
 import {
   assertMastodonInstanceOriginAllowed,
   createMastodonInstanceClient,
   createSystemTestRemoteMastodonFetch,
   parseBlockedMastodonOrigins,
+  REMOTE_MASTODON_ERROR_CODES,
+  REMOTE_MASTODON_ORIGIN_ERROR_CODES,
   REMOTE_MASTODON_REQUIRED_SCOPES,
 } from "@lucky-mastodon/mastodon";
 import express from "express";
@@ -153,7 +160,11 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         registrationVersion,
       });
 
-    const prepareSourceConnection = async ({ origin }: { origin: string }) => {
+    const provisionSourceConnection = async ({
+      origin,
+    }: {
+      origin: string;
+    }) => {
       if (origin === config.mastodonOrigin) {
         return {
           instanceConnectionId: configuredConnection.instanceConnectionId,
@@ -209,6 +220,13 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       return {
         instanceConnectionId: connection.instanceConnectionId,
       };
+    };
+    const prepareSourceConnection = async (input: { origin: string }) => {
+      try {
+        return await provisionSourceConnection(input);
+      } catch (error) {
+        throw normalizeInstanceConnectionError(error);
+      }
     };
 
     const resolveEventConnection = async (instanceConnectionId: string) => {
@@ -399,7 +417,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
               typeof error === "object" &&
               error !== null &&
               "code" in error &&
-              error.code === "remote_denied"
+              error.code === REMOTE_MASTODON_ERROR_CODES.denied
             ) {
               return "invalid";
             }
@@ -547,6 +565,83 @@ async function start(): Promise<void> {
     return;
   }
   await main(command.useSystemTestRandomness);
+}
+
+const guardedInstanceCodeMap: Readonly<
+  Record<string, MastodonInstanceResultCode>
+> = Object.freeze({
+  [REMOTE_MASTODON_ORIGIN_ERROR_CODES.blocked]:
+    MASTODON_INSTANCE_RESULT_CODES.originBlocked,
+  [REMOTE_MASTODON_ORIGIN_ERROR_CODES.invalid]:
+    MASTODON_INSTANCE_RESULT_CODES.originInvalid,
+  [REMOTE_MASTODON_ORIGIN_ERROR_CODES.unsafe]:
+    MASTODON_INSTANCE_RESULT_CODES.destinationUnsafe,
+  [REMOTE_MASTODON_ORIGIN_ERROR_CODES.crossOriginRedirect]:
+    MASTODON_INSTANCE_RESULT_CODES.crossOriginRedirect,
+  [REMOTE_MASTODON_ERROR_CODES.appRegistrationFailed]:
+    MASTODON_INSTANCE_RESULT_CODES.appRegistrationFailed,
+  [REMOTE_MASTODON_ERROR_CODES.authorMismatch]:
+    MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
+  [REMOTE_MASTODON_ERROR_CODES.denied]: MASTODON_INSTANCE_RESULT_CODES.denied,
+  [REMOTE_MASTODON_ERROR_CODES.metadataIncompatible]:
+    MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible,
+  [REMOTE_MASTODON_ERROR_CODES.networkError]:
+    MASTODON_INSTANCE_RESULT_CODES.networkError,
+  [REMOTE_MASTODON_ERROR_CODES.notFound]:
+    MASTODON_INSTANCE_RESULT_CODES.notFound,
+  [REMOTE_MASTODON_ERROR_CODES.oauthExchangeFailed]:
+    MASTODON_INSTANCE_RESULT_CODES.oauthExchangeFailed,
+  [REMOTE_MASTODON_ERROR_CODES.oauthScopeInsufficient]:
+    MASTODON_INSTANCE_RESULT_CODES.oauthScopeInsufficient,
+  [REMOTE_MASTODON_ERROR_CODES.pkceUnsupported]:
+    MASTODON_INSTANCE_RESULT_CODES.pkceUnsupported,
+  [REMOTE_MASTODON_ERROR_CODES.rateLimited]:
+    MASTODON_INSTANCE_RESULT_CODES.rateLimited,
+  [REMOTE_MASTODON_ERROR_CODES.responseInvalid]:
+    MASTODON_INSTANCE_RESULT_CODES.responseInvalid,
+  [REMOTE_MASTODON_ERROR_CODES.responseTooLarge]:
+    MASTODON_INSTANCE_RESULT_CODES.responseTooLarge,
+  [REMOTE_MASTODON_ERROR_CODES.revocationUnconfirmed]:
+    MASTODON_INSTANCE_RESULT_CODES.revocationUnconfirmed,
+  [REMOTE_MASTODON_ERROR_CODES.scopeUnsupported]:
+    MASTODON_INSTANCE_RESULT_CODES.scopeUnsupported,
+  [REMOTE_MASTODON_ERROR_CODES.serverError]:
+    MASTODON_INSTANCE_RESULT_CODES.serverError,
+  [REMOTE_MASTODON_ERROR_CODES.statusMismatch]:
+    MASTODON_INSTANCE_RESULT_CODES.targetMismatch,
+  [REMOTE_MASTODON_ERROR_CODES.statusUnavailable]:
+    MASTODON_INSTANCE_RESULT_CODES.targetUnavailable,
+  [REMOTE_MASTODON_ERROR_CODES.timeout]: MASTODON_INSTANCE_RESULT_CODES.timeout,
+});
+
+function normalizeInstanceConnectionError(error: unknown): {
+  readonly code: MastodonInstanceResultCode;
+  readonly retryable: boolean;
+} {
+  const adapterCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+      ? error.code
+      : null;
+  const mappedCode =
+    adapterCode && isMastodonInstanceResultCode(adapterCode)
+      ? adapterCode
+      : adapterCode
+        ? guardedInstanceCodeMap[adapterCode]
+        : undefined;
+  const code =
+    mappedCode ?? MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible;
+  return {
+    code,
+    retryable:
+      mappedCode !== undefined &&
+      typeof error === "object" &&
+      error !== null &&
+      "retryable" in error &&
+      error.retryable === true,
+  };
 }
 
 start().catch((error) => {

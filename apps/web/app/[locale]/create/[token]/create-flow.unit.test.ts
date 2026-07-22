@@ -16,6 +16,7 @@ import {
 const NOW = new Date("2026-07-18T02:00:00.000Z");
 const TOKEN = "creation-token";
 const SESSION_REFERENCE = "session-reference";
+const AUTHORIZATION_CHECK_LEAD_TIME_MS = 24 * 60 * 60 * 1_000;
 
 const acceptPendingGrant = async () => undefined;
 const discardPendingGrant = async () => undefined;
@@ -313,7 +314,7 @@ describe("configured-origin OAuth", () => {
       },
     );
 
-    expect(result).toMatchObject({ ok: false, code: "author_mismatch" });
+    expect(result).toMatchObject({ ok: false, code: "identity_mismatch" });
     expect(repository.createWebSession).not.toHaveBeenCalled();
   });
 
@@ -521,8 +522,14 @@ describe("configured-origin OAuth", () => {
 });
 
 describe("other-origin OAuth", () => {
-  it("binds the ephemeral attempt and pending grant to the authoritative origin, actor, and status", async () => {
+  it("establishes the first authoritative representation after exact target proof", async () => {
     const repository = createRepository();
+    vi.mocked(
+      repository.findAccountRepresentationForConnection,
+    ).mockResolvedValue(null);
+    vi.mocked(
+      repository.findTargetPostRepresentationForConnection,
+    ).mockResolvedValue(null);
     vi.mocked(repository.findValidCreationLink).mockResolvedValue({
       creationLinkId: "link-remote",
       targetPostId: "post-remote",
@@ -543,7 +550,7 @@ describe("other-origin OAuth", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "post-remote",
-      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      canonicalStatusUri: null,
       url: "https://remote.example/@organizer/1",
       authorAccountId: "account-remote",
       contentSnapshot: "Giveaway",
@@ -553,7 +560,7 @@ describe("other-origin OAuth", () => {
     });
     vi.mocked(repository.findAccount).mockResolvedValue({
       accountId: "account-remote",
-      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalActorUri: null,
       acct: "organizer@remote.example",
     });
     const remoteClient: MastodonOAuthClient = {
@@ -580,11 +587,15 @@ describe("other-origin OAuth", () => {
       }),
       verifyCredentials: vi.fn().mockResolvedValue({
         id: "home-account-1",
-        canonicalActorUri: "https://remote.example/users/organizer",
+        canonicalActorUri: null,
       }),
       resolveStatus: vi.fn().mockResolvedValue({
         sourceMastodonStatusId: "home-status-1",
         sourceMastodonAccountId: "home-account-1",
+        canonicalStatusUri: null,
+        canonicalActorUri: null,
+        acct: "organizer@remote.example",
+        url: "https://remote.example/@organizer",
       }),
       revoke: vi.fn(),
     };
@@ -622,11 +633,11 @@ describe("other-origin OAuth", () => {
     );
     expect(remoteClient.verifyCredentials).toHaveBeenCalledWith(
       "remote-token",
-      "https://remote.example/users/organizer",
+      null,
     );
     expect(remoteClient.resolveStatus).toHaveBeenCalledWith("remote-token", {
-      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
-      canonicalActorUri: "https://remote.example/users/organizer",
+      canonicalStatusUri: null,
+      canonicalActorUri: null,
       sourceMastodonAccountId: "home-account-1",
       sourceMastodonStatusId: null,
       statusUrl: "https://remote.example/@organizer/1",
@@ -638,13 +649,14 @@ describe("other-origin OAuth", () => {
         account: {
           accountId: "account-remote",
           mastodonAccountId: "home-account-1",
-          canonicalActorUri: "https://remote.example/users/organizer",
+          canonicalActorUri: null,
+          acct: "organizer@remote.example",
+          url: "https://remote.example/@organizer",
         },
         targetPost: {
           targetPostId: "post-remote",
           mastodonStatusId: "home-status-1",
-          canonicalStatusUri:
-            "https://remote.example/users/organizer/statuses/1",
+          canonicalStatusUri: null,
         },
         observedAt: NOW,
       },
@@ -656,8 +668,8 @@ describe("other-origin OAuth", () => {
     expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toMatchObject({
       credential: "remote-token",
       origin: "https://remote.example",
-      canonicalActorUri: "https://remote.example/users/organizer",
-      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      canonicalActorUri: null,
+      canonicalStatusUri: null,
       sourceMastodonAccountId: "home-account-1",
       sourceMastodonStatusId: "home-status-1",
     });
@@ -1018,6 +1030,7 @@ describe("confirmation action", () => {
       {
         repository,
         pendingGrants,
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         revalidatePendingGrant: acceptPendingGrant,
         discardPendingGrant,
@@ -1038,6 +1051,7 @@ describe("confirmation action", () => {
           "organizer-access-token",
         ),
         creationLinkId: "link-1",
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
         eventPublicationTaskIdempotencyKey: "publish_event_notification:link-1",
         eligibilityRule: "favorite_only",
         winnerCount: 1,
@@ -1085,6 +1099,7 @@ describe("confirmation action", () => {
         {
           repository,
           pendingGrants,
+          authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
           credentialEncryptionKey:
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
           revalidatePendingGrant,
@@ -1137,6 +1152,7 @@ describe("confirmation action", () => {
       {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         revalidatePendingGrant: acceptPendingGrant,
         discardPendingGrant,
@@ -1192,6 +1208,7 @@ describe("confirmation action", () => {
       {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         revalidatePendingGrant: acceptPendingGrant,
         discardPendingGrant,
@@ -1240,6 +1257,7 @@ describe("confirmation action", () => {
       {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         revalidatePendingGrant: acceptPendingGrant,
         discardPendingGrant,
@@ -1301,6 +1319,7 @@ async function confirm(formData: FormData) {
     {
       repository,
       pendingGrants,
+      authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
       credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       revalidatePendingGrant: acceptPendingGrant,
       discardPendingGrant,

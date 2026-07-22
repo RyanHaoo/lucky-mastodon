@@ -8,8 +8,9 @@ import type {
 
 function createClient(): LocalTestClient {
   return {
-    configureMastodon: vi.fn(async (scenario) => ({
+    configureMastodon: vi.fn(async ({ scenario, organizerOrigin }) => ({
       scenario,
+      organizerOrigin,
       notificationEmissions: 0,
       publicationAttempts: 0,
       publications: [],
@@ -30,6 +31,7 @@ function createClient(): LocalTestClient {
       async (): Promise<SanitizedLocalTestState> => ({
         mastodon: {
           scenario: "supported-public",
+          organizerOrigin: "configured",
           notificationEmissions: 0,
           publicationAttempts: 0,
           publicationCount: 0,
@@ -65,9 +67,12 @@ async function runLines(lines: readonly string[]) {
 describe("parseDevSystemCommand", () => {
   it("parses commands with whitespace and bounded delays", () => {
     expect(
-      parseDevSystemCommand("  prepare supported-unlisted delayed 15000\r\n"),
+      parseDevSystemCommand(
+        "  prepare other supported-unlisted delayed 15000\r\n",
+      ),
     ).toEqual({
       kind: "prepare",
+      organizerOrigin: "other",
       mastodonScenario: "supported-unlisted",
       modelScenario: "delayed",
       delayMs: 15_000,
@@ -84,8 +89,9 @@ describe("parseDevSystemCommand", () => {
     "model",
     "model typo",
     "model complete -1",
-    "prepare private-unsupported complete",
-    "prepare supported-public complete 60001",
+    "prepare somewhere supported-public complete",
+    "prepare configured private-unsupported complete",
+    "prepare configured supported-public complete 60001",
     "unknown",
   ])("rejects invalid input: %s", (line) => {
     expect(() => parseDevSystemCommand(line)).toThrow();
@@ -97,7 +103,7 @@ describe("runDevSystemConsole", () => {
     const { client, output, result } = await runLines([
       "state",
       "model delayed 15000",
-      "prepare supported-unlisted complete",
+      "prepare other supported-unlisted complete",
       "stop",
     ]);
 
@@ -117,8 +123,8 @@ describe("runDevSystemConsole", () => {
   it("keeps running after invalid commands and enforces one successful prepare", async () => {
     const { client, output } = await runLines([
       "wat",
-      "prepare supported-public complete",
-      "prepare supported-public complete",
+      "prepare configured supported-public complete",
+      "prepare configured supported-public complete",
       "help",
       "stop",
     ]);

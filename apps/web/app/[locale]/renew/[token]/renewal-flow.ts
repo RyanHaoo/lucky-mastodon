@@ -17,8 +17,11 @@ export type RenewalFailureMessageKey =
   | "failed"
   | "identityMismatch"
   | "incompatible"
+  | "malformed"
   | "notAvailable"
-  | "restart";
+  | "restart"
+  | "unavailable"
+  | "unsafe";
 
 export function classifyRenewalOAuthFailure(
   code: string | undefined,
@@ -30,11 +33,22 @@ export function classifyRenewalOAuthFailure(
       return "alreadyUsed";
     case "instance_origin_blocked":
       return "blocked";
+    case "instance_origin_invalid":
+    case "instance_destination_unsafe":
+    case "instance_redirect_rejected":
+      return "unsafe";
+    case "instance_unreachable":
+    case "instance_rate_limited":
+      return "unavailable";
+    case "instance_response_invalid":
+      return "malformed";
     case "oauth_denied":
       return "denied";
-    case "author_mismatch":
+    case "identity_mismatch":
     case "target_mismatch":
       return "identityMismatch";
+    case "instance_incompatible":
+    case "instance_target_unsupported":
     case "insufficient_scope":
       return "incompatible";
     case "invalid_state":

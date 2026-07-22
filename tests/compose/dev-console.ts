@@ -1,7 +1,10 @@
 import { createInterface } from "node:readline/promises";
 import {
+  isMastodonOrganizerOrigin,
   isModelScenarioName,
+  type MastodonOrganizerOrigin,
   type ModelScenarioName,
+  mastodonOrganizerOrigins,
   modelScenarioNames,
 } from "@lucky-mastodon/external-fakes/contracts";
 import {
@@ -20,6 +23,7 @@ export type DevSystemCommand =
     }
   | {
       readonly kind: "prepare";
+      readonly organizerOrigin: MastodonOrganizerOrigin;
       readonly mastodonScenario: (typeof creationMastodonScenarioNames)[number];
       readonly modelScenario: ModelScenarioName;
       readonly delayMs: number;
@@ -40,7 +44,8 @@ export class DevConsoleError extends Error {
 }
 
 const commandSummary = [
-  `prepare <mastodon-scenario> <model-scenario> [delay-ms]`,
+  `prepare <organizer-origin> <mastodon-scenario> <model-scenario> [delay-ms]`,
+  `  Organizer origin: ${mastodonOrganizerOrigins.join(", ")}`,
   `  Mastodon: ${creationMastodonScenarioNames.join(", ")}`,
   `  Model: ${modelScenarioNames.join(", ")}`,
   "model <model-scenario> [delay-ms]",
@@ -106,14 +111,21 @@ export function parseDevSystemCommand(line: string): DevSystemCommand {
   }
 
   if (name === "prepare") {
-    if (parts.length < 3 || parts.length > 4) {
+    if (parts.length < 4 || parts.length > 5) {
       throw new DevConsoleError(
         "INVALID_COMMAND",
-        "Usage: prepare <mastodon-scenario> <model-scenario> [delay-ms]",
+        "Usage: prepare <organizer-origin> <mastodon-scenario> <model-scenario> [delay-ms]",
       );
     }
-    const mastodonScenario = parts[1];
-    const modelScenario = parts[2];
+    const organizerOrigin = parts[1];
+    const mastodonScenario = parts[2];
+    const modelScenario = parts[3];
+    if (!isMastodonOrganizerOrigin(organizerOrigin)) {
+      throw new DevConsoleError(
+        "INVALID_SCENARIO",
+        `Organizer origin must be one of: ${mastodonOrganizerOrigins.join(", ")}.`,
+      );
+    }
     if (!isCreationMastodonScenarioName(mastodonScenario)) {
       throw new DevConsoleError(
         "INVALID_SCENARIO",
@@ -128,9 +140,10 @@ export function parseDevSystemCommand(line: string): DevSystemCommand {
     }
     return {
       kind: "prepare",
+      organizerOrigin,
       mastodonScenario,
       modelScenario,
-      delayMs: parseDelay(parts[3]),
+      delayMs: parseDelay(parts[4]),
     };
   }
 
@@ -209,6 +222,7 @@ export async function runDevSystemConsole(
             );
           }
           const result = await options.client.prepareCreationFlow({
+            organizerOrigin: command.organizerOrigin,
             mastodonScenario: command.mastodonScenario,
             model: {
               scenario: command.modelScenario,

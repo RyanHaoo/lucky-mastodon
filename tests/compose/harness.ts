@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  assertDiagnosticContentSafe,
   runMigrationAndVerify,
   verifyOperationalStack,
   verifyServiceDefinitions,
@@ -72,6 +73,7 @@ async function writeDiagnostic(
   filename: string,
   content: string,
 ): Promise<void> {
+  assertDiagnosticContentSafe(filename, content, [context.postgresPassword]);
   await writeFile(
     path.join(context.artifactDirectory, filename),
     `${redact(context, content)}\n`,

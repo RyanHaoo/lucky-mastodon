@@ -33,6 +33,7 @@ function createFakeFetch(
   } = {},
 ): typeof fetch {
   let mastodonScenario = "supported-public";
+  let organizerOrigin = "configured";
   let modelScenario = "complete";
   let delayMs = 0;
   let notificationEmissions = 0;
@@ -43,11 +44,15 @@ function createFakeFetch(
       typeof input === "string" || input instanceof URL ? input : input.url,
     );
     if (url.pathname === "/mastodon/__test/scenario") {
-      mastodonScenario = (
-        JSON.parse(String(init?.body)) as { scenario: string }
-      ).scenario;
+      const inputBody = JSON.parse(String(init?.body)) as {
+        scenario: string;
+        organizerOrigin: string;
+      };
+      mastodonScenario = inputBody.scenario;
+      organizerOrigin = inputBody.organizerOrigin;
       return json({
         scenario: mastodonScenario,
+        organizerOrigin,
         notificationEmissions: 0,
         publicationAttempts: 0,
         publications: [],
@@ -74,6 +79,7 @@ function createFakeFetch(
     if (url.pathname === "/mastodon/__test/state") {
       return json({
         scenario: mastodonScenario,
+        organizerOrigin,
         notificationEmissions,
         publicationAttempts: 1,
         publications:
@@ -128,6 +134,7 @@ describe("createLocalTestClient", () => {
 
     await expect(
       client.prepareCreationFlow({
+        organizerOrigin: "configured",
         mastodonScenario: "supported-unlisted",
         model: { scenario: "delayed", delayMs: 15_000 },
       }),
@@ -150,12 +157,14 @@ describe("createLocalTestClient", () => {
 
     await expect(
       client.prepareCreationFlow({
+        organizerOrigin: "configured",
         mastodonScenario: "private-unsupported" as "supported-public",
         model: { scenario: "complete" },
       }),
     ).rejects.toMatchObject({ code: "INVALID_SCENARIO" });
     await expect(
       client.prepareCreationFlow({
+        organizerOrigin: "configured",
         mastodonScenario: "supported-public",
         model: { scenario: "typo" as "complete" },
       }),
@@ -176,6 +185,7 @@ describe("createLocalTestClient", () => {
     });
     await expect(
       subscriptionClient.prepareCreationFlow({
+        organizerOrigin: "configured",
         mastodonScenario: "supported-public",
         model: { scenario: "complete" },
       }),
@@ -190,6 +200,7 @@ describe("createLocalTestClient", () => {
     });
     await expect(
       publicationClient.prepareCreationFlow({
+        organizerOrigin: "other",
         mastodonScenario: "supported-public",
         model: { scenario: "complete" },
       }),
@@ -206,6 +217,7 @@ describe("createLocalTestClient", () => {
 
     await expect(
       client.prepareCreationFlow({
+        organizerOrigin: "configured",
         mastodonScenario: "supported-public",
         model: { scenario: "complete" },
       }),
@@ -229,6 +241,7 @@ describe("createLocalTestClient", () => {
     expect(state.mastodon.publications).toEqual([
       { id: "5000", kind: "creation_link", visibility: "direct" },
     ]);
+    expect(state.mastodon.organizerOrigin).toBe("configured");
     expect(serialized).not.toContain("private-token");
     expect(serialized).not.toContain("idempotencyKey");
     expect(serialized).not.toContain("status");
@@ -246,6 +259,7 @@ describe("createLocalTestClient", () => {
 
     await expect(
       client.prepareCreationFlow({
+        organizerOrigin: "configured",
         mastodonScenario: "supported-public",
         model: { scenario: "complete" },
         signal: abortController.signal,

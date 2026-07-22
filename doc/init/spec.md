@@ -1,8 +1,12 @@
-# Mastodon Giveaway Bot Initial Feature Specification
+# Mastodon Giveaway Bot Feature Specification
 
 ## Document Purpose
 
-This document defines the MVP's user-visible behavior and business rules and serves as the input foundation for a later `speckit specify` workflow. It does not define database tables, APIs, token formats, algorithm implementations, or deployment methods. See [prd.md](prd.md) for product context and trade-offs, and [tech.md](tech.md) for the technical architecture.
+This document defines the MVP's authoritative user-visible behavior and
+business rules. It does not define database tables, APIs, token formats,
+algorithm implementations, or deployment methods. See [prd.md](prd.md) for
+product context and trade-offs, and [tech.md](tech.md) for the technical
+architecture.
 
 ## Scope and Terminology
 
@@ -11,8 +15,11 @@ This document defines the MVP's user-visible behavior and business rules and ser
 - **Event notification C**: The Bot notification sent after successful creation. It replies to A using A's public or unlisted visibility.
 - **Result notification D**: The Bot notification sent after a draw or failure.
 - **Organizer**: The author of target post A and the only user who can create
-  the event. A remote organizer is identified by the canonical actor URI and
-  must authorize on that actor's authoritative home instance.
+  the event. The organizer authorizes on the authoritative instance for that
+  actor and target, regardless of where the Bot is hosted.
+- **Instance connection**: The opaque binding used for OAuth and event API work
+  on one normalized Mastodon origin. Its configured or dynamically provisioned
+  kind is not a product mode.
 - **Public event**: An event whose target post A has `public` or `unlisted` visibility.
 
 ## Supported Scope
@@ -26,11 +33,12 @@ This document defines the MVP's user-visible behavior and business rules and ser
 
 At most one event may be created for the same target post. The target post may reply to another post, but the event still applies only to the target post itself.
 
-Remote organizers enter the same confirmation flow only after guarded
-compatibility discovery, exact actor/status binding, and event-scoped OAuth on
-their home instance. Each normalized domain is one instance identity; active
-events do not follow host/domain changes. Private events retain the localized
-unsupported behavior.
+Every organizer enters the same confirmation flow after connection resolution,
+exact actor/status binding, and event-scoped OAuth on the authoritative
+instance. Each normalized domain is one independent instance identity; active
+events do not follow host/domain changes. Dynamically encountered origins must
+pass guarded compatibility discovery before a link is issued. Private events
+retain the localized unsupported behavior.
 
 ## Localization
 
@@ -58,6 +66,19 @@ The MVP has one predefined locale: `zh-CN`. Every user-visible string in the fro
    `@bot`; it cannot be renewed. A used link does not start another event, but
    the matching organizer session may recover the already-created event after
    a lost confirmation response.
+
+The creation link and OAuth attempt are bound to the same instance connection,
+organizer, target post, purpose, and browser nonce. Identity matching prefers
+canonical actor/status URIs. When a canonical URI is unavailable, the system
+may use only the exact Mastodon numeric-ID representation on the bound
+connection. A numeric ID observed on another connection is never sufficient.
+Cross-instance target resolution tries the canonical status URI first and the
+exact status URL second; an otherwise unresolvable target stops with a stable
+unsupported-instance result.
+
+Account display handles are always fully qualified. An already-qualified
+Mastodon `acct` is preserved; a bare `acct` is qualified with the instance's
+reported WebFinger domain, never with the Bot's host.
 
 If the Bot cannot send B, the system records the failure and retries a limited number of times. It does not expose a separate public creation entry point.
 
@@ -174,7 +195,7 @@ failed.
 - If the candidate count does not exceed the winner count, every candidate wins, and the result states that no randomness source was used.
 - If the candidate count exceeds the winner count, freeze the candidate list, lock a drand round that has not yet occurred, and select winners after its random value becomes available.
 
-After the candidate list is frozen, deletion or renaming of a candidate account, or loss of connectivity to its instance, does not change the result. If the Bot cannot mention a winner, it does not redraw.
+After the candidate list is frozen, deletion or renaming of a candidate account, or loss of connectivity to its instance, does not change the result. Frozen draw material uses the canonical actor URI when available and otherwise a stable connection-scoped Mastodon identity. If the Bot cannot mention a winner, it does not redraw.
 
 ### Draw Reproducibility
 
@@ -207,17 +228,26 @@ deferred. Confirmation success links directly to the public event details page.
 
 ## Authorization and Failure Handling
 
-Each event uses separate authorization and provides no persistent-storage
-toggle. The credential is attached to that event and is not shared with other
-events created by the same organizer. After draw completion or freeze failure,
-the system revokes and deletes the event-specific authorization.
+Each event uses separate authorization and a required opaque instance
+connection; it provides no persistent-storage toggle. The credential is
+attached to that event and is not shared with other events created by the same
+organizer. After draw completion or freeze failure, the system attempts
+revocation through the same connection and transactionally deletes the
+event-specific credential ciphertext even when revocation cannot be confirmed.
 
-When an event has at least 24 hours remaining, the system schedules one
-authorization-health check for 24 hours before its deadline. If an event has
-less than 24 hours remaining at creation, authorization is validated during
-freezing instead.
+When an event has at least the configured authorization-check lead time
+remaining, the system schedules one authorization-health check for that lead
+time before its deadline. The lead time defaults to 24 hours. If an event has
+less than the configured lead time remaining at creation, authorization is
+validated during freezing instead.
 
-If the scheduled check finds that authorization is invalid, the Bot sends the organizer one localized direct notification containing an event-bound, one-time reauthorization link. Successful reauthorization replaces the event's stored credential. The freezing operation always validates authorization again. If authorization is invalid when freezing begins, the existing freeze-failure behavior applies and no winner is produced.
+If the scheduled check finds that authorization is invalid, the Bot sends the organizer one localized direct notification containing an event-bound, one-time reauthorization link. Successful reauthorization verifies the same organizer representation and replaces the event's stored credential atomically at most once. Wrong-account, expired, replayed, or connection-swapped callbacks do not replace it. The freezing operation always validates authorization again. If authorization is invalid when freezing begins, the existing freeze-failure behavior applies and no winner is produced.
+
+A newly configured operator block stops setup and renewal for that instance but
+does not interrupt freeze work that already holds an event token. Unsafe,
+incompatible, malformed, unavailable, or identity-inconsistent instance
+responses stop safely with localized content-free recovery guidance and no
+partial event state.
 
 If authorization is revoked, the target post becomes inaccessible, an instance API remains unhealthy, or the candidate limit is exceeded, the event fails and produces no winner. The Bot posts a localized public explanation under the latest event notification and mentions the organizer. A notification-stream interruption is a recoverable ingestion failure: after reconnecting, the system first recovers missed events and does not interpret the interruption itself as event failure. If the randomness source or post publication fails temporarily, the system retains the frozen list and determined result and retries without changing the list, changing the locked randomness round, or redrawing.
 

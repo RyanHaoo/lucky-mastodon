@@ -3,7 +3,10 @@ import { access, readFile, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { assertProtectedValuesAbsent } from "./assertions.ts";
+import {
+  assertDiagnosticContentSafe,
+  assertProtectedValuesAbsent,
+} from "./assertions.ts";
 import type { CommandRunner } from "./command.ts";
 import {
   type ComposeContext,
@@ -24,7 +27,31 @@ describe("protected diagnostic assertions", () => {
       assertProtectedValuesAbsent("logs", "request failed for secret-value", [
         "secret-value",
       ]),
-    ).toThrow("logs contains protected authorization data");
+    ).toThrow("logs contains protected event data");
+  });
+
+  it.each([
+    ["credential", "compose-client-secret"],
+    [
+      "callback",
+      "https://web.test/api/auth/mastodon/callback?code=private&state=private",
+    ],
+    ["target content", "奖品详情"],
+    ["candidate identity", "participant_three"],
+    ["organizer block", "participant_two"],
+  ] as const)("rejects protected %s data from artifacts", (_kind, value) => {
+    expect(() => assertDiagnosticContentSafe("artifact", value)).toThrow(
+      "artifact contains protected event data",
+    );
+  });
+
+  it("accepts content-free lifecycle and failure codes", () => {
+    expect(() =>
+      assertDiagnosticContentSafe(
+        "artifact",
+        "instance_destination_unsafe instance_revoked result_published",
+      ),
+    ).not.toThrow();
   });
 });
 

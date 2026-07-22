@@ -1,6 +1,6 @@
 import type { Locale } from "@lucky-mastodon/i18n";
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
-import { AlertCircle, ArrowRight, Gift } from "lucide-react";
+import { ArrowRight, Gift } from "lucide-react";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { hasLocale } from "next-intl";
@@ -11,33 +11,16 @@ import { routing } from "@/i18n/routing";
 import { getPublicGiveawayWebRuntime } from "@/lib/public-giveaway-runtime";
 import { buildTimezoneChoices } from "@/lib/timezones";
 import { confirmPublicGiveaway, requestGiveawayAssistance } from "./actions";
+import { loadCreationFlow, WEB_SESSION_COOKIE } from "./create-flow";
 import {
-  loadCreationFlow,
-  type OAuthFailureCode,
-  WEB_SESSION_COOKIE,
-} from "./create-flow";
+  CreateFailureFeedback,
+  classifyCreationOAuthFailure,
+} from "./feedback";
 
 type CreatePageProps = Readonly<{
   params: Promise<{ locale: string; token: string }>;
   searchParams: Promise<{ oauthError?: string }>;
 }>;
-
-const oauthFailureKeys = {
-  invalid_link: "invalidLink",
-  instance_incompatible: "instanceIncompatible",
-  invalid_state: "invalidState",
-  oauth_denied: "oauthDenied",
-  oauth_exchange_failed: "oauthExchangeFailed",
-  insufficient_scope: "insufficientScope",
-  author_mismatch: "authorMismatch",
-  browser_binding_mismatch: "browserBindingMismatch",
-  instance_origin_blocked: "instanceOriginBlocked",
-  target_mismatch: "targetMismatch",
-  renewal_not_available: "invalidLink",
-  renewal_expired: "invalidLink",
-  renewal_already_used: "invalidLink",
-  renewal_failed: "oauthExchangeFailed",
-} as const satisfies Record<OAuthFailureCode, string>;
 
 export default async function CreatePage({
   params,
@@ -61,14 +44,15 @@ export default async function CreatePage({
     repository: webRuntime.repository,
     pendingGrants: webRuntime.pendingGrants,
   });
-  const oauthError = isOAuthFailureCode(query.oauthError)
-    ? messages.failures[oauthFailureKeys[query.oauthError]]
+  const oauthFailureKey = classifyCreationOAuthFailure(query.oauthError);
+  const oauthError = oauthFailureKey
+    ? messages.failures[oauthFailureKey]
     : undefined;
 
   if (flow.status === "invalid_link") {
     return (
       <CreateShell>
-        <Feedback
+        <CreateFailureFeedback
           title={messages.failureTitle}
           message={oauthError ?? messages.failures.invalidLink}
         />
@@ -83,21 +67,36 @@ export default async function CreatePage({
     });
     return (
       <CreateShell>
-        <div className="space-y-6">
+        <section
+          aria-describedby={
+            oauthError
+              ? "creation-authorization-description creation-oauth-error"
+              : "creation-authorization-description"
+          }
+          aria-labelledby="creation-authorization-title"
+          className="space-y-6"
+        >
           <div className="flex size-10 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <Gift aria-hidden="true" className="size-5" />
           </div>
           <div className="space-y-2">
-            <h1 className="text-2xl font-semibold">
+            <h1
+              className="text-2xl font-semibold"
+              id="creation-authorization-title"
+            >
               {messages.authorization.title}
             </h1>
-            <p className="leading-7 text-muted-foreground">
+            <p
+              className="leading-7 text-muted-foreground"
+              id="creation-authorization-description"
+            >
               {messages.authorization.description}
             </p>
           </div>
           {oauthError ? (
             <p
               className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+              id="creation-oauth-error"
               role="alert"
             >
               {oauthError}
@@ -118,7 +117,7 @@ export default async function CreatePage({
               <ArrowRight aria-hidden="true" />
             </a>
           </Button>
-        </div>
+        </section>
       </CreateShell>
     );
   }
@@ -171,20 +170,4 @@ function CreateShell({
       </section>
     </main>
   );
-}
-
-function Feedback({ title, message }: { title: string; message: string }) {
-  return (
-    <div className="space-y-4 rounded-md border p-6" role="alert">
-      <AlertCircle aria-hidden="true" className="size-6 text-destructive" />
-      <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="leading-7 text-muted-foreground">{message}</p>
-    </div>
-  );
-}
-
-function isOAuthFailureCode(
-  value: string | undefined,
-): value is OAuthFailureCode {
-  return value !== undefined && value in oauthFailureKeys;
 }

@@ -14,10 +14,10 @@ import {
 
 const runningServers = new Set<Server>();
 
-async function startFake(remoteMastodonOrigin?: string): Promise<string> {
-  const store = new MastodonScenarioStore(remoteMastodonOrigin);
+async function startFake(otherMastodonOrigin?: string): Promise<string> {
+  const store = new MastodonScenarioStore(otherMastodonOrigin);
   const app = createExternalFakeApp({
-    routers: [createMastodonRouter(store, { remoteMastodonOrigin })],
+    routers: [createMastodonRouter(store, { otherMastodonOrigin })],
   });
   const server = createExternalFakeServer({ app });
 
@@ -37,11 +37,12 @@ async function startFake(remoteMastodonOrigin?: string): Promise<string> {
 async function selectScenario(
   baseUrl: string,
   scenario: MastodonScenarioName,
+  organizerOrigin: "configured" | "other" = "configured",
 ): Promise<void> {
   const response = await fetch(`${baseUrl}/mastodon/__test/scenario`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ scenario }),
+    body: JSON.stringify({ scenario, organizerOrigin }),
   });
   expect(response.status).toBe(200);
 }
@@ -78,13 +79,13 @@ afterEach(async () => {
 });
 
 describe("deterministic Mastodon result fake", () => {
-  it("serves origin-bound remote status, favorites, blocks, and idempotent revocation", async () => {
-    const remoteOrigin = "https://organizer.remote.test";
-    const baseUrl = await startFake(remoteOrigin);
-    await selectScenario(baseUrl, "remote-supported");
+  it("serves origin-bound status, favorites, blocks, and idempotent revocation", async () => {
+    const otherOrigin = "https://organizer.other.test";
+    const baseUrl = await startFake(otherOrigin);
+    await selectScenario(baseUrl, "supported-public", "other");
     const headers = {
       authorization: `Bearer ${mastodonFakeTokens.organizer}`,
-      "x-lucky-mastodon-test-origin": remoteOrigin,
+      "x-lucky-mastodon-test-origin": otherOrigin,
     };
 
     const statusResponse = await fetch(
@@ -93,8 +94,8 @@ describe("deterministic Mastodon result fake", () => {
     );
     await expect(statusResponse.json()).resolves.toMatchObject({
       id: mastodonFakeIds.remoteTargetStatus,
-      uri: `${remoteOrigin}/users/organizer/statuses/${mastodonFakeIds.targetStatus}`,
-      account: { uri: `${remoteOrigin}/users/organizer` },
+      uri: `${otherOrigin}/users/organizer/statuses/${mastodonFakeIds.targetStatus}`,
+      account: { uri: `${otherOrigin}/users/organizer` },
     });
     const favoritesResponse = await fetch(
       `${baseUrl}/api/v1/statuses/${mastodonFakeIds.remoteTargetStatus}/favourited_by`,
@@ -102,7 +103,7 @@ describe("deterministic Mastodon result fake", () => {
     );
     const favorites =
       (await favoritesResponse.json()) as MastodonAccountFixture[];
-    expect(favorites[0]?.uri).toBe(`${remoteOrigin}/users/participant_one`);
+    expect(favorites[0]?.uri).toBe(`${otherOrigin}/users/participant_one`);
     const blocksResponse = await fetch(`${baseUrl}/api/v1/blocks`, {
       headers,
     });

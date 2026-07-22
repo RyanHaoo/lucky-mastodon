@@ -47,6 +47,67 @@ describe("remote Mastodon client", () => {
     );
   });
 
+  it("uses numeric and exact-URL identity on a trusted HTTP connection", async () => {
+    const configuredOrigin = "http://127.0.0.1:4100";
+    const statusUrl = `${configuredOrigin}/@organizer/1`;
+    const account = {
+      id: "account-1",
+      uri: `${configuredOrigin}/users/organizer`,
+      username: "organizer",
+      acct: "organizer",
+      display_name: "Organizer",
+      url: `${configuredOrigin}/@organizer`,
+    };
+    const fetch = vi.fn(async (input: string) => {
+      const pathStart = input.indexOf("/", input.indexOf("//") + 2);
+      const pathname = input.slice(pathStart).split("?", 1)[0];
+      if (pathname === "/api/v2/instance") {
+        return json({ domain: "configured.test" });
+      }
+      if (pathname === "/api/v1/statuses/status-1") {
+        return json({
+          id: "status-1",
+          uri: `${configuredOrigin}/users/organizer/statuses/1`,
+          url: statusUrl,
+          created_at: "2026-07-21T00:00:00.000Z",
+          visibility: "public",
+          spoiler_text: "",
+          content: "giveaway",
+          account,
+        });
+      }
+      if (pathname === "/api/v1/blocks") {
+        return json([account], 200, {
+          link: `<${configuredOrigin}/api/v1/blocks?limit=80&max_id=next-1>; rel="next"`,
+        });
+      }
+      return json({}, 404);
+    });
+    const client = createRemoteMastodonClient({
+      origin: configuredOrigin,
+      trustedApiOrigin: "http://mastodon.internal:4000",
+      fetch: fetch as never,
+    });
+
+    await expect(
+      client.readAuthoritativeStatus("token-1", "status-1", {
+        canonicalStatusUri: null,
+        statusUrl,
+        mastodonStatusId: "status-1",
+        canonicalActorUri: null,
+        mastodonAccountId: "account-1",
+        visibility: "public",
+      }),
+    ).resolves.toMatchObject({
+      uri: null,
+      author: { canonicalActorUri: null, acct: "organizer@configured.test" },
+    });
+    await expect(client.listBlocks("token-1")).resolves.toMatchObject({
+      accounts: [{ canonicalActorUri: null }],
+      nextCursor: "next-1",
+    });
+  });
+
   it("validates same-origin OAuth metadata, S256, and required scopes", async () => {
     const fetch = vi.fn().mockResolvedValue(
       json({

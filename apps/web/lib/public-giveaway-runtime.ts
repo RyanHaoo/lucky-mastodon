@@ -19,6 +19,7 @@ import {
   createMastodonOAuthClient,
   createRemoteBoundMastodonOAuthClient,
 } from "@/lib/mastodon-oauth-client";
+import { parseEventAuthorizationCheckLeadTimeMs } from "./event-authorization-config";
 import {
   getModelAssistanceCapability,
   parseModelServiceConfiguration,
@@ -73,6 +74,9 @@ function createRuntime() {
   const mastodonApiOrigin = new URL(
     process.env.MASTODON_API_ORIGIN?.trim() || mastodonOrigin,
   ).origin;
+  const authorizationCheckLeadTimeMs = parseEventAuthorizationCheckLeadTimeMs(
+    process.env.EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS,
+  );
   const readRuntime = getPublicGiveawayReadRuntime();
   const modelServiceConfiguration = parseModelServiceConfiguration();
   const credentialEncryptionKey = requiredEnvironment(
@@ -141,6 +145,7 @@ function createRuntime() {
 
   return {
     appOrigin,
+    authorizationCheckLeadTimeMs,
     mastodonOrigin,
     blockedMastodonOrigins,
     credentialEncryptionKey,
@@ -170,6 +175,25 @@ function createRuntime() {
         resolved.sourceMastodonStatusId !== grant.sourceMastodonStatusId ||
         resolved.sourceMastodonAccountId !== grant.sourceMastodonAccountId
       ) {
+        throw new Error("Status revalidation changed the bound identity");
+      }
+      const binding =
+        await readRuntime.repository.bindResolvedInstanceRepresentations({
+          instanceConnectionId: grant.instanceConnectionId,
+          account: {
+            accountId: grant.organizerAccountId,
+            mastodonAccountId: resolved.sourceMastodonAccountId,
+            canonicalActorUri: resolved.canonicalActorUri,
+            acct: resolved.acct,
+            url: resolved.url,
+          },
+          targetPost: {
+            targetPostId: grant.targetPostId,
+            mastodonStatusId: resolved.sourceMastodonStatusId,
+            canonicalStatusUri: resolved.canonicalStatusUri,
+          },
+        });
+      if (binding.kind !== "resolved") {
         throw new Error("Status revalidation changed the bound identity");
       }
     },

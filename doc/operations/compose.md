@@ -4,9 +4,11 @@ This guide covers the local and self-hosted Compose stack. See the repository [a
 
 > [!IMPORTANT]
 > The stack implements the narrow public, favorite-only core path, which has
-> completed a live staging exercise against Mastodon and verified Quicknet
-> randomness. Broader MVP behavior and the full live compatibility matrix remain
-> incomplete; process health alone is not a product-readiness signal.
+> deterministic coverage for one organizer lifecycle across two Mastodon
+> origins. Only the earlier configured-origin path has completed a live staging
+> exercise against Mastodon and verified Quicknet randomness. Unified live
+> validation and the broader MVP remain incomplete; process health alone is not
+> a product-readiness signal.
 
 ## Prerequisites
 
@@ -27,17 +29,26 @@ Review the values before starting the stack:
 - `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` configure PostgreSQL.
 - `APP_ORIGIN` is the externally reachable web origin included in Bot links.
 - `MASTODON_ORIGIN`, `MASTODON_CLIENT_ID`, `MASTODON_CLIENT_SECRET`, and
-  `MASTODON_BOT_ACCESS_TOKEN` configure the trusted Bot instance. Remote
-  organizer origins are derived from canonical actor/status URIs and never
+  `MASTODON_BOT_ACCESS_TOKEN` configure the Bot instance. The client ID and
+  secret are supplied to both web and Worker: web uses them for OAuth and Worker
+  uses them to validate and revoke configured-origin event tokens. Other
+  organizer origins are derived from trusted actor/status data and never
   entered by users.
 - `MASTODON_BLOCKED_ORIGINS` is a comma-separated list of normalized HTTPS
   origins. A block stops new setup and renewal but does not invalidate an
-  already-confirmed event's existing credential.
+  already-confirmed event's existing credential. Configuration is invalid and
+  startup fails if this list contains the configured `MASTODON_ORIGIN`.
 - `MASTODON_API_ORIGIN` optionally overrides only server-side Mastodon REST and
-  streaming transport. Leave it blank for normal deployments so the canonical
-  `MASTODON_ORIGIN` is used for both transport and public links.
+  streaming transport for the configured Bot origin. It never routes other
+  instance connections. Leave it blank for normal deployments so the canonical
+  `MASTODON_ORIGIN` is used for both configured transport and public links.
 - `CREDENTIAL_ENCRYPTION_KEY` is a base64-encoded 32-byte server-side key for
   event-scoped credentials.
+- `EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS` controls how long before an
+  event deadline the one-shot authorization-health task runs. It defaults to
+  `86400` (24 hours) and must be a positive signed 32-bit integer. It is passed
+  only to `web`, which schedules the durable task during event confirmation;
+  Worker executes the persisted schedule without reading this setting.
 - `LLM_API_BASE_URL`, `LLM_API_TOKEN`, `LLM_MODEL`, and
   `LLM_ZERO_RETENTION_DECLARED` enable optional model assistance. The base URL
   identifies an OpenAI-compatible API root, `LLM_API_TOKEN` is a server-only
@@ -48,6 +59,10 @@ Review the values before starting the stack:
   `LLM_REQUEST_TIMEOUT_MS` defaults to `15000`. Both must be positive signed
   32-bit integers.
 - Compose constructs the matching `DATABASE_URL` and supplies it to both application containers.
+
+Changing `EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS` affects only events
+confirmed after `web` is recreated. Existing durable task schedules are not
+rewritten.
 
 All four required model values must be valid before assistance is enabled.
 Leaving them unset disables assistance; partial or invalid configuration fails
@@ -67,19 +82,22 @@ Production randomness is not runtime-configurable. The Worker pins the complete
 Quicknet endpoint, chain hash, and public key in code and always verifies chain
 metadata and beacon signatures.
 
-Remote discovery and API traffic reject credentials in URLs, HTTP, IP literals,
+Guarded discovery and dynamically encountered instance traffic reject credentials in URLs, HTTP, IP literals,
 custom ports, private/special DNS answers, DNS rebinding, cross-origin
 redirects, oversized responses, and incompatible OAuth metadata. Do not place a
 general forward proxy, redirector, or DNS override in front of this boundary.
-The `MASTODON_SYSTEM_TEST_REMOTE_*` settings are test-only and must never appear
+System-test origin mappings are test-only and must never appear
 in production environment files or Compose overrides.
 
-Apply database migrations before starting the matched web/Worker release; the
-Compose `migrate` service enforces this order. After completion or freeze
-failure, cleanup attempts remote revocation once and then deletes local event
+Apply the fresh baseline migration to an empty database before starting the
+matched web/Worker release; the Compose `migrate` service enforces this order.
+This pre-publication schema replacement has no upgrade conversion or backfill.
+Resetting any non-disposable environment, including staging, requires separate
+authorization and exact target verification. After completion or freeze
+failure, cleanup attempts token revocation through the event connection once and then deletes stored event
 credential ciphertext even when revocation cannot be confirmed. Operators may
 inspect only the stable cleanup outcome code; tokens, registration secrets,
-callbacks, block data, and raw remote responses must not enter diagnostics.
+callbacks, block data, and raw Mastodon responses must not enter diagnostics.
 
 `POSTGRES_PASSWORD` is required and has no default. Generate a URL-safe random
 value, such as 24 random bytes represented as 48 hexadecimal characters, and
@@ -127,11 +145,11 @@ starts web and Worker only after migration succeeds. Confirm that `migrate`
 exited with status `0` and that `web`, `worker`, and `postgres` report
 `healthy`.
 
-The assisted-creation migration adds stored content-warning/publication
-snapshots and the per-link assistance-attempt counter. It is additive and
-preserves legacy rows with an empty content warning, a nullable publication
-instant, and zero consumed attempts. Do not start an upgraded web or Worker
-image against an unmigrated database.
+The one generated baseline includes the instance registry, global account and
+target identities, connection-scoped representations, non-null event
+connection bindings, stored source snapshots, and per-link assistance-attempt
+counter. It intentionally preserves no legacy rows. Do not start web or Worker
+against an older schema.
 
 The web service publishes the configured `WEB_PORT`. With the example settings, inspect the page and liveness interface at:
 
@@ -191,15 +209,16 @@ dev-system>
 The command interface is:
 
 ```text
-prepare <mastodon-scenario> <model-scenario> [delay-ms]
+prepare <organizer-origin> <mastodon-scenario> <model-scenario> [delay-ms]
 model <model-scenario> [delay-ms]
 state
 help
 stop
 ```
 
-- `prepare` explicitly prepares one browser-ready creation flow with the selected
-  Mastodon and model scenarios. An optional integer delay from 0 through 60000
+- `prepare` explicitly prepares one browser-ready creation flow.
+  `organizer-origin` is `configured` or `other`; the Mastodon scenario controls
+  behavior independently. An optional integer delay from 0 through 60000
   configures the model response delay in milliseconds.
 - `model` changes the model scenario and optional delay without preparing a new
   Mastodon creation flow.
@@ -220,8 +239,8 @@ DEV_SYSTEM_FAILED <code>
 ```
 
 The harness routes preparation, model configuration, and state reads through
-the typed `createLocalTestClient` operations `prepareCreationFlow`,
-`configureModel`, and `readState`. Treat that client and
+the typed `createLocalTestClient` preparation, `configureMastodon`,
+`configureModel`, and `readState` operations. Treat that client and
 `@lucky-mastodon/external-fakes/contracts` as the test-control boundary; do not
 drive private fake routes directly from browser code or one-off scripts.
 
@@ -254,6 +273,24 @@ complete cleanup. Never substitute the normal developer project or a
 temporary environments, random loopback ports, volumes, image tags, and artifact
 directories. They may run concurrently and must not seed, inspect, stop, or
 clean up each other's resources.
+
+## Instance Authorization and Recovery
+
+Creation and renewal use the connection stored with the link or event; never
+repair a failure by editing an origin, connection ID, account representation,
+or target representation in PostgreSQL. For a scheduled invalid-token result,
+use the one-time renewal link delivered by the Bot. A wrong-account, expired,
+replayed, purpose-swapped, browser-swapped, or connection-swapped callback must
+leave the existing credential unchanged; create a new renewal link only through
+the normal idempotent task path.
+
+A blocked origin stops new setup and renewal. It does not authorize an operator
+to cancel an existing-token freeze. Unsafe, incompatible, unavailable,
+malformed, and identity-mismatch outcomes are stable content-free failure
+classes; inspect service health and those codes, not raw response bodies.
+Completion and freeze-failure cleanup attempt revocation and always delete the
+event credential ciphertext. An unconfirmed revocation is an operational
+outcome, not permission to restore the deleted token from logs or artifacts.
 
 ## Model Compatibility and Failure Inspection
 
@@ -331,6 +368,13 @@ production Worker image with `--use-system-test-randomness`, selecting the fixed
 local randomness fake without exposing a production environment setting. It
 never contacts live services.
 
+Mastodon fake controls keep `organizerOrigin` (`configured` or `other`)
+independent from `mastodonScenario`. Behavior names describe the outcome rather
+than an origin placement, including `oauth-author-mismatch`, `oauth-denied`,
+`status-mismatch`, `authorization-invalid`, `metadata-incompatible`,
+`pkce-unsupported`, `scope-unsupported`, `response-malformed`, `rate-limited`,
+`outage`, `cross-origin-redirect`, and `actor-uri-missing`.
+
 The model fake supports deterministic successful, partial, empty, malformed,
 failure, and delayed responses. Its test controls retain scenario state and
 counters only; they do not retain submitted post text or authorization headers.
@@ -342,7 +386,11 @@ host ports, disposable storage, and a unique Compose project. PostgreSQL is
 published only by the test overlay so the E2E helper can advance the event
 deadline and close-task schedule; the real Worker performs subsequent product
 work. Failure diagnostics are written to
-`artifacts/compose/` with generated secrets redacted. The harness removes its
+`artifacts/compose/` with generated secrets redacted. Automated assertions also
+reject OAuth callback fragments/codes/state, fixture credentials, target
+content, candidate handles and actor URIs, and organizer block fixtures. Keep
+manual diagnostics to stable content-free result codes and aggregate service
+state. The harness removes its
 containers, networks, volume, environment file, and images from a finally path,
 including after interruption.
 
@@ -362,6 +410,14 @@ machine-wide builder cache. Inspect it with `docker buildx du` and prune it only
 as an explicit local maintenance action.
 
 ## Build Once and Deploy to Staging
+
+The unified baseline requires a staging data reset, but this guide does not
+authorize one. Before any reset or deployment, obtain explicit authorization,
+resolve and display the exact remote Compose project and PostgreSQL volume, and
+verify that matched web and Worker images come from the same source revision.
+Do not reuse a generic project name or infer the target from an environment
+variable alone. The deployment helper does not reset PostgreSQL; an authorized
+reset must be completed and verified separately before it applies the baseline.
 
 The release helper creates environment-neutral web and Worker images and saves
 them as one reusable release directory:

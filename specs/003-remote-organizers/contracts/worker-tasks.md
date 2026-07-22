@@ -53,12 +53,13 @@ unsupported feedback when a safe Bot reply representation exists.
 check_event_authorization
 payload: { eventId }
 idempotency: check_event_authorization:<eventId>
-runAt: deadline minus 24 hours
+runAt: deadline minus configured authorization-check lead time
 ```
 
-Schedule for every event confirmed at least 24 hours before its deadline. No
-legacy backfill is required because the database is reset to the fresh
-baseline.
+The lead time defaults to 24 hours. Schedule for every event confirmed at least
+the configured lead time before its deadline. Events with less time remaining
+proceed directly to freeze-time validation. No legacy backfill is required
+because the database is reset to the fresh baseline.
 
 Execution:
 

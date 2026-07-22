@@ -12,8 +12,8 @@ This project provides a giveaway Bot that uses a post as its entry point. The or
 
 ## Target Audience
 
-- Mastodon users with lightweight giveaway needs, whether the organizer is on
-  the Bot's instance or a supported remote Mastodon instance.
+- Mastodon users with lightweight giveaway needs on any supported instance.
+  Where the Bot is hosted does not change the organizer experience.
 - Participants in public events who want clear rules and explainable results.
 - Users primarily served in Simplified Chinese for the MVP, while the product structure should support additional languages at low cost.
 
@@ -51,9 +51,9 @@ The post in which a user directly mentions `@bot` is the target post. The Bot re
 
 ### Public Events
 
-`public` and `unlisted` posts from local or supported remote organizers create
-public events. The organizer authorizes an event-scoped credential on the
-authoritative home instance, reviews an
+`public` and `unlisted` posts from organizers on supported instances create
+public events through one lifecycle. The organizer authorizes an event-scoped
+credential on the target post's authoritative instance, reviews an
 explicit form, selects the currently implemented favorite/star eligibility
 rule, and confirms the inherited visibility. Confirmation is idempotent: a
 retry after a committed response returns the same event and cannot enqueue
@@ -91,16 +91,25 @@ All user-visible frontend copy and Bot messages in the MVP use the predefined `z
 | Hoster-owned model policy | The open-source project accepts a hoster-configured OpenAI-compatible endpoint, credential, and model. Assistance is enabled only when the hoster declares zero retention and no training use; the project does not claim to verify the external service. |
 | Bounded automation | The system advances creation, freezing, drawing, and notifications. Manual recovery after exceptional failures relies on operational documentation and code-level entry points, not an administrator dashboard. |
 | Autonomous deployment | Each community can deploy independently, bind its own Bot, and retain its own data. A hosted platform is not a runtime prerequisite. |
+| Origin-neutral lifecycle | Business behavior does not classify organizers by their relationship to the Bot's host. Each Mastodon domain is an independent instance; instance provisioning and guarded transport remain adapter concerns. |
 | Locale-aware presentation | MVP frontend copy and Bot messages resolve from the predefined `zh-CN` localization resources; user-visible text is not embedded in application logic. |
 
 ## Implemented Core Scope
 
 - Event creation triggered by a direct mention and confirmed through a
   protected creation link.
-- Separate event-scoped Mastodon OAuth authorization and canonical organizer/status verification for local and remote organizers of public and unlisted posts.
-- Guarded remote-instance discovery, same-origin OAuth endpoints, S256 PKCE,
-  one cached encrypted app registration per origin, T-24 authorization health,
-  event-bound renewal, and mandatory credential cleanup.
+- Separate event-scoped Mastodon OAuth authorization and canonical organizer/status verification through one origin-neutral workflow for public and unlisted posts.
+- One opaque connection per normalized instance origin, guarded discovery for
+  dynamically encountered origins, same-origin OAuth endpoints, S256 PKCE,
+  configurable pre-deadline authorization health (T-24 by default), event-bound
+  renewal, and mandatory credential cleanup. The configured instance uses
+  hoster-owned client credentials without
+  duplicating its client secret in PostgreSQL; dynamically registered client
+  secrets are encrypted.
+- Global account and target-post identities with connection-scoped Mastodon
+  representations. Canonical actor/status URIs are preferred; exact instance
+  representations provide the approved fallback, and displayed handles are
+  always fully qualified.
 - A polished manual confirmation form with an explicit favorite/star selection,
   strict winner and deadline validation, automatic region-aware timezone
   selection, offset-first timezone search, and exact deadline preview.
@@ -121,8 +130,9 @@ The product does not display real-time participation counts while an event is ac
 
 ### Public Scope Is Deliberately Narrow
 
-The current release accepts public and unlisted target posts from the Bot's
-instance and compatible remote instances, with favorite/star eligibility.
+The current release accepts public and unlisted target posts from supported
+Mastodon instances through the same connection-bound lifecycle, with
+favorite/star eligibility.
 Private events, boost rules, editing, cancellation, and domain migration are
 not partially enabled through the current form.
 

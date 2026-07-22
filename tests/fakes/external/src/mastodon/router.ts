@@ -1,5 +1,6 @@
 import express, { type Request, Router } from "express";
 import {
+  isMastodonOrganizerOrigin,
   isMastodonScenarioName,
   isMastodonVisibility,
   type MastodonScenarioStore,
@@ -18,14 +19,14 @@ function getRequestOrigin(request: Request): string {
   return `${protocol}://${host}`;
 }
 
-function getOrigin(request: Request, remoteMastodonOrigin?: string): string {
+function getOrigin(request: Request, otherMastodonOrigin?: string): string {
   const testOrigin = request.get("x-lucky-mastodon-test-origin");
   if (
-    remoteMastodonOrigin &&
+    otherMastodonOrigin &&
     testOrigin &&
-    new URL(testOrigin).origin === new URL(remoteMastodonOrigin).origin
+    new URL(testOrigin).origin === new URL(otherMastodonOrigin).origin
   ) {
-    return new URL(remoteMastodonOrigin).origin;
+    return new URL(otherMastodonOrigin).origin;
   }
   const configuredOrigin = process.env.EXTERNAL_FAKE_ORIGIN;
   return configuredOrigin
@@ -38,6 +39,15 @@ function getStreamingOrigin(origin: string): string {
   streamingOrigin.protocol =
     streamingOrigin.protocol === "https:" ? "wss:" : "ws:";
   return streamingOrigin.origin;
+}
+
+function getInstanceDomain(origin: string): string {
+  const hostname = new URL(origin).hostname;
+  return hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "localhost"
+    ? "configured.test"
+    : hostname;
 }
 
 function getBearerToken(request: Request): string | undefined {
@@ -60,7 +70,7 @@ function sendExternalFailure(response: express.Response): void {
 
 export function createMastodonRouter(
   store: MastodonScenarioStore,
-  options: { readonly remoteMastodonOrigin?: string } = {},
+  options: { readonly otherMastodonOrigin?: string } = {},
 ): Router {
   const router = Router();
 
@@ -75,11 +85,15 @@ export function createMastodonRouter(
       response.status(400).json({ error: "invalid_mastodon_scenario" });
       return;
     }
+    if (!isMastodonOrganizerOrigin(request.body?.organizerOrigin)) {
+      response.status(400).json({ error: "invalid_organizer_origin" });
+      return;
+    }
 
     if (request.body?.preserveState === true) {
-      store.setScenario(request.body.scenario);
+      store.setScenario(request.body.scenario, request.body.organizerOrigin);
     } else {
-      store.reset(request.body.scenario);
+      store.reset(request.body.scenario, request.body.organizerOrigin);
     }
     response.status(200).json(store.snapshot());
   });
@@ -95,38 +109,38 @@ export function createMastodonRouter(
   });
 
   router.get("/.well-known/oauth-authorization-server", (request, response) => {
-    const origin = getOrigin(request, options.remoteMastodonOrigin);
+    const origin = getOrigin(request, options.otherMastodonOrigin);
     const scenario = store.snapshot().scenario;
-    if (scenario === "remote-rate-limited") {
+    if (scenario === "rate-limited") {
       response.status(429).json({ error: "rate_limited" });
       return;
     }
-    if (scenario === "remote-outage") {
+    if (scenario === "outage") {
       response.status(503).json({ error: "temporarily_unavailable" });
       return;
     }
-    if (scenario === "remote-response-malformed") {
+    if (scenario === "response-malformed") {
       response.type("application/json").status(200).send("{invalid-json");
       return;
     }
     const authorizationEndpoint =
-      scenario === "remote-cross-origin-redirect"
+      scenario === "cross-origin-redirect"
         ? "https://different.example/oauth/authorize"
         : `${origin}/oauth/authorize`;
     response.status(200).json({
       issuer: `${origin}/`,
       authorization_endpoint: authorizationEndpoint,
       token_endpoint:
-        scenario === "remote-metadata-incompatible"
+        scenario === "metadata-incompatible"
           ? undefined
           : `${origin}/oauth/token`,
       revocation_endpoint: `${origin}/oauth/revoke`,
       app_registration_endpoint: `${origin}/api/v1/apps`,
       grant_types_supported: ["authorization_code"],
       code_challenge_methods_supported:
-        scenario === "remote-pkce-unsupported" ? ["plain"] : ["S256"],
+        scenario === "pkce-unsupported" ? ["plain"] : ["S256"],
       scopes_supported:
-        scenario === "remote-scope-unsupported"
+        scenario === "scope-unsupported"
           ? ["read:accounts"]
           : [
               "read:accounts",
@@ -185,7 +199,7 @@ export function createMastodonRouter(
       codeChallenge: getString(request.query.code_challenge),
       codeChallengeMethod: getString(request.query.code_challenge_method),
     });
-    if (store.snapshot().scenario === "remote-oauth-denied") {
+    if (store.snapshot().scenario === "oauth-denied") {
       callback.searchParams.set("error", "access_denied");
       if (state) callback.searchParams.set("state", state);
       response.redirect(302, callback.toString());
@@ -252,7 +266,7 @@ export function createMastodonRouter(
       return;
     }
 
-    const origin = getOrigin(request, options.remoteMastodonOrigin);
+    const origin = getOrigin(request, options.otherMastodonOrigin);
     const account = store.isBotToken(token)
       ? store.getBotAccount(origin)
       : store.getAuthorizedAccount(origin);
@@ -276,8 +290,8 @@ export function createMastodonRouter(
       return;
     }
 
-    const origin = getOrigin(request, options.remoteMastodonOrigin);
-    const domain = new URL(origin).host;
+    const origin = getOrigin(request, options.otherMastodonOrigin);
+    const domain = getInstanceDomain(origin);
     response.status(200).json({
       domain,
       title: "Lucky Mastodon External Fake",
@@ -364,7 +378,7 @@ export function createMastodonRouter(
     response
       .status(200)
       .json(
-        store.getNotification(getOrigin(request, options.remoteMastodonOrigin)),
+        store.getNotification(getOrigin(request, options.otherMastodonOrigin)),
       );
   });
 
@@ -376,7 +390,7 @@ export function createMastodonRouter(
 
     const account = store.getAccount(
       request.params.id,
-      getOrigin(request, options.remoteMastodonOrigin),
+      getOrigin(request, options.otherMastodonOrigin),
     );
     if (!account) {
       response.status(404).json({ error: "Record not found" });
@@ -404,7 +418,7 @@ export function createMastodonRouter(
       return;
     }
 
-    const origin = getOrigin(request, options.remoteMastodonOrigin);
+    const origin = getOrigin(request, options.otherMastodonOrigin);
     const page = store.getFavouritePage(
       getString(request.query.max_id),
       origin,
@@ -437,7 +451,7 @@ export function createMastodonRouter(
 
     response
       .status(200)
-      .json(store.getStatus(getOrigin(request, options.remoteMastodonOrigin)));
+      .json(store.getStatus(getOrigin(request, options.otherMastodonOrigin)));
   });
 
   router.get("/api/v2/search", (request, response) => {
@@ -445,15 +459,13 @@ export function createMastodonRouter(
       sendInvalidToken(response);
       return;
     }
-    const origin = getOrigin(request, options.remoteMastodonOrigin);
+    const origin = getOrigin(request, options.otherMastodonOrigin);
     const status = store.getSearchStatus(origin);
     if (
       request.query.type !== "statuses" ||
       request.query.resolve !== "true" ||
       request.query.limit !== "1" ||
-      (request.query.q !== status.uri &&
-        request.query.q !==
-          `${origin}/users/organizer/statuses/${mastodonFakeIds.targetStatus}`)
+      (request.query.q !== status.uri && request.query.q !== status.url)
     ) {
       response.status(200).json({ accounts: [], statuses: [], hashtags: [] });
       return;
@@ -478,7 +490,7 @@ export function createMastodonRouter(
       .status(200)
       .json(
         store.getBlockedAccounts(
-          getOrigin(request, options.remoteMastodonOrigin),
+          getOrigin(request, options.otherMastodonOrigin),
         ),
       );
   });
@@ -508,7 +520,7 @@ export function createMastodonRouter(
         visibility,
         idempotencyKey: request.get("idempotency-key") ?? null,
       },
-      getOrigin(request, options.remoteMastodonOrigin),
+      getOrigin(request, options.otherMastodonOrigin),
     );
 
     response.status(200).json(publication.status);

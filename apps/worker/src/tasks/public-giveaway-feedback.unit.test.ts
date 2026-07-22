@@ -19,7 +19,7 @@ function createRepository(): PublicGiveawayFeedbackRepository {
   return {
     findAccount: vi.fn().mockResolvedValue({
       accountId: "organizer-1",
-      acct: "ryan",
+      acct: "ryan@mastodon.example",
     }),
     createPublication: vi.fn(),
     markPublicationPublished: vi.fn(),
@@ -61,7 +61,7 @@ describe("publish_unsupported_feedback", () => {
       inReplyToStatusId: "status-private",
       idempotencyKey:
         "lucky-mastodon:publication:v1:unsupported_feedback:status-private%3Aunsupported_private_event",
-      status: expect.stringMatching(/^@ryan .+/),
+      status: expect.stringMatching(/^@ryan@mastodon\.example .+/),
     });
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({ status: expect.stringContaining("私密") }),
@@ -93,40 +93,54 @@ describe("publish_unsupported_feedback", () => {
     expect(repository.markPublicationPublished).not.toHaveBeenCalled();
   });
 
-  it("publishes content-free guidance for a terminal remote failure", async () => {
-    const repository = createRepository();
-    vi.mocked(repository.createPublication).mockResolvedValue({
-      publicationId: "publication-feedback-remote",
-      state: "pending",
-    });
-    const publish = vi.fn().mockResolvedValue({
-      statusId: "bot-feedback-remote",
-      url: null,
-    });
-    const handler = createPublishUnsupportedFeedbackHandler({
-      repository,
-      publish,
-      locale: "zh-CN",
-    });
+  it.each([
+    ["instance_origin_blocked", "instanceBlocked", "不接受"],
+    ["instance_destination_unsafe", "instanceUnsafe", "安全检查"],
+    [
+      "instance_oauth_metadata_incompatible",
+      "instanceIncompatible",
+      "兼容能力",
+    ],
+    ["instance_network_error", "instanceUnavailable", "暂时无法"],
+    ["instance_response_invalid", "instanceMalformed", "无法安全处理"],
+    ["instance_denied", "instanceDenied", "授权未完成"],
+    ["instance_identity_mismatch", "instanceIdentityMismatch", "权威身份"],
+  ] as const)(
+    "publishes content-free guidance for %s",
+    async (instanceCode, messageKey, expectedCopy) => {
+      const repository = createRepository();
+      vi.mocked(repository.createPublication).mockResolvedValue({
+        publicationId: "publication-feedback-instance",
+        state: "pending",
+      });
+      const publish = vi.fn().mockResolvedValue({
+        statusId: "bot-feedback-instance",
+        url: null,
+      });
+      const handler = createPublishUnsupportedFeedbackHandler({
+        repository,
+        publish,
+        locale: "zh-CN",
+      });
 
-    await handler({
-      instanceCode: "instance_destination_unsafe",
-      recipientAccountId: "organizer-1",
-      replyToStatusId: "status-remote",
-    });
+      await handler({
+        instanceCode,
+        recipientAccountId: "organizer-1",
+        replyToStatusId: "status-instance",
+      });
 
-    expect(repository.createPublication).toHaveBeenCalledWith(
-      expect.objectContaining({
-        messageKey: "PublicGiveaway.instanceUnsafe",
-        idempotencyKey: expect.stringContaining("instance_destination_unsafe"),
-      }),
-    );
-    expect(publish).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: expect.stringContaining("安全检查"),
-      }),
-    );
-  });
+      expect(repository.createPublication).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messageKey: `PublicGiveaway.${messageKey}`,
+          idempotencyKey: expect.stringContaining(instanceCode),
+        }),
+      );
+      const request = publish.mock.calls[0]?.[0];
+      expect(request?.status).toContain(expectedCopy);
+      expect(request?.status).not.toContain(instanceCode);
+      expect(request?.status).not.toMatch(/https?:\/\//);
+    },
+  );
 
   it("records publication failure and preserves error propagation", async () => {
     const repository = createRepository();

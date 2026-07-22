@@ -76,12 +76,35 @@ describe("public giveaway unsupported feedback", () => {
   );
 
   it("defines recovery metadata for every stable instance code", () => {
-    expect(
-      Object.values(MASTODON_INSTANCE_RESULT_CODES).map((code) =>
-        classifyMastodonInstanceFeedback(code),
-      ),
-    ).toHaveLength(Object.values(MASTODON_INSTANCE_RESULT_CODES).length);
+    const feedback = Object.values(MASTODON_INSTANCE_RESULT_CODES).map((code) =>
+      classifyMastodonInstanceFeedback(code),
+    );
+
+    expect(feedback).toHaveLength(
+      Object.values(MASTODON_INSTANCE_RESULT_CODES).length,
+    );
+    expect(new Set(feedback.map(({ code }) => code)).size).toBe(
+      Object.values(MASTODON_INSTANCE_RESULT_CODES).length,
+    );
+    expect(JSON.stringify(feedback)).not.toMatch(
+      /(?:^|["_])(local|remote)(?:["_]|$)/i,
+    );
   });
+
+  it.each([
+    ["instance_origin_blocked", "instanceBlocked"],
+    ["instance_destination_unsafe", "instanceUnsafe"],
+    ["instance_oauth_metadata_incompatible", "instanceIncompatible"],
+    ["instance_network_error", "instanceUnavailable"],
+    ["instance_response_invalid", "instanceMalformed"],
+    ["instance_denied", "instanceDenied"],
+    ["instance_identity_mismatch", "instanceIdentityMismatch"],
+  ] as const)(
+    "collapses %s to the stable content-free category %s",
+    (code, messageKey) => {
+      expect(classifyMastodonInstanceFeedbackMessage(code)).toBe(messageKey);
+    },
+  );
 
   it("keeps unsupported classifications and feedback codes stable", () => {
     expect(PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS).toEqual({

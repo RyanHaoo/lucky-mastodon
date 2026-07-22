@@ -11,7 +11,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 describe("external fake contracts", () => {
   it("exports canonical Mastodon scenario names and guard", () => {
     expect(mastodonScenarioNames).toContain("supported-public");
-    expect(mastodonScenarioNames).toContain("remote-supported");
+    expect(mastodonScenarioNames).toContain("authorization-invalid");
     expect(isMastodonScenarioName("supported-unlisted")).toBe(true);
     expect(isMastodonScenarioName("not-a-scenario")).toBe(false);
   });
@@ -25,6 +25,7 @@ describe("external fake contracts", () => {
   it("exposes stable snapshot shapes without store implementations", () => {
     expectTypeOf<MastodonScenarioSnapshot>().toMatchTypeOf<{
       scenario: (typeof mastodonScenarioNames)[number];
+      organizerOrigin: "configured" | "other";
       notificationEmissions: number;
       publicationAttempts: number;
       publications: readonly unknown[];

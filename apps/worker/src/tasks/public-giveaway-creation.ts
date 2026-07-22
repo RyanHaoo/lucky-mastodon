@@ -436,15 +436,19 @@ function resolveSourceOrigin(status: {
 }
 
 function sourcePreparationError(error: unknown, now: Date): TaskHandlerError {
-  const adapterCode =
+  const instanceCode =
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
     typeof error.code === "string"
       ? error.code
       : null;
-  const code = mapInstanceAdapterCode(adapterCode);
+  const recognized = isMastodonInstanceResultCode(instanceCode);
+  const code = recognized
+    ? instanceCode
+    : MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible;
   const retryable =
+    recognized &&
     typeof error === "object" &&
     error !== null &&
     "retryable" in error &&
@@ -453,25 +457,6 @@ function sourcePreparationError(error: unknown, now: Date): TaskHandlerError {
     retryable,
     retryAt: retryable ? new Date(now.getTime() + 5 * 60 * 1_000) : undefined,
   });
-}
-
-function mapInstanceAdapterCode(code: string | null): string {
-  if (code === "remote_author_mismatch") {
-    return MASTODON_INSTANCE_RESULT_CODES.identityMismatch;
-  }
-  if (code === "remote_status_mismatch") {
-    return MASTODON_INSTANCE_RESULT_CODES.targetMismatch;
-  }
-  if (code === "remote_status_unavailable") {
-    return MASTODON_INSTANCE_RESULT_CODES.targetUnavailable;
-  }
-  if (code?.startsWith("remote_")) {
-    const instanceCode = `instance_${code.slice("remote_".length)}`;
-    if (isMastodonInstanceResultCode(instanceCode)) {
-      return instanceCode;
-    }
-  }
-  return MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible;
 }
 
 function classifyUnsupportedMentionFeedback(

@@ -1,11 +1,15 @@
 import {
+  isMastodonOrganizerOrigin,
   isMastodonScenarioName,
   isModelScenarioName,
+  type MastodonOrganizerOrigin,
   type MastodonScenarioName,
   type MastodonScenarioSnapshot,
   type ModelScenarioName,
   type ModelScenarioSnapshot,
 } from "@lucky-mastodon/external-fakes/contracts";
+
+export type { MastodonOrganizerOrigin } from "@lucky-mastodon/external-fakes/contracts";
 
 export const creationMastodonScenarioNames = [
   "supported-public",
@@ -13,20 +17,20 @@ export const creationMastodonScenarioNames = [
   "candidate-zero",
   "candidate-within-winner-count",
   "candidate-requires-randomness",
-  "remote-supported",
-  "remote-oauth-author-mismatch",
-  "remote-oauth-denied",
+  "actor-uri-missing",
+  "oauth-author-mismatch",
+  "oauth-denied",
 ] as const satisfies readonly MastodonScenarioName[];
 
 export type CreationMastodonScenarioName =
   (typeof creationMastodonScenarioNames)[number];
 
 export const unsupportedMastodonScenarioNames = [
-  "remote-metadata-incompatible",
-  "remote-pkce-unsupported",
-  "remote-scope-unsupported",
-  "remote-response-malformed",
-  "remote-cross-origin-redirect",
+  "metadata-incompatible",
+  "pkce-unsupported",
+  "scope-unsupported",
+  "response-malformed",
+  "cross-origin-redirect",
 ] as const satisfies readonly MastodonScenarioName[];
 
 export type UnsupportedMastodonScenarioName =
@@ -70,12 +74,14 @@ export interface ConfigureModelInput {
 }
 
 export interface PrepareCreationFlowInput {
+  readonly organizerOrigin: MastodonOrganizerOrigin;
   readonly mastodonScenario: CreationMastodonScenarioName;
   readonly model: ConfigureModelInput;
   readonly signal?: AbortSignal;
 }
 
 export interface PrepareUnsupportedFlowInput {
+  readonly organizerOrigin: MastodonOrganizerOrigin;
   readonly mastodonScenario: UnsupportedMastodonScenarioName;
   readonly signal?: AbortSignal;
 }
@@ -89,6 +95,7 @@ export interface SanitizedMastodonPublication {
 export interface SanitizedLocalTestState {
   readonly mastodon: {
     readonly scenario: MastodonScenarioName;
+    readonly organizerOrigin: MastodonOrganizerOrigin;
     readonly notificationEmissions: number;
     readonly publicationAttempts: number;
     readonly publicationCount: number;
@@ -103,10 +110,11 @@ export interface LocalTestClient {
   ): Promise<{ creationUrl: string }>;
   prepareUnsupportedFlow(input: PrepareUnsupportedFlowInput): Promise<void>;
   configureModel(input: ConfigureModelInput): Promise<ModelScenarioSnapshot>;
-  configureMastodon(
-    scenario: MastodonScenarioName,
-    options?: { preserveState?: boolean },
-  ): Promise<MastodonScenarioSnapshot>;
+  configureMastodon(input: {
+    readonly scenario: MastodonScenarioName;
+    readonly organizerOrigin: MastodonOrganizerOrigin;
+    readonly preserveState?: boolean;
+  }): Promise<MastodonScenarioSnapshot>;
   readState(): Promise<SanitizedLocalTestState>;
 }
 
@@ -257,11 +265,15 @@ export function createLocalTestClient(
     }
   }
 
-  async function configureMastodon(
-    scenario: MastodonScenarioName,
-    options: { preserveState?: boolean } = {},
-  ): Promise<MastodonScenarioSnapshot> {
-    if (!isMastodonScenarioName(scenario)) {
+  async function configureMastodon(input: {
+    readonly scenario: MastodonScenarioName;
+    readonly organizerOrigin: MastodonOrganizerOrigin;
+    readonly preserveState?: boolean;
+  }): Promise<MastodonScenarioSnapshot> {
+    if (
+      !isMastodonScenarioName(input.scenario) ||
+      !isMastodonOrganizerOrigin(input.organizerOrigin)
+    ) {
       throw new LocalTestClientError(
         "INVALID_SCENARIO",
         "Mastodon scenario does not produce a supported creation flow.",
@@ -270,7 +282,7 @@ export function createLocalTestClient(
     return requestJson<MastodonScenarioSnapshot>("/mastodon/__test/scenario", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ scenario, preserveState: options.preserveState }),
+      body: JSON.stringify(input),
     });
   }
 
@@ -301,6 +313,7 @@ export function createLocalTestClient(
     return {
       mastodon: {
         scenario: mastodon.scenario,
+        organizerOrigin: mastodon.organizerOrigin,
         notificationEmissions: mastodon.notificationEmissions,
         publicationAttempts: mastodon.publicationAttempts,
         publicationCount: mastodon.publications.length,
@@ -344,9 +357,18 @@ export function createLocalTestClient(
         "Mastodon scenario does not produce a supported creation flow.",
       );
     }
+    if (!isMastodonOrganizerOrigin(input.organizerOrigin)) {
+      throw new LocalTestClientError(
+        "INVALID_SCENARIO",
+        "Unknown organizer origin.",
+      );
+    }
     validateModelInput(input.model);
     await Promise.all([
-      configureMastodon(input.mastodonScenario),
+      configureMastodon({
+        scenario: input.mastodonScenario,
+        organizerOrigin: input.organizerOrigin,
+      }),
       configureModel(input.model),
     ]);
 
@@ -418,7 +440,16 @@ export function createLocalTestClient(
         "Mastodon scenario does not produce an unsupported flow.",
       );
     }
-    await configureMastodon(input.mastodonScenario);
+    if (!isMastodonOrganizerOrigin(input.organizerOrigin)) {
+      throw new LocalTestClientError(
+        "INVALID_SCENARIO",
+        "Unknown organizer origin.",
+      );
+    }
+    await configureMastodon({
+      scenario: input.mastodonScenario,
+      organizerOrigin: input.organizerOrigin,
+    });
     await waitUntil(
       async () => {
         const body = await requestJson<{ recipients?: unknown }>(

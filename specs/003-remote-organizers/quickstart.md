@@ -32,6 +32,8 @@ Required outcomes:
   the specification, model, contracts, and tasks.
 - Every creation link, event authorization, and renewal link has a non-null
   instance connection.
+- Authorization health uses one configurable pre-deadline lead time, defaults
+  to T-24, and is scheduled by web for Worker execution.
 - Migration strategy is a fresh baseline with local/staging reset, not data
   conversion or backfill.
 - Gate 5 remains separately authorized and pending.
@@ -98,7 +100,8 @@ results and stable failures remain identical.
 
 Verify through unit and PostgreSQL tests:
 
-1. every qualifying event receives exactly one T-24 authorization health task;
+1. every qualifying event receives exactly one authorization-health task at
+   the configured pre-deadline lead time (T-24 by default);
 2. invalid credentials create at most one renewal link;
 3. renewal verifies the bound global account and representation and replaces
    credentials atomically at most once;
@@ -138,8 +141,8 @@ The production-container E2E suite must prove:
 
 - creation and confirmation on both origin placements;
 - fully qualified handles;
-- invalid T-24 authorization, renewal, wrong account, replay, and successful
-  freeze after renewal;
+- invalid authorization at the configured pre-deadline check, renewal, wrong
+  account, replay, and successful freeze after renewal;
 - favorite collection, organizer block exclusion, frozen candidates, draw,
   Bot publication, and credential cleanup;
 - blocked, unsafe, unreachable, incompatible, and malformed instance stopping

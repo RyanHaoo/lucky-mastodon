@@ -35,6 +35,7 @@ const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 const pool = new Pool({ connectionString });
 const database = createPublicGiveawayDatabase(pool);
 const repository = new PublicGiveawayRepository(database);
+const DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS = 24 * 60 * 60 * 1_000;
 
 beforeAll(async () => {
   await migrateDatabase({ connectionString, migrationsFolder });
@@ -168,6 +169,7 @@ async function createEvent(suffix = randomUUID()) {
     instanceConnectionId: connection.instanceConnectionId,
     publicId: `public-${suffix}`,
     deadlineAt,
+    authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
     displayTimezone: "Asia/Shanghai",
     winnerCount: 1,
     eligibilityRule: "favorite_only",
@@ -471,7 +473,12 @@ describe("unified Mastodon identity foundation", () => {
     const statusUri = `${sourceOrigin}/users/organizer/statuses/1`;
     const enriched = await repository.bindResolvedInstanceRepresentations({
       ...input,
-      account: { ...input.account, canonicalActorUri: actorUri },
+      account: {
+        ...input.account,
+        canonicalActorUri: actorUri,
+        acct: `organizer@${suffix}.source.test`,
+        url: `${sourceOrigin}/@organizer`,
+      },
       targetPost: { ...input.targetPost, canonicalStatusUri: statusUri },
     });
     expect(enriched.kind).toBe("resolved");
@@ -481,6 +488,8 @@ describe("unified Mastodon identity foundation", () => {
     expect(enriched.organizer.account).toMatchObject({
       accountId: account.accountId,
       canonicalActorUri: actorUri,
+      acct: `organizer@${suffix}.source.test`,
+      url: `${sourceOrigin}/@organizer`,
     });
     expect(enriched.target.targetPost).toMatchObject({
       targetPostId: targetPost.targetPostId,
@@ -714,6 +723,7 @@ describe("connection-bound organizer persistence", () => {
       instanceConnectionId: connection.instanceConnectionId,
       publicId: `remote-${suffix}`,
       deadlineAt,
+      authorizationCheckLeadTimeMs: 2 * 60 * 60 * 1_000,
       displayTimezone: "Asia/Shanghai",
       winnerCount: 1,
       eligibilityRule: "favorite_only",
@@ -738,13 +748,13 @@ describe("connection-bound organizer persistence", () => {
       expect.arrayContaining([
         expect.objectContaining({
           taskType: "check_event_authorization",
-          runAt: new Date("2030-01-01T01:00:00.000Z"),
+          runAt: new Date("2030-01-01T23:00:00.000Z"),
         }),
       ]),
     );
   });
 
-  it("schedules the exact T-24 health boundary for a configured connection", async () => {
+  it("schedules an exact custom health boundary for a configured connection", async () => {
     const suffix = randomUUID();
     const { account, targetPost, connection } =
       await createOrganizerAndPost(suffix);
@@ -761,7 +771,8 @@ describe("connection-bound organizer persistence", () => {
       creationLinkId: link.creationLinkId,
       instanceConnectionId: connection.instanceConnectionId,
       publicId: `configured-boundary-${suffix}`,
-      deadlineAt: new Date("2030-01-02T00:00:00.000Z"),
+      deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+      authorizationCheckLeadTimeMs: 60 * 60 * 1_000,
       displayTimezone: "UTC",
       winnerCount: 1,
       eligibilityRule: "favorite_only",
@@ -788,6 +799,48 @@ describe("connection-bound organizer persistence", () => {
         taskType: "check_event_authorization",
       }),
     ]);
+  });
+
+  it("omits the authorization check when the event is shorter than the configured lead time", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
+    const now = new Date("2030-01-01T00:00:00.000Z");
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
+      tokenDigest: `configured-short-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:01:00.000Z"),
+    });
+    const created = await repository.createEventWithAuthorization({
+      creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
+      publicId: `configured-short-${suffix}`,
+      deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+      authorizationCheckLeadTimeMs: 2 * 60 * 60 * 1_000,
+      displayTimezone: "UTC",
+      winnerCount: 1,
+      eligibilityRule: "favorite_only",
+      scopeSet: ["read:accounts", "read:statuses"],
+      encryptedCredential: "v1.configured-token",
+      closeTaskIdempotencyKey: `configured-short-close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `configured-short-publish-${suffix}`,
+      now,
+    });
+
+    await expect(
+      database
+        .select()
+        .from(durableTasks)
+        .where(
+          eq(
+            durableTasks.idempotencyKey,
+            `check_event_authorization:${created.event.eventId}`,
+          ),
+        ),
+    ).resolves.toEqual([]);
   });
 
   it("enforces credential state and deletes ciphertext idempotently", async () => {
@@ -908,6 +961,7 @@ describe("event creation transaction", () => {
       instanceConnectionId: connection.instanceConnectionId,
       publicId: `public-${suffix}`,
       deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+      authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
       displayTimezone: "Asia/Shanghai",
       winnerCount: 2,
       eligibilityRule: "favorite_only",
@@ -936,6 +990,7 @@ describe("event creation transaction", () => {
         instanceConnectionId: connection.instanceConnectionId,
         publicId: `duplicate-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
         displayTimezone: "Asia/Shanghai",
         winnerCount: 2,
         eligibilityRule: "favorite_only",
@@ -979,6 +1034,7 @@ describe("event creation transaction", () => {
           ? "2030-01-01T01:00:00.000Z"
           : "2030-01-01T02:00:00.000Z",
       ),
+      authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
       displayTimezone: variant === "first" ? "Asia/Shanghai" : "UTC",
       winnerCount: variant === "first" ? 1 : 20,
       eligibilityRule: "favorite_only" as const,
@@ -1065,6 +1121,7 @@ describe("event creation transaction", () => {
         instanceConnectionId: connection.instanceConnectionId,
         publicId: `missing-authorization-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
         displayTimezone: "UTC",
         winnerCount: 1,
         eligibilityRule: "favorite_only",
@@ -1108,6 +1165,7 @@ describe("event creation transaction", () => {
         instanceConnectionId: otherConnection.instanceConnectionId,
         publicId: `connection-mismatch-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
         displayTimezone: "UTC",
         winnerCount: 1,
         eligibilityRule: "favorite_only",
@@ -1143,6 +1201,7 @@ describe("event creation transaction", () => {
       publicId: `original-${suffix}`,
       title: "Original title",
       deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+      authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
       displayTimezone: "Asia/Shanghai",
       winnerCount: 2,
       eligibilityRule: "favorite_only",
@@ -1158,6 +1217,7 @@ describe("event creation transaction", () => {
       publicId: `changed-${suffix}`,
       title: "Changed title",
       deadlineAt: new Date("2030-01-01T03:00:00.000Z"),
+      authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
       displayTimezone: "UTC",
       winnerCount: 20,
       eligibilityRule: "favorite_only",
@@ -1211,6 +1271,7 @@ describe("event creation transaction", () => {
         instanceConnectionId: connection.instanceConnectionId,
         publicId: `orphan-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
         displayTimezone: "UTC",
         winnerCount: 1,
         eligibilityRule: "favorite_only",

@@ -1,3 +1,6 @@
+import { getWebMessages } from "@lucky-mastodon/i18n/web";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +10,7 @@ import {
   createMemoryPendingGrantStore,
   type MastodonOAuthClient,
 } from "@/app/[locale]/create/[token]/create-flow";
+import { RenewalFeedback } from "./feedback";
 import {
   classifyRenewalOAuthFailure,
   loadRenewalFlow,
@@ -113,8 +117,12 @@ async function start(
 describe("renewal flow", () => {
   it.each([
     ["instance_origin_blocked", "blocked"],
+    ["instance_destination_unsafe", "unsafe"],
+    ["instance_incompatible", "incompatible"],
+    ["instance_unreachable", "unavailable"],
+    ["instance_response_invalid", "malformed"],
     ["oauth_denied", "denied"],
-    ["author_mismatch", "identityMismatch"],
+    ["identity_mismatch", "identityMismatch"],
     ["target_mismatch", "identityMismatch"],
     ["insufficient_scope", "incompatible"],
     ["renewal_expired", "expired"],
@@ -124,6 +132,31 @@ describe("renewal flow", () => {
     ["renewal_failed", "failed"],
   ] as const)("maps %s to recovery copy %s", (code, messageKey) => {
     expect(classifyRenewalOAuthFailure(code)).toBe(messageKey);
+    const message = getWebMessages("zh-CN").PublicGiveaway.renewal[messageKey];
+    expect(message).toBeTruthy();
+    expect(message).not.toMatch(
+      /https?:\/\/|client[_ -]?secret|access[_ -]?token/i,
+    );
+  });
+
+  it("collapses unknown provider detail to a stable failure message", () => {
+    expect(classifyRenewalOAuthFailure("provider_body=secret")).toBe("failed");
+  });
+
+  it("associates the renewal stopping-state heading and recovery description", () => {
+    const html = renderToStaticMarkup(
+      createElement(RenewalFeedback, {
+        kind: "error",
+        title: "无法恢复授权",
+        message: "请稍后重试。",
+      }),
+    );
+
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('aria-labelledby="renewal-feedback-title"');
+    expect(html).toContain('aria-describedby="renewal-feedback-description"');
+    expect(html).toContain('id="renewal-feedback-title"');
+    expect(html).toContain('id="renewal-feedback-description"');
   });
 
   it.each(origins)(
@@ -267,7 +300,7 @@ describe("renewal flow", () => {
       ),
     ).resolves.toEqual({
       ok: false,
-      code: "author_mismatch",
+      code: "identity_mismatch",
       redirectPath: "/zh-CN/renew/renewal-token",
     });
     expect(client.revoke).toHaveBeenCalledWith("replacement-token");

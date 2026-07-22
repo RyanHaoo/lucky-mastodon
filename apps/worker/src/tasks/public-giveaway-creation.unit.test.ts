@@ -353,7 +353,7 @@ describe("process_mention_notification", () => {
       botObservationConnectionId,
       clock: () => now,
       prepareSourceConnection: vi.fn().mockRejectedValue({
-        code: "remote_network_error",
+        code: "instance_network_error",
         retryable: true,
         secret: "must-not-escape",
       }),

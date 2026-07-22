@@ -46,7 +46,7 @@ describe("external fake configuration", () => {
     expect(parseExternalFakeConfig({})).toEqual({
       host: "0.0.0.0",
       port: 4000,
-      remoteMastodonOrigin: "https://remote.example",
+      otherMastodonOrigin: "https://other.example",
     });
   });
 
@@ -59,7 +59,7 @@ describe("external fake configuration", () => {
     ).toEqual({
       host: "127.0.0.1",
       port: 0,
-      remoteMastodonOrigin: "https://remote.example",
+      otherMastodonOrigin: "https://other.example",
     });
   });
 
@@ -111,11 +111,15 @@ describe("external fake HTTP server", () => {
     const updateResponse = await fetch(`${baseUrl}/mastodon/__test/scenario`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ scenario: "supported-unlisted" }),
+      body: JSON.stringify({
+        scenario: "supported-unlisted",
+        organizerOrigin: "configured",
+      }),
     });
     expect(updateResponse.status).toBe(200);
     await expect(updateResponse.json()).resolves.toMatchObject({
       scenario: "supported-unlisted",
+      organizerOrigin: "configured",
       publications: [],
     });
 

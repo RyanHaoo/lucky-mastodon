@@ -156,25 +156,25 @@ placement without partial state or secret-bearing output.
 
 #### Tests first
 
-- [ ] T059 [P] [US4] Add failing stable failure-mapping tests without local/remote business codes in `packages/domain/src/public-giveaway-feedback.unit.test.ts` and `apps/worker/src/tasks/public-giveaway-feedback.unit.test.ts`
-- [ ] T060 [P] [US4] Add failing accessible setup/renewal recovery tests for blocked, unsafe, incompatible, unavailable, malformed, denied, and identity-mismatch outcomes in `apps/web/app/[locale]/create/[token]/unsupported-options.unit.test.ts` and `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts`
-- [ ] T061 [P] [US4] Add failing guarded-protocol tests parameterized independently from organizer origin in `tests/fakes/external/src/mastodon/public-giveaway-unsupported.unit.test.ts`
+- [X] T059 [P] [US4] Add failing stable failure-mapping tests without local/remote business codes in `packages/domain/src/public-giveaway-feedback.unit.test.ts` and `apps/worker/src/tasks/public-giveaway-feedback.unit.test.ts`
+- [X] T060 [P] [US4] Add failing accessible setup/renewal recovery tests for blocked, unsafe, incompatible, unavailable, malformed, denied, and identity-mismatch outcomes in `apps/web/app/[locale]/create/[token]/unsupported-options.unit.test.ts` and `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts`
+- [X] T061 [P] [US4] Add failing guarded-protocol tests parameterized independently from organizer origin in `tests/fakes/external/src/mastodon/public-giveaway-unsupported.unit.test.ts`
 
 #### Implementation
 
-- [ ] T062 [US4] Generalize compatibility and identity failures while keeping transport-only guarded error detail below the business boundary in `packages/domain/src/public-giveaway-feedback.ts` and `apps/worker/src/tasks/public-giveaway-feedback.ts`
-- [ ] T063 [US4] Render localized, accessible stopping states with no protected origin/provider detail in `apps/web/app/[locale]/create/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/page.tsx`
+- [X] T062 [US4] Generalize compatibility and identity failures while keeping transport-only guarded error detail below the business boundary in `packages/domain/src/public-giveaway-feedback.ts` and `apps/worker/src/tasks/public-giveaway-feedback.ts`
+- [X] T063 [US4] Render localized, accessible stopping states with no protected origin/provider detail in `apps/web/app/[locale]/create/[token]/page.tsx` and `apps/web/app/[locale]/renew/[token]/page.tsx`
 
 ### System and documentation
 
-- [ ] T064 [P] Decouple `organizerOrigin` from behavior and remove `remote-*` scenario classification in `tests/fakes/external/src/contracts.ts`, `tests/fakes/external/src/mastodon/scenario-store.ts`, and `tests/compose/local-test-client.ts`
-- [ ] T065 [P] Parameterize configured-origin and other-origin creation, renewal, freeze, cleanup, fallback, and failure journeys in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
-- [ ] T066 [P] Extend diagnostic/artifact assertions to reject credentials, callbacks, target content, candidate identities, and organizer blocks in `tests/compose/assertions.ts` and `tests/compose/harness.unit.test.ts`
-- [ ] T067 [P] Update product intent, supported behavior, and architecture authority in `doc/init/prd.md`, `doc/init/spec.md`, and `doc/init/tech.md`
-- [ ] T068 [P] Update suite boundaries, reset migration, connection configuration, diagnostics, and recovery operations in `doc/testing.md`, `doc/operations/compose.md`, and `doc/validation/remote-organizers.md`
-- [ ] T069 [P] Update repository/component ownership and current-state guidance in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, and `packages/AGENTS.md`
-- [ ] T070 Update `README.md` to describe the unified organizer lifecycle while leaving live compatibility validation incomplete
-- [ ] T071 Run both Compose configuration validations and `npm run test:all`; perform the static removed-symbol scan and secret-free artifact review defined in `specs/003-remote-organizers/quickstart.md`
+- [X] T064 [P] Decouple `organizerOrigin` from behavior and remove `remote-*` scenario classification in `tests/fakes/external/src/contracts.ts`, `tests/fakes/external/src/mastodon/scenario-store.ts`, and `tests/compose/local-test-client.ts`
+- [X] T065 [P] Parameterize configured-origin and other-origin creation, renewal, freeze, cleanup, fallback, and failure journeys in `tests/e2e/public-giveaway-core.spec.ts` and `tests/compose/run.ts`
+- [X] T066 [P] Extend diagnostic/artifact assertions to reject credentials, callbacks, target content, candidate identities, and organizer blocks in `tests/compose/assertions.ts` and `tests/compose/harness.unit.test.ts`
+- [X] T067 [P] Update product intent, supported behavior, and architecture authority in `doc/init/prd.md`, `doc/init/spec.md`, and `doc/init/tech.md`
+- [X] T068 [P] Update suite boundaries, reset migration, connection configuration, diagnostics, and recovery operations in `doc/testing.md`, `doc/operations/compose.md`, and `doc/validation/remote-organizers.md`
+- [X] T069 [P] Update repository/component ownership and current-state guidance in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, and `packages/AGENTS.md`
+- [X] T070 Update `README.md` to describe the unified organizer lifecycle while leaving live compatibility validation incomplete
+- [X] T071 Run both Compose configuration validations and `npm run test:all`; perform the static removed-symbol scan and secret-free artifact review defined in `specs/003-remote-organizers/quickstart.md`
 
 **Commit checkpoint**: `test(federation): prove unified organizer lifecycle`
 

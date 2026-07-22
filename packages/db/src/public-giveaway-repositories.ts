@@ -14,6 +14,8 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, type PoolClient } from "pg";
 import * as schema from "./schema.js";
 
+const MAX_AUTHORIZATION_CHECK_LEAD_TIME_MS = 2_147_483_647 * 1_000;
+
 export type PublicGiveawayDatabase = NodePgDatabase<typeof schema>;
 export type AccountRecord = typeof schema.accounts.$inferSelect;
 export type TargetPostRecord = typeof schema.targetPosts.$inferSelect;
@@ -98,6 +100,8 @@ export interface BindResolvedInstanceRepresentationsInput {
     readonly accountId: string;
     readonly mastodonAccountId: string;
     readonly canonicalActorUri?: string | null;
+    readonly acct?: string;
+    readonly url?: string | null;
   };
   readonly targetPost: {
     readonly targetPostId: string;
@@ -925,6 +929,11 @@ export class PublicGiveawayRepository {
           .update(schema.accounts)
           .set({
             canonicalActorUri: sql`COALESCE(${schema.accounts.canonicalActorUri}, ${input.account.canonicalActorUri ?? null})`,
+            acct: input.account.acct ?? organizer.acct,
+            url:
+              input.account.url === undefined
+                ? organizer.url
+                : input.account.url,
             lastSeenAt: observedAt,
           })
           .where(eq(schema.accounts.accountId, organizer.accountId))
@@ -1369,10 +1378,19 @@ export class PublicGiveawayRepository {
     eligibilityRule: "favorite_only";
     scopeSet: string[];
     encryptedCredential: string;
+    authorizationCheckLeadTimeMs: number;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
   }): Promise<CreateEventWithAuthorizationResult> {
+    if (
+      !Number.isSafeInteger(input.authorizationCheckLeadTimeMs) ||
+      input.authorizationCheckLeadTimeMs < 1 ||
+      input.authorizationCheckLeadTimeMs > MAX_AUTHORIZATION_CHECK_LEAD_TIME_MS
+    ) {
+      throw new Error("EVENT_AUTHORIZATION_CHECK_LEAD_TIME_INVALID");
+    }
+
     return this.database.transaction(async (transaction) => {
       const [link] = await transaction
         .select()
@@ -1517,13 +1535,15 @@ export class PublicGiveawayRepository {
 
       if (
         input.deadlineAt.getTime() - input.now.getTime() >=
-        24 * 60 * 60 * 1_000
+        input.authorizationCheckLeadTimeMs
       ) {
         await transaction.insert(schema.durableTasks).values({
           taskType: "check_event_authorization",
           idempotencyKey: `check_event_authorization:${event.eventId}`,
           payload: { eventId: event.eventId },
-          runAt: new Date(input.deadlineAt.getTime() - 24 * 60 * 60 * 1_000),
+          runAt: new Date(
+            input.deadlineAt.getTime() - input.authorizationCheckLeadTimeMs,
+          ),
         });
       }
 

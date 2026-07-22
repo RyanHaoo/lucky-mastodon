@@ -226,7 +226,8 @@ PublicGiveaway 1 ── 1 CandidateSnapshot ──< CandidateObservation >──
 2. **Confirmation**: lock link and target; recheck the pending grant and exact
    authoritative representations; create one event and encrypted
    authorization; consume the link; schedule close, publication, and a
-   qualifying T-24 health task.
+   qualifying authorization-health task at the configured pre-deadline lead
+   time (T-24 by default).
 3. **Renewal**: lock renewal link and authorization; recheck organizer,
    connection, scopes, admission status, and deadline; replace ciphertext once
    and mark the link used atomically.

@@ -8,24 +8,26 @@ export const mastodonScenarioNames = [
   "publication-failure",
   "private-unsupported",
   "direct-unsupported",
-  "remote-organizer-unsupported",
-  "remote-supported",
-  "remote-oauth-author-mismatch",
-  "remote-status-mismatch",
-  "remote-authorization-invalid",
-  "remote-metadata-incompatible",
-  "remote-pkce-unsupported",
-  "remote-scope-unsupported",
-  "remote-oauth-denied",
-  "remote-response-malformed",
-  "remote-rate-limited",
-  "remote-outage",
-  "remote-cross-origin-redirect",
+  "actor-uri-missing",
+  "status-mismatch",
+  "authorization-invalid",
+  "metadata-incompatible",
+  "pkce-unsupported",
+  "scope-unsupported",
+  "oauth-denied",
+  "response-malformed",
+  "rate-limited",
+  "outage",
+  "cross-origin-redirect",
   "oauth-author-mismatch",
   "external-failure",
 ] as const;
 
 export type MastodonScenarioName = (typeof mastodonScenarioNames)[number];
+
+export const mastodonOrganizerOrigins = ["configured", "other"] as const;
+
+export type MastodonOrganizerOrigin = (typeof mastodonOrganizerOrigins)[number];
 
 export type MastodonVisibility = "public" | "unlisted" | "private" | "direct";
 
@@ -39,11 +41,21 @@ export interface CapturedMastodonPublication {
 
 export interface MastodonScenarioSnapshot {
   readonly scenario: MastodonScenarioName;
+  readonly organizerOrigin: MastodonOrganizerOrigin;
   readonly notificationEmissions: number;
   readonly publicationAttempts: number;
   readonly publications: readonly CapturedMastodonPublication[];
   readonly registrations: number;
   readonly revocations: number;
+}
+
+export function isMastodonOrganizerOrigin(
+  value: unknown,
+): value is MastodonOrganizerOrigin {
+  return (
+    typeof value === "string" &&
+    mastodonOrganizerOrigins.some((origin) => origin === value)
+  );
 }
 
 export function isMastodonScenarioName(

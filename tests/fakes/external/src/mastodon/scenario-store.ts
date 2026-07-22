@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
   CapturedMastodonPublication,
+  MastodonOrganizerOrigin,
   MastodonScenarioName,
   MastodonScenarioSnapshot,
   MastodonVisibility,
@@ -8,12 +9,15 @@ import type {
 
 export type {
   CapturedMastodonPublication,
+  MastodonOrganizerOrigin,
   MastodonScenarioName,
   MastodonScenarioSnapshot,
   MastodonVisibility,
 } from "../contracts.js";
 export {
+  isMastodonOrganizerOrigin,
   isMastodonScenarioName,
+  mastodonOrganizerOrigins,
   mastodonScenarioNames,
 } from "../contracts.js";
 
@@ -201,6 +205,7 @@ export function isMastodonVisibility(
 
 export class MastodonScenarioStore {
   private scenario: MastodonScenarioName = "supported-public";
+  private organizerOrigin: MastodonOrganizerOrigin = "configured";
   private publications: CapturedMastodonPublication[] = [];
   private readonly publicationsByIdempotencyKey = new Map<
     string,
@@ -213,13 +218,16 @@ export class MastodonScenarioStore {
   private registrationSequence = 0;
   private revocationCount = 0;
   private readonly registrations = new Map<string, RegisteredApplication>();
+  private restoreConfiguredCanonicalUris = false;
 
-  constructor(
-    private readonly remoteMastodonOrigin = "https://remote.example",
-  ) {}
+  constructor(private readonly otherMastodonOrigin = "https://other.example") {}
 
-  reset(scenario: MastodonScenarioName = "supported-public"): void {
+  reset(
+    scenario: MastodonScenarioName = "supported-public",
+    organizerOrigin: MastodonOrganizerOrigin = "configured",
+  ): void {
     this.scenario = scenario;
+    this.organizerOrigin = organizerOrigin;
     this.publications = [];
     this.publicationsByIdempotencyKey.clear();
     this.pendingAuthorization = undefined;
@@ -228,15 +236,25 @@ export class MastodonScenarioStore {
     this.registrationSequence = 0;
     this.revocationCount = 0;
     this.registrations.clear();
+    this.restoreConfiguredCanonicalUris = false;
   }
 
-  setScenario(scenario: MastodonScenarioName): void {
+  setScenario(
+    scenario: MastodonScenarioName,
+    organizerOrigin: MastodonOrganizerOrigin = this.organizerOrigin,
+  ): void {
+    this.restoreConfiguredCanonicalUris =
+      this.scenario === "actor-uri-missing" &&
+      scenario !== "actor-uri-missing" &&
+      organizerOrigin === "configured";
     this.scenario = scenario;
+    this.organizerOrigin = organizerOrigin;
   }
 
   snapshot(): MastodonScenarioSnapshot {
     return {
       scenario: this.scenario,
+      organizerOrigin: this.organizerOrigin,
       notificationEmissions: this.notificationEmissions,
       publicationAttempts: this.publicationAttempts,
       publications: structuredClone(this.publications),
@@ -269,7 +287,7 @@ export class MastodonScenarioStore {
 
   isOrganizerToken(token: string | undefined): boolean {
     return (
-      this.scenario !== "remote-authorization-invalid" &&
+      this.scenario !== "authorization-invalid" &&
       token === mastodonFakeTokens.organizer
     );
   }
@@ -296,35 +314,35 @@ export class MastodonScenarioStore {
   }
 
   getTargetAuthor(origin: string): MastodonAccountFixture {
-    const remote = this.isRemoteScenario();
+    const usesOtherOrigin = this.organizerOrigin === "other";
     const account = createAccount(
-      remote && normalizeOrigin(origin) === this.remoteMastodonOrigin
+      usesOtherOrigin && normalizeOrigin(origin) === this.otherMastodonOrigin
         ? mastodonFakeIds.remoteOrganizerAccount
         : mastodonFakeIds.organizerAccount,
       "organizer",
-      remote
-        ? `organizer@${new URL(this.remoteMastodonOrigin).hostname}`
+      usesOtherOrigin
+        ? `organizer@${new URL(this.otherMastodonOrigin).hostname}`
         : "organizer",
-      remote ? this.remoteMastodonOrigin : origin,
+      usesOtherOrigin ? this.otherMastodonOrigin : origin,
     );
-    if (this.scenario === "remote-organizer-unsupported") {
+    if (this.restoreConfiguredCanonicalUris) {
+      account.uri = `https://configured.test/users/${account.username}`;
+    }
+    if (this.scenario === "actor-uri-missing") {
       delete account.uri;
     }
     return account;
   }
 
   getAuthorizedAccount(origin: string): MastodonAccountFixture {
-    if (
-      this.scenario === "oauth-author-mismatch" ||
-      this.scenario === "remote-oauth-author-mismatch"
-    ) {
+    if (this.scenario === "oauth-author-mismatch") {
       return createAccount(
         mastodonFakeIds.mismatchedAccount,
         "different_author",
-        this.isRemoteScenario()
-          ? `different_author@${new URL(this.remoteMastodonOrigin).hostname}`
+        this.organizerOrigin === "other"
+          ? `different_author@${new URL(this.otherMastodonOrigin).hostname}`
           : "different_author",
-        this.isRemoteScenario() ? this.remoteMastodonOrigin : origin,
+        this.organizerOrigin === "other" ? this.otherMastodonOrigin : origin,
       );
     }
 
@@ -339,8 +357,8 @@ export class MastodonScenarioStore {
 
     return {
       id:
-        this.isRemoteScenario() &&
-        normalizedOrigin === this.remoteMastodonOrigin
+        this.organizerOrigin === "other" &&
+        normalizedOrigin === this.otherMastodonOrigin
           ? mastodonFakeIds.remoteTargetStatus
           : mastodonFakeIds.targetStatus,
       created_at: FIXED_CREATED_AT,
@@ -351,10 +369,16 @@ export class MastodonScenarioStore {
       visibility,
       language: "en",
       uri: `${
-        this.isRemoteScenario() ? this.remoteMastodonOrigin : normalizedOrigin
+        this.organizerOrigin === "other"
+          ? this.otherMastodonOrigin
+          : this.restoreConfiguredCanonicalUris
+            ? "https://configured.test"
+            : normalizedOrigin
       }/users/${author.username}/statuses/${mastodonFakeIds.targetStatus}`,
       url: `${
-        this.isRemoteScenario() ? this.remoteMastodonOrigin : normalizedOrigin
+        this.organizerOrigin === "other"
+          ? this.otherMastodonOrigin
+          : normalizedOrigin
       }/@${author.username}/${mastodonFakeIds.targetStatus}`,
       replies_count: 0,
       reblogs_count: 0,
@@ -438,8 +462,8 @@ export class MastodonScenarioStore {
     scopes: string;
   }): { client_id: string; client_secret: string } {
     this.registrationSequence += 1;
-    const clientId = `remote-client-${this.registrationSequence}`;
-    const clientSecret = `remote-secret-${this.registrationSequence}`;
+    const clientId = `instance-client-${this.registrationSequence}`;
+    const clientSecret = `instance-secret-${this.registrationSequence}`;
     this.registrations.set(clientId, {
       clientId,
       clientSecret,
@@ -457,16 +481,16 @@ export class MastodonScenarioStore {
 
   getSearchStatus(origin: string): MastodonStatusFixture {
     const status = this.getStatus(origin);
-    return this.scenario === "remote-status-mismatch"
+    return this.scenario === "status-mismatch"
       ? {
           ...status,
-          uri: `${this.remoteMastodonOrigin}/users/organizer/statuses/wrong`,
+          uri: `${
+            this.organizerOrigin === "other"
+              ? this.otherMastodonOrigin
+              : normalizeOrigin(origin)
+          }/users/organizer/statuses/wrong`,
         }
       : status;
-  }
-
-  private isRemoteScenario(): boolean {
-    return this.scenario.startsWith("remote-");
   }
 
   private isKnownApplication(clientId: string, redirectUri: string): boolean {

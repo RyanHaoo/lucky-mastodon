@@ -11,10 +11,19 @@ describe("Mastodon OAuth transport", () => {
       .mockResolvedValueOnce(
         Response.json({
           access_token: "organizer-token",
-          scope: "read:accounts read:statuses",
+          scope:
+            "read:accounts read:blocks read:favourites read:search read:statuses",
         }),
       )
-      .mockResolvedValueOnce(Response.json({ id: "account-1" }));
+      .mockResolvedValueOnce(Response.json({ domain: "social.example" }))
+      .mockResolvedValueOnce(
+        Response.json({
+          id: "account-1",
+          uri: "https://social.example/users/organizer",
+          username: "organizer",
+          acct: "organizer",
+        }),
+      );
     const client = createMastodonOAuthClient({
       origin: "https://social.example",
       apiOrigin: "http://mastodon.internal:4000",
@@ -38,13 +47,16 @@ describe("Mastodon OAuth transport", () => {
     ).resolves.toMatchObject({ accessToken: "organizer-token" });
     await expect(client.verifyCredentials("organizer-token")).resolves.toEqual({
       id: "account-1",
-      canonicalActorUri: null,
+      canonicalActorUri: "https://social.example/users/organizer",
     });
 
     expect(String(request.mock.calls[0]?.[0])).toBe(
       "http://mastodon.internal:4000/oauth/token",
     );
     expect(String(request.mock.calls[1]?.[0])).toBe(
+      "http://mastodon.internal:4000/api/v2/instance",
+    );
+    expect(String(request.mock.calls[2]?.[0])).toBe(
       "http://mastodon.internal:4000/api/v1/accounts/verify_credentials",
     );
   });
@@ -52,6 +64,9 @@ describe("Mastodon OAuth transport", () => {
   it("prefers canonical status resolution over a known numeric representation", async () => {
     const request = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === "/api/v2/instance") {
+        return Response.json({ domain: "social.example" });
+      }
       if (url.pathname === "/api/v2/search") {
         return Response.json({
           statuses: [
@@ -60,10 +75,17 @@ describe("Mastodon OAuth transport", () => {
               uri: "https://social.example/users/organizer/statuses/1",
               url: "https://social.example/@organizer/1",
               visibility: "public",
+              created_at: "2026-07-18T00:00:00.000Z",
+              spoiler_text: "",
+              content: "Giveaway",
               account: {
                 id: "account-source",
                 uri: "https://social.example/users/organizer",
+                username: "organizer",
+                acct: "organizer",
+                url: "https://social.example/@organizer",
               },
+              mentions: [],
             },
           ],
         });
@@ -90,7 +112,7 @@ describe("Mastodon OAuth transport", () => {
     ).resolves.toMatchObject({ sourceMastodonStatusId: "status-source" });
     expect(
       request.mock.calls.map(([input]) => new URL(String(input)).pathname),
-    ).toEqual(["/api/v2/search"]);
+    ).toEqual(["/api/v2/instance", "/api/v2/search"]);
   });
 });
 
@@ -236,6 +258,8 @@ describe("remote Mastodon OAuth transport", () => {
       sourceMastodonAccountId: "home-account-1",
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
       canonicalActorUri: "https://remote.example/users/organizer",
+      acct: "organizer@remote.example",
+      url: "https://remote.example/@organizer",
     });
     await client.revoke("remote-user-token");
 

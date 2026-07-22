@@ -109,6 +109,8 @@ export interface CreationFlowRepository {
       accountId: string;
       mastodonAccountId: string;
       canonicalActorUri?: string | null;
+      acct: string;
+      url: string | null;
     };
     targetPost: {
       targetPostId: string;
@@ -128,6 +130,7 @@ export interface CreationFlowRepository {
     scopeSet: string[];
     encryptedCredential: string;
     instanceConnectionId: string;
+    authorizationCheckLeadTimeMs: number;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
@@ -213,6 +216,8 @@ export interface MastodonOAuthClient {
     sourceMastodonAccountId: string;
     canonicalStatusUri?: string | null;
     canonicalActorUri?: string | null;
+    acct: string;
+    url: string | null;
   }>;
   revoke(accessToken: string): Promise<void>;
 }
@@ -645,11 +650,18 @@ function readSafeRequestId(value: unknown): number {
 export type OAuthFailureCode =
   | "invalid_link"
   | "instance_incompatible"
+  | "instance_origin_invalid"
+  | "instance_destination_unsafe"
+  | "instance_redirect_rejected"
+  | "instance_unreachable"
+  | "instance_rate_limited"
+  | "instance_response_invalid"
+  | "instance_target_unsupported"
   | "invalid_state"
   | "oauth_denied"
   | "oauth_exchange_failed"
   | "insufficient_scope"
-  | "author_mismatch"
+  | "identity_mismatch"
   | "browser_binding_mismatch"
   | "instance_origin_blocked"
   | "target_mismatch"
@@ -963,7 +975,7 @@ export async function completeMastodonOAuth(
   );
   if (!organizer) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-    return { ok: false, code: "author_mismatch", redirectPath };
+    return { ok: false, code: "identity_mismatch", redirectPath };
   }
 
   const canonicalIdentityMatches =
@@ -980,13 +992,18 @@ export async function completeMastodonOAuth(
         instanceConnectionId: attempt.instanceConnectionId,
         mastodonAccountId: identity.id,
       });
+  const canEstablishFirstAuthoritativeRepresentation =
+    attempt.canonicalActorUri === null &&
+    attempt.expectedSourceMastodonAccountId === null &&
+    sourceRepresentation === null;
   if (
     canonicalIdentityConflicts ||
     (!canonicalIdentityMatches &&
+      !canEstablishFirstAuthoritativeRepresentation &&
       sourceRepresentation?.account.accountId !== organizer.accountId)
   ) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-    return { ok: false, code: "author_mismatch", redirectPath };
+    return { ok: false, code: "identity_mismatch", redirectPath };
   }
 
   const targetPost = await dependencies.repository.findTargetPost(
@@ -1026,6 +1043,8 @@ export async function completeMastodonOAuth(
           mastodonAccountId: resolved.sourceMastodonAccountId,
           canonicalActorUri:
             resolved.canonicalActorUri ?? identity.canonicalActorUri ?? null,
+          acct: resolved.acct,
+          url: resolved.url,
         },
         targetPost: {
           targetPostId: targetPost.targetPostId,
@@ -1162,7 +1181,7 @@ async function completeRenewalOAuth(
       !hasRequiredScopes(grant.scopes, attempt.oauthClient.requiredScopes)
     ) {
       await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-      return { ok: false, code: "author_mismatch", redirectPath };
+      return { ok: false, code: "identity_mismatch", redirectPath };
     }
     const replaced =
       await dependencies.repository.replaceEventAuthorizationFromRenewal({
@@ -1245,6 +1264,7 @@ export async function confirmPublicGiveawayWithDependencies(
   dependencies: {
     repository: CreationFlowRepository;
     pendingGrants: PendingGrantStore;
+    authorizationCheckLeadTimeMs: number;
     credentialEncryptionKey: string;
     defaultTitle?: string;
     createPublicId?: () => string;
@@ -1291,6 +1311,8 @@ export async function confirmPublicGiveawayWithDependencies(
           scopeSet: [],
           encryptedCredential: "",
           instanceConnectionId: link.instanceConnectionId,
+          authorizationCheckLeadTimeMs:
+            dependencies.authorizationCheckLeadTimeMs,
           closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
           eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
           now: input.now,
@@ -1429,6 +1451,7 @@ export async function confirmPublicGiveawayWithDependencies(
         scopeSet: [...grant.scopes],
         encryptedCredential,
         instanceConnectionId: grant.instanceConnectionId,
+        authorizationCheckLeadTimeMs: dependencies.authorizationCheckLeadTimeMs,
         closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
         eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
         now: input.now,

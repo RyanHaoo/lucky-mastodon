@@ -512,7 +512,7 @@ export function createRemoteMastodonClient(
         JSON_LIMITS.identity,
       );
       const account = normalizeMastodonAccount(
-        requireAccountDto(value),
+        accountDtoForConnection(value),
         origin,
         instanceDomain,
       );
@@ -642,11 +642,8 @@ export function createRemoteMastodonClient(
     }
     return normalizeMastodonAccountPage(
       {
-        accounts: value.map(requireAccountDto),
-        nextCursor: parseNextCursor(
-          response.headers.get("link"),
-          requestOrigin,
-        ),
+        accounts: value.map((account) => accountDtoForConnection(account)),
+        nextCursor: parseNextCursor(response.headers.get("link"), origin),
       },
       origin,
       instanceDomain,
@@ -671,7 +668,7 @@ function validateStatusBinding(
   instanceDomain: string,
 ): NormalizedMastodonStatus {
   const status = normalizeMastodonStatus(
-    requireStatusDto(value),
+    statusDtoForConnection(value),
     origin,
     instanceDomain,
   );
@@ -705,6 +702,32 @@ function validateStatusBinding(
     throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.statusMismatch);
   }
   return status;
+}
+
+function accountDtoForConnection(value: unknown): MastodonAccountDto {
+  const account = requireAccountDto(value);
+  return {
+    ...account,
+    uri: canonicalHttpsUriOrNull(account.uri),
+  };
+}
+
+function statusDtoForConnection(value: unknown): MastodonStatusDto {
+  const status = requireStatusDto(value);
+  return {
+    ...status,
+    uri: canonicalHttpsUriOrNull(status.uri),
+    account: {
+      ...status.account,
+      uri: canonicalHttpsUriOrNull(status.account.uri),
+    },
+  };
+}
+
+function canonicalHttpsUriOrNull(
+  value: string | null | undefined,
+): string | null {
+  return value?.startsWith("https://") ? value : null;
 }
 
 function normalizeExactStatusUrl(value: string): string {

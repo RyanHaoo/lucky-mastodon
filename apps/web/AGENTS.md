@@ -37,12 +37,17 @@ timeline.
   candidate data and internal failure codes.
 - Treat `MASTODON_ORIGIN` as the canonical browser-facing instance origin.
   `MASTODON_API_ORIGIN` is an optional server-side transport override for
-  isolated tests or compatible proxy topologies and must never affect public
-  links or OAuth authorization destinations.
-- Derive remote OAuth destinations only from the persisted canonical actor
-  binding and its guarded registration. Creation and renewal attempts must bind
-  purpose, link, event, origin, registration, actor, home-local account ID,
-  browser nonce, state, and PKCE verifier; never accept a domain from the form.
+  the configured connection in isolated tests or compatible proxy topologies;
+  it must never route other instance connections or affect public links or OAuth
+  authorization destinations.
+- Resolve OAuth destinations only through the persisted opaque instance
+  connection. Creation and renewal attempts bind purpose, link or event,
+  connection, organizer and target internal IDs, browser nonce, state, and PKCE
+  verifier; never accept an origin from the form or infer a mode from the Bot's
+  origin.
+- Match the returned organizer by canonical actor URI when available, otherwise
+  by the exact account representation on the bound connection. Exact target
+  revalidation follows the same canonical-first, representation-second rule.
 - Renewal callbacks replace one active event authorization atomically and do
   not create a web session. Revoke any newly issued token after a binding,
   scope, replay, block, or replacement failure.

@@ -17,6 +17,9 @@ const modelEnvironmentNames = [
   "LLM_MAX_REQUESTS_PER_CREATION_LINK",
   "LLM_REQUEST_TIMEOUT_MS",
 ] as const;
+const eventAuthorizationEnvironmentNames = [
+  "EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS",
+] as const;
 const systemTestRemoteTransportNames = [
   "MASTODON_SYSTEM_TEST_REMOTE_ORIGIN",
   "MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED",
@@ -145,6 +148,15 @@ export async function verifyServiceDefinitions(
     ["System test Compose", systemConfig],
   ] as const) {
     const webEnvironment = config.services?.web?.environment ?? {};
+    const missingEventAuthorizationSetting =
+      eventAuthorizationEnvironmentNames.find(
+        (name) => !(name in webEnvironment),
+      );
+    if (missingEventAuthorizationSetting) {
+      throw new Error(
+        `${description} web service is missing ${missingEventAuthorizationSetting}.`,
+      );
+    }
     const missingWebSetting = modelEnvironmentNames.find(
       (name) => !(name in webEnvironment),
     );
@@ -156,6 +168,15 @@ export async function verifyServiceDefinitions(
 
     for (const [service, definition] of Object.entries(config.services ?? {})) {
       if (service === "web") continue;
+      const exposedEventAuthorizationSetting =
+        eventAuthorizationEnvironmentNames.find(
+          (name) => name in (definition.environment ?? {}),
+        );
+      if (exposedEventAuthorizationSetting) {
+        throw new Error(
+          `${description} ${service} service unexpectedly receives ${exposedEventAuthorizationSetting}.`,
+        );
+      }
       const exposedSetting = modelEnvironmentNames.find(
         (name) => name in (definition.environment ?? {}),
       );
@@ -194,7 +215,7 @@ export async function verifyServiceDefinitions(
       systemEnvironment.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED !==
         "true" ||
       systemEnvironment.MASTODON_SYSTEM_TEST_REMOTE_ORIGIN !==
-        "https://organizer.remote.test" ||
+        "https://organizer.other.test" ||
       systemEnvironment.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN !==
         "http://external-fakes:4000"
     ) {
@@ -280,7 +301,44 @@ export function assertProtectedValuesAbsent(
     (value) => value.length > 0 && text.includes(value),
   );
   if (leaked) {
-    throw new Error(`${description} contains protected authorization data.`);
+    throw new Error(`${description} contains protected event data.`);
+  }
+}
+
+const protectedDiagnosticValues = [
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  "compose-bot-token",
+  "compose-client-secret",
+  "compose-model-fixture-token",
+  "fake-organizer-access-token",
+  "fake-authorization-code",
+  "奖品详情",
+  "participant_one",
+  "participant_two",
+  "participant_three",
+  "participant_four",
+  "organizer@",
+  "/users/organizer",
+  "giveaway</p>",
+] as const;
+
+const protectedDiagnosticPatterns = [
+  /\/api\/auth\/mastodon\/callback\?[^\s]*\b(?:code|state|error)=/iu,
+  /[?&](?:code|state)=[^\s&]+/iu,
+  /(?:callback|redirect_uri)=[^\s&]+/iu,
+] as const;
+
+export function assertDiagnosticContentSafe(
+  description: string,
+  text: string,
+  additionalProtectedValues: readonly string[] = [],
+): void {
+  assertProtectedValuesAbsent(description, text, [
+    ...protectedDiagnosticValues,
+    ...additionalProtectedValues,
+  ]);
+  if (protectedDiagnosticPatterns.some((pattern) => pattern.test(text))) {
+    throw new Error(`${description} contains protected event data.`);
   }
 }
 
@@ -291,17 +349,10 @@ export async function verifyComposeLogsContainNoProtectedValues(
   const logs = await runner.runCompose(["logs", "--no-color"], {
     capture: true,
   });
-  assertProtectedValuesAbsent(
+  assertDiagnosticContentSafe(
     "Compose logs",
     `${logs.stdout}\n${logs.stderr}`,
-    [
-      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-      "compose-bot-token",
-      "compose-client-secret",
-      "compose-model-fixture-token",
-      "fake-organizer-access-token",
-      context.postgresPassword,
-    ],
+    [context.postgresPassword],
   );
 }
 

@@ -1,16 +1,62 @@
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   type CreationFlowRepository,
   confirmPublicGiveawayWithDependencies,
   createMemoryPendingGrantStore,
 } from "./create-flow";
+import {
+  CreateFailureFeedback,
+  classifyCreationOAuthFailure,
+} from "./feedback";
 
 const NOW = new Date("2026-07-18T02:00:00.000Z");
 const acceptPendingGrant = async () => undefined;
 const discardPendingGrant = async () => undefined;
 
 describe("unsupported confirmation options", () => {
+  it.each([
+    ["instance_origin_blocked", "instanceOriginBlocked"],
+    ["instance_destination_unsafe", "instanceUnsafe"],
+    ["instance_incompatible", "instanceIncompatible"],
+    ["instance_unreachable", "instanceUnavailable"],
+    ["instance_response_invalid", "instanceMalformed"],
+    ["oauth_denied", "oauthDenied"],
+    ["identity_mismatch", "authorMismatch"],
+  ] as const)(
+    "maps the content-free setup outcome %s to accessible recovery copy",
+    (code, messageKey) => {
+      expect(classifyCreationOAuthFailure(code)).toBe(messageKey);
+      const message =
+        getWebMessages("zh-CN").PublicGiveaway.failures[messageKey];
+      expect(message).toBeTruthy();
+      expect(message).not.toMatch(
+        /https?:\/\/|client[_ -]?secret|access[_ -]?token/i,
+      );
+    },
+  );
+
+  it("ignores unknown provider outcomes instead of rendering their detail", () => {
+    expect(classifyCreationOAuthFailure("provider_body=secret")).toBeNull();
+  });
+
+  it("associates the setup stopping-state heading and recovery description", () => {
+    const html = renderToStaticMarkup(
+      createElement(CreateFailureFeedback, {
+        title: "无法继续创建抽奖",
+        message: "请稍后重试。",
+      }),
+    );
+
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('aria-labelledby="creation-feedback-title"');
+    expect(html).toContain('aria-describedby="creation-feedback-description"');
+    expect(html).toContain('id="creation-feedback-title"');
+    expect(html).toContain('id="creation-feedback-description"');
+  });
+
   it.each(["llmPrompt", "boostEligibility", "editEvent", "cancelEvent"])(
     "rejects the deferred %s field before event creation",
     async (field) => {
@@ -29,6 +75,7 @@ describe("unsupported confirmation options", () => {
           {
             repository,
             pendingGrants: createMemoryPendingGrantStore(),
+            authorizationCheckLeadTimeMs: 24 * 60 * 60 * 1_000,
             credentialEncryptionKey:
               "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
             revalidatePendingGrant: acceptPendingGrant,
@@ -59,6 +106,7 @@ describe("unsupported confirmation options", () => {
       {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
+        authorizationCheckLeadTimeMs: 24 * 60 * 60 * 1_000,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         revalidatePendingGrant: acceptPendingGrant,
         discardPendingGrant,

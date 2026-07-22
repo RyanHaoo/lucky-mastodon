@@ -127,14 +127,16 @@ bound instance.
 must not depend on whether the organizer happens to share the Bot's origin.
 
 **Independent Test**: For both organizer-origin placements, invalidate the
-token, run the T-24 check, renew as the bound organizer, reject wrong-account
-and replay attempts, and complete freeze with the replacement token.
+token, run the configured pre-deadline check (T-24 by default), renew as the
+bound organizer, reject wrong-account and replay attempts, and complete freeze
+with the replacement token.
 
 **Acceptance Scenarios**:
 
-1. **Given** an event was confirmed at least 24 hours before its deadline,
-   **When** its scheduled validation finds invalid access, **Then** at most one
-   direct warning with an event-bound, one-time renewal link is published.
+1. **Given** an event was confirmed at least the configured authorization-check
+   lead time before its deadline, **When** its scheduled validation finds
+   invalid access, **Then** at most one direct warning with an event-bound,
+   one-time renewal link is published.
 2. **Given** a valid renewal link, **When** the bound organizer authorizes on
    the event's bound instance, **Then** the credential is replaced atomically
    without changing event, organizer, target, deadline, or candidate state.
@@ -252,13 +254,14 @@ cases through setup and renewal and verify no partial mutation or secret leak.
   and draw input MUST use stable global account identity. Draw material MUST use
   canonical actor URI when present and otherwise the deterministic
   `mastodon-account:<origin>:<id>` fallback.
-- **FR-016**: T-24 authorization validation, at-most-once renewal, freeze-time
-  validation, target reads, favorites, organizer blocks, revocation, and local
-  credential deletion MUST follow one connection-bound lifecycle for every
-  event.
+- **FR-016**: Configurable pre-deadline authorization validation (T-24 by
+  default), at-most-once renewal, freeze-time validation, target reads,
+  favorites, organizer blocks, revocation, and local credential deletion MUST
+  follow one connection-bound lifecycle for every event.
 - **FR-017**: Scheduled authorization validation MUST exist exactly once for
-  each event confirmed at least 24 hours before its deadline. Events confirmed
-  later proceed directly to normal freeze-time validation.
+  each event confirmed at least the configured lead time before its deadline.
+  The lead time MUST default to 24 hours. Events confirmed later proceed
+  directly to normal freeze-time validation.
 - **FR-018**: A newly blocked origin MUST reject new setup and renewal but MUST
   NOT by itself stop a confirmed event from using its existing authorization.
 - **FR-019**: If the configured Bot origin appears in the normalized blocklist,

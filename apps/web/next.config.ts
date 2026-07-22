@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
       "@lucky-mastodon/domain":
         "../../packages/domain/src/public-giveaway-core.ts",
       "@lucky-mastodon/mastodon": "../../packages/mastodon/src/index.ts",
+      "./mastodon-identity.js":
+        "../../packages/mastodon/src/mastodon-identity.ts",
       "./public-giveaway-core.js":
         "../../packages/mastodon/src/public-giveaway-core.ts",
       "./remote-instance-client.js":

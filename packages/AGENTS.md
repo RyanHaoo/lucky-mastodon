@@ -9,7 +9,7 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
 | `domain` | Framework-neutral entities, value objects, policies, state transitions, contracts, and stable result or error codes | HTTP, React, Next.js, Express, PostgreSQL access, Mastodon transport, provider/model output, prompts, or translated copy |
 | `db` | PostgreSQL schema and migrations, repositories, persistence mappings, source snapshots, atomic per-link counters, confirmation transactions, leases, locks, and durable task storage | UI, HTTP routes, Mastodon streaming, model transport, transient drafts/provenance, or product policy that can remain persistence-neutral |
 | `i18n` | Framework-neutral locale definitions, catalog access, shared message types, and licensed CLDR-derived timezone label resources | `next-intl`, React, Next.js routing, application rendering, timezone offset calculation, or civil-time validation |
-| `mastodon` | Genuinely shared Mastodon contracts, canonical actor/status normalization, guarded remote-origin policy and transport, remote OAuth/API adapters, REST adapter behavior, and external error classification | Worker streaming lifecycle, recovery loops, web OAuth/session behavior, model prompts/transport, or domain policy |
+| `mastodon` | Genuinely shared Mastodon contracts, canonical actor/status normalization, guarded origin policy and transport, instance OAuth/API adapters, REST adapter behavior, and external error classification | Worker streaming lifecycle, recovery loops, web OAuth/session behavior, model prompts/transport, or domain policy |
 
 ## Package Rules
 
@@ -19,13 +19,17 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
 - Do not create a generic `shared`, `common`, or `utils` package. Place code according to responsibility.
 - Export TypeScript source through each package manifest. Shared packages are consumed as source and do not produce independent release artifacts.
 - Prevent Mastodon transport types and database record shapes from leaking into the domain model; translate them at package or application boundaries.
-- Keep remote instance safety fail-closed: HTTPS default-port origins only,
+- Keep dynamically discovered instance safety fail-closed: HTTPS default-port origins only,
   connect-time DNS validation, no private/special addresses, same-origin bounded
   redirects, endpoint-specific response limits, exact actor/status equality,
   and content-free stable errors.
-- Database identity uses canonical actor/status URIs and home-local IDs. Remote
-  registrations are encrypted and origin-unique; authorizations and renewal
-  links remain event-scoped and cleanup always removes credential ciphertext.
+- Database identity separates global accounts and target posts from
+  connection-scoped Mastodon numeric-ID representations. Resolve canonical URIs
+  first and exact `(connection, Mastodon ID)` representations second; reject
+  rebinding collisions. Each normalized origin has one active connection.
+  Configured client secrets remain environment-owned, dynamic client secrets
+  are encrypted, and every event authorization and renewal link has a non-null
+  connection binding. Cleanup always removes event credential ciphertext.
 - Public database read models may expose application-neutral view contracts,
   but they must project only persisted public data and enforce redaction before
   app rendering.

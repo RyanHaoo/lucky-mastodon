@@ -28,15 +28,15 @@ user-visible behavior and its required verification are implemented. Files in
 
 ## Current State
 
-The repository implements public/unlisted, favorite-only giveaways for local
-and remote organizers. Remote setup binds canonical actor/status identities,
-uses guarded per-origin OAuth registration and event-scoped authorization,
-collects favorites and blocks only from the organizer's home instance, supports
-one event-bound renewal, and deletes credentials after completion or freeze
-failure. Production-container E2E flows exercise two logical Mastodon origins,
-unsafe/incompatible stopping paths, renewal, cleanup, and the unchanged local
-path. The local path has completed a live Mastodon/Quicknet staging exercise;
-the bounded two-live-instance compatibility exercise remains a release gate.
+The repository implements one public/unlisted, favorite-only organizer
+lifecycle for any supported Mastodon instance. Canonical actor/status URIs and
+connection-scoped representations bind identity; every event uses one opaque
+instance connection for creation, renewal, freeze, revocation, and cleanup.
+Production-container E2E flows exercise the same product assertions with the
+organizer origin equal to and different from the Bot origin, including guarded
+failure paths. The earlier configured-origin path has completed a live
+Mastodon/Quicknet staging exercise; the unified two-origin live exercise remains
+a release gate.
 Private events, boost rules, editing, cancellation, and additional locales are
 deferred.
 
@@ -93,6 +93,10 @@ table below and the nearest component guide before making changes.
   Masto.js types, and localization catalogs.
 - Keep app-specific Mastodon workflows in their owning app. Streaming and
   recovery belong to the Worker; OAuth routes and browser sessions belong to web.
+- Business code must not classify organizers as local or remote. Resolve the
+  event's required `instanceConnectionId` through the infrastructure registry;
+  configured credentials and dynamically registered credentials are private
+  provisioning details.
 - Keep synchronous organizer-requested model assistance, production prompts,
   structured-output validation, and transient form merge state in web. Worker
   ingestion may persist the source snapshots web later reads, but the Worker
@@ -118,11 +122,13 @@ scope. `npm run dev:system` builds and starts an isolated, production-image
 Compose stack with local external fakes for interactive full-flow inspection.
 It is intentionally long-lived and command-driven; it does not seed an
 organizer, creation link, event, or notification until `prepare` is instructed.
+`prepare` selects `configured` or `other` organizer origin independently from
+the Mastodon behavior scenario.
 
 The interactive commands are:
 
 ```text
-prepare <mastodon-scenario> <model-scenario> [delay-ms]
+prepare <organizer-origin> <mastodon-scenario> <model-scenario> [delay-ms]
 model <model-scenario> [delay-ms]
 state
 help
@@ -214,6 +220,6 @@ content, prompts, completions, or credentials to its fixtures or reports.
   as server-only operational data. Only content-free stable codes and aggregate
   compatibility results may enter diagnostics.
 - Route local external-fake controls through the typed `createLocalTestClient`
-  boundary. Its `prepareCreationFlow`, `configureModel`, and `readState`
-  operations are shared by interactive development and system E2E; do not add
-  direct test-control `fetch` calls in new harness or browser code.
+  boundary. Its preparation, `configureMastodon`, `configureModel`, and
+  `readState` operations are shared by interactive development and system E2E;
+  do not add direct test-control `fetch` calls in new harness or browser code.
