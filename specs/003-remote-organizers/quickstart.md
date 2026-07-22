@@ -1,205 +1,188 @@
-# Quickstart: Remote Organizer Support
+# Quickstart: Validate the Unified Mastodon Organizer Lifecycle
 
-This guide defines implementation verification. Automated Mastodon, database,
-randomness, and model dependencies remain controlled local resources.
+This guide validates one organizer lifecycle across the configured Bot origin
+and another compatible Mastodon origin. The `003-remote-organizers` directory
+name is historical; test expectations must not expose local/remote product
+modes.
 
 ## Prerequisites
 
+- Node.js 24 and the repository dependencies installed with `npm install`.
+- Docker available for PostgreSQL integration and isolated Compose tests.
+- The pinned browser installed once with `npm run test:browser:install`.
+- No developer `.env`, live Mastodon, live drand, or model service is contacted
+  by automated validation.
+
+## Gate 0 — Design consistency
+
+Review these artifacts as one decision set:
+
+- [spec.md](spec.md)
+- [research.md](research.md)
+- [data-model.md](data-model.md)
+- [contracts/](contracts/)
+- [plan.md](plan.md)
+- [tasks.md](tasks.md)
+
+Required outcomes:
+
+- No organizer lifecycle is defined by `local`, `remote`, Bot-origin equality,
+  or a nullable OAuth registration.
+- Canonical URI preference and the origin-scoped numeric-ID fallback agree in
+  the specification, model, contracts, and tasks.
+- Every creation link, event authorization, and renewal link has a non-null
+  instance connection.
+- Migration strategy is a fresh baseline with local/staging reset, not data
+  conversion or backfill.
+- Gate 5 remains separately authorized and pending.
+
+Run the Speckit requirements checklist and non-destructive cross-artifact
+analysis before the Gate 0 documentation commit.
+
+## Gate 1 — Identity and connection foundation
+
+Write the unit and PostgreSQL integration tests first. They must prove:
+
+1. canonical actor/status URI matching;
+2. `(connection, Mastodon ID)` fallback when a URI is absent;
+3. later URI attachment without changing internal identity;
+4. canonical and representation collision refusal under concurrency;
+5. one normalized connection per instance origin;
+6. configured credentials remain environment-owned while dynamic credentials
+   remain encrypted;
+7. bare `acct` is qualified with `/api/v2/instance` WebFinger `domain`;
+8. startup rejects a blocklist containing the configured Bot origin.
+
+Run:
+
 ```powershell
-npm install
-npm run test:browser:install
-```
-
-Do not put live Mastodon client secrets, user tokens, target content, callback
-parameters, or operator block data in fixtures, tracked environment files,
-screenshots, logs, or reports.
-
-## Static and Focused Verification
-
-Run the repository gates:
-
-```powershell
-npm run typecheck
-npm run build
-npm run precommit
 npm test
 npm run test:integration
-npm run test:coverage
-npm run test:static
+npm run typecheck
+npm run db:migrations:check
 ```
 
-Focused unit coverage must prove:
+Expected: all affected package tests and typechecks pass, with no secret or
+origin-specific mode exposed through business interfaces.
 
-- canonical actor/status URI parsing, exact equality, origin derivation, IDNA,
-  hostname case, trailing-dot/default-port normalization, and rejection of
-  credentials, HTTP, IP literals, custom ports, or mismatched origins;
-- socket-time rejection of every private/special IPv4/IPv6 class, IPv4-mapped
-  IPv6, mixed safe/unsafe DNS answers, and rebinding on a later connection;
-- same-origin relative redirects, hop limits, loops, cross-origin/cross-port
-  rejection, and non-forwarding of authorization/client credentials;
-- endpoint timeouts and decoded response-size limits with and without
-  `Content-Length`;
-- Mastodon metadata validation, 4.3 capability baseline, S256, required scopes,
-  exact endpoint origins, dynamic registration parsing, and secret-free errors;
-- state, PKCE, attempt-cookie, purpose, link, origin, registration, actor, and
-  status binding for setup and renewal;
-- wrong account, same-named account, swapped cookie/state/link/purpose,
-  insufficient scope, provider denial, repeated callback, expired attempt, and
-  restart behavior;
-- exact-URL status resolution, home-local ID persistence, target deletion,
-  author/visibility/URI mismatch, and no Bot-copy fallback;
-- open-by-default operator policy, normalized block parsing, invalid config,
-  blocks before/after link issuance, blocked renewal, and continued confirmed
-  event reads;
-- canonical candidate actor deduplication and actor-based block exclusion;
-- durable retry classification, task payload validation, frozen-list
-  immutability, one revocation attempt, and mandatory local ciphertext deletion;
-- localized web/Bot mappings and content-free diagnostics;
-- setup, renewal, recovery, and error accessibility at desktop and supported
-  mobile viewport.
+## Gate 2 — Ingestion and creation OAuth
 
-Review the exact pinned `@atproto-labs/fetch-node` version and lockfile diff as
-part of dependency review. Confirm its guarded lookup, redirect defaults,
-license, Node 24 support, and transitive Undici selection before accepting an
-upgrade.
+Run the same Worker and web contract cases with:
 
-## PostgreSQL Integration Verification
+- organizer origin equal to the Bot origin;
+- organizer origin different from the Bot origin.
 
-Integration tests use Testcontainers PostgreSQL and must cover:
+For both placements, verify mention ingestion creates one connection-bound
+link, OAuth verifies the exact organizer, authoritative target revalidation
+succeeds, and the confirmation UI displays a fully qualified handle.
 
-1. migration of existing same-instance rows without inventing canonical URIs;
-2. partial uniqueness for actor/status URIs and home-local IDs;
-3. duplicate Bot notifications and alternate Bot-local status IDs converging on
-   one canonical target and creation link;
-4. concurrent first registration/link persistence and reuse of one encrypted
-   registration row;
-5. remote confirmation atomically creating one event, authorization, close
-   task, publication task, and optional T-24 health task;
-6. committed response-loss retry returning the same event without a pending
-   grant or credential replacement;
-7. one renewal link per event and concurrent/repeated callback replacing the
-   credential at most once;
-8. operator-blocked renewal leaving existing authorization unchanged;
-9. candidate observations/exclusions deduplicating by actor URI;
-10. completion/freeze failure moving authorization to cleanup, and repeated
-    cleanup clearing ciphertext exactly once while preserving only stable
-    outcome metadata;
-11. registration invalidation creating no silent rebind for existing links or
-    events;
-12. migration/schema checks rejecting invalid credential-state combinations.
+Negative cases must include wrong account, same username on another origin,
+missing canonical URI with valid representation fallback, exact target
+mismatch, swapped callback, browser-binding mismatch, replay, expiry, denial,
+insufficient scope, blocked origin, unsafe redirect, and incompatible instance.
+The configured-origin case must reproduce the former callback mismatch
+regression.
 
-## Isolated Compose Verification
+Run:
 
-Validate both Compose contracts, then run the isolated system suite:
+```powershell
+npm test
+npm run test:integration
+npm run precommit
+```
+
+Expected: origin placement changes only provider/transport composition; product
+results and stable failures remain identical.
+
+## Gate 3 — Event lifecycle and fresh migration baseline
+
+Verify through unit and PostgreSQL tests:
+
+1. every qualifying event receives exactly one T-24 authorization health task;
+2. invalid credentials create at most one renewal link;
+3. renewal verifies the bound global account and representation and replaces
+   credentials atomically at most once;
+4. freeze verifies the authoritative organizer/target, reads favorites and
+   organizer blocks on the event connection, excludes by internal account ID,
+   and freezes canonical-or-fallback material;
+5. newly blocking an origin prevents setup/renewal but does not interrupt an
+   existing-token freeze;
+6. completion and freeze failure attempt revocation then delete local
+   ciphertext even when revocation is unconfirmed;
+7. migrations `0000`–`0003` and old Drizzle snapshots are replaced by one
+   generated baseline, with no compatibility/backfill migration.
+
+Run:
+
+```powershell
+npm test
+npm run test:integration
+npm run precommit
+npm run db:migrations:check
+```
+
+Expected: all lifecycle tests pass for both organizer-origin placements and no
+transitional nullable mode field remains.
+
+## Gate 4 — Isolated system proof
+
+Validate both Compose configurations before starting the isolated system:
 
 ```powershell
 docker compose --env-file tests/compose/validation.env config --quiet
 docker compose --env-file tests/compose/validation.env --file compose.yaml --file compose.test.yaml config --quiet
-npm run test:system
+npm run test:all
 ```
 
-The external fake exposes distinct Bot and organizer Mastodon identities and
-origins. Scenario control continues exclusively through
-`createLocalTestClient`; browser/harness code adds no direct control fetches.
-The test-only remote transport mapping must be absent from the production
-Compose configuration and unavailable unless the isolated system-test guards
-pass.
+The production-container E2E suite must prove:
 
-The complete E2E scenario proves:
+- creation and confirmation on both origin placements;
+- fully qualified handles;
+- invalid T-24 authorization, renewal, wrong account, replay, and successful
+  freeze after renewal;
+- favorite collection, organizer block exclusion, frozen candidates, draw,
+  Bot publication, and credential cleanup;
+- blocked, unsafe, unreachable, incompatible, and malformed instance stopping
+  paths;
+- URI-missing fallback and later URI attachment;
+- no secret, callback value, target content, candidate identity, or block data
+  in diagnostics and artifacts.
 
-1. a remote public/unlisted author mentions the Bot;
-2. the Worker binds canonical actor/status URIs, probes compatibility,
-   registers/caches an app, and publishes one direct setup link;
-3. the browser authorizes on the organizer origin with state, PKCE, and matching
-   attempt cookie;
-4. web verifies the actor, resolves the exact status, and shows the existing
-   manual/assisted confirmation without instance or URL input;
-5. confirmation creates one event and origin-bound authorization;
-6. favorites and organizer blocks come only from the organizer origin;
-7. the Worker freezes once, draws once, publishes through the Bot origin, and
-   exposes the existing public reproducibility data;
-8. cleanup attempts remote revocation and removes local ciphertext.
-
-Additional controlled system scenarios prove:
-
-- a same-named wrong-origin account and swapped callback create no event or
-  durable user token;
-- duplicate/alternate Bot-local representations create one link/event;
-- blocked, unsafe DNS, cross-origin redirect, incompatible metadata, denied,
-  malformed, timeout, and unavailable origins stop safely with localized
-  feedback;
-- an invalid token at T-24 creates one renewal link, matching renewal succeeds,
-  and wrong/blocked/repeated renewal does not replace authorization;
-- blocking an instance after event confirmation prevents renewal but does not
-  stop existing-token freeze work;
-- outage before freeze follows bounded visible failure, while outage after
-  freezing neither changes candidates nor redraws;
-- failed revocation still deletes local ciphertext and emits no secret.
-
-Compose healthchecks remain process-liveness checks and never contact either
-Mastodon fake.
-
-## Interactive Full-Flow Inspection
-
-Start the long-lived system only through the documented yielded persistent
-session:
+Run a final static review:
 
 ```powershell
-npm run dev:system
+rg -n "OrganizerInstanceClassification|classifyOrganizerInstance|isRemoteScenario|isRemote|oauthRegistrationId.*null|null.*oauthRegistrationId" apps packages tests
 ```
 
-Wait for `DEV_SYSTEM_READY`, record the printed project/web/artifacts markers,
-prepare the remote-organizer scenario through the existing command protocol,
-and inspect the printed web URL with bounded browser probes. Confirm:
+Expected: results are absent from business and fake classification code. A
+transport filename or historical test fixture may retain the word `remote`
+only when it describes guarded network mechanics, never organizer behavior.
 
-- the organizer is never asked for a domain or post URL;
-- the authorization hostname is the bound organizer origin;
-- loading, errors, restart guidance, and renewal are localized and accessible;
-- no public page exposes active candidates, instance block data, or secrets;
-- the completed page matches an equivalent same-instance event.
+Review `doc/init/prd.md`, `doc/init/spec.md`, `doc/init/tech.md`,
+`doc/testing.md`, `doc/operations/compose.md`, validation evidence, README, and
+affected AGENTS guides. README may describe the automated implementation but
+must leave the live compatibility gate incomplete.
 
-Send `stop`, wait for `DEV_SYSTEM_STOPPED`, and use only the exact printed
-Compose project for documented fallback cleanup if required.
+## Gate 5 — Live staging evidence (not authorized here)
 
-## Bounded Live Mastodon Compatibility Exercise
+Stop after Gate 4. Do not reset staging, deploy, run live OAuth, or contact live
+instances without a separate explicit authorization from the user.
 
-This is a manual release activity, not CI. Use two controlled test accounts on
-distinct Mastodon 4.3+ instances and synthetic public/unlisted posts. Do not use
-real user content.
+After that authorization, the operator procedure is:
 
-Record only:
+1. Resolve and display the exact staging Compose project, database, current
+   revision, and intended replacement revision before any mutation.
+2. Confirm the approved reset target is staging only, then deploy matched web
+   and Worker images from one revision.
+3. With controlled accounts, verify one organizer on the Bot origin and one on
+   another origin can create and complete an event.
+4. Invalidate one event token, complete renewal, and verify successful freeze.
+5. Confirm qualified handles, result publication, revocation attempt, and
+   ciphertext cleanup.
+6. Record only version, revision, timestamps, pass/fail, and stable content-free
+   failure codes in the validation report.
+7. Only after the user confirms success, update validation status and README
+   roadmap state, then create the Gate 5 documentation commit.
 
-- Lucky Mastodon application version/source revision;
-- both Mastodon version strings and test date;
-- pass/fail for metadata, registration, PKCE authorization, actor/status
-  resolution, favorites, blocks, renewal, revocation, and result publication;
-- stable content-free failure codes where applicable.
-
-Do not record origins when the report is public, app client IDs/secrets, user
-tokens, callbacks, post content, candidate identities, organizer block data, or
-raw API responses.
-
-Exercise:
-
-1. confirm metadata advertises same-origin endpoints, S256, and required
-   scopes;
-2. publish a supported remote mention and complete authorization/confirmation;
-3. add deterministic test favorites and a blocked test account;
-4. advance/await deadline and verify candidate exclusion, freeze, result, Bot
-   publications, and public verification material;
-5. run one controlled invalid-authorization renewal;
-6. complete one event and verify remote token invalidation plus local cleanup;
-7. repeat one same-instance smoke flow to catch regression.
-
-If either instance uses a different actor/API origin arrangement, unsupported
-redirect, missing actor URI, missing metadata, or missing PKCE, record it as a
-bounded compatibility result rather than weakening the production policy.
-
-## Completion Gate
-
-After implementation and all applicable checks pass, update
-`doc/init/prd.md`, `doc/init/spec.md`, `doc/init/tech.md`, `doc/testing.md`,
-`doc/operations/compose.md`, relevant component guides, environment examples,
-localization catalogs, and the dependency notice/review record in the same
-change. Update the README roadmap only after the complete remote flow and
-required verification are finished.
+Never record account names, tokens, OAuth parameters, post content, candidate
+identities, organizer blocks, client credentials, or provider response bodies.

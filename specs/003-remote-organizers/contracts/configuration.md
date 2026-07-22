@@ -4,96 +4,84 @@
 
 | Variable | Required | Default | Consumers | Purpose |
 | --- | --- | --- | --- | --- |
-| `MASTODON_BLOCKED_ORIGINS` | No | empty | Web and Worker | Comma-separated normalized HTTPS origins denied for new remote setup and renewal |
+| `MASTODON_BLOCKED_ORIGINS` | No | empty | Web and Worker | Comma-separated normalized public HTTPS instance origins denied for new setup and renewal |
 
 Parsing rules:
 
-- split on commas, trim surrounding whitespace, and ignore empty segments;
+- split on commas, trim whitespace, and ignore empty segments;
 - require an absolute HTTPS origin without credentials, path beyond `/`,
-  query, fragment, IP-literal host, or non-default port;
+  query, fragment, IP literal, or non-default port;
 - normalize hostname case, IDNA form, trailing dot, and implicit port;
-- reject invalid values and values that duplicate after normalization;
-- parse once during process startup; malformed configuration fails startup
-  with the variable name and a content-free reason, never the full configured
-  value;
-- an empty set means every otherwise safe, compatible public Mastodon origin is
-  eligible.
+- reject invalid or duplicate normalized values at startup with only the
+  variable name and a content-free reason;
+- reject startup when the set contains the normalized configured Bot origin;
+- an empty set admits every otherwise safe and compatible instance.
 
-Worker checks the set before compatibility probing, registration, or issuing a
-new creation link. Web checks it again before setup start, confirmation, renewal
-start, and renewal completion. Confirmed event reads, health checks, freeze,
-revocation, and result work do not consult the admission set.
+Worker checks admission before compatibility probing, dynamic registration,
+or creation-link issuance. Web checks it before setup start, confirmation,
+renewal start, and renewal completion. Existing event health reads, freeze,
+revocation, result publication, and cleanup do not consult the set.
 
 ## Existing Mastodon Configuration
 
-- `MASTODON_ORIGIN` remains the configured Bot's canonical origin.
-- `MASTODON_API_ORIGIN` remains only the configured Bot's optional server-side
-  transport override. It must never become a generic remote-origin proxy or
-  alter public links/OAuth destinations.
-- `MASTODON_CLIENT_ID` and `MASTODON_CLIENT_SECRET` remain the configured
-  Bot-origin OAuth application used for same-instance organizers.
-- `APP_ORIGIN` supplies the exact callback and public link origin registered on
-  remote instances.
-- `CREDENTIAL_ENCRYPTION_KEY` encrypts remote application secrets, event user
-  tokens, creation tokens, and renewal tokens. It remains server-only and must
-  be identical in web and Worker.
+- `MASTODON_ORIGIN` is the configured Bot's public canonical origin and the
+  origin of its required instance connection.
+- `MASTODON_API_ORIGIN` is an optional server-side transport override for that
+  configured connection only. It never changes public identity, OAuth
+  destinations, callback bindings, or event business behavior.
+- `MASTODON_CLIENT_ID` and `MASTODON_CLIENT_SECRET` provision the configured
+  origin's connection. Its secret is not copied into PostgreSQL.
+- `APP_ORIGIN` supplies the exact callback and public-link origin for every
+  instance connection.
+- `CREDENTIAL_ENCRYPTION_KEY` encrypts dynamically registered application
+  secrets, event user tokens, creation tokens, and renewal tokens. Web and
+  Worker require the same key.
 
-No operator supplies remote client IDs or client secrets. Successful dynamic
-registrations are encrypted in PostgreSQL and bound to their exact origin,
-callback URI, scope set, and registration version.
+No operator supplies credentials for other origins. Their OAuth applications
+are dynamically registered and encrypted in PostgreSQL. Business code sees
+only an opaque `instanceConnectionId`; configured versus dynamic provisioning
+is private to the connection registry.
 
 ## Test-Only Transport Isolation
 
-The isolated Compose workflow needs two logical Mastodon origins without
-contacting the internet. It may select an origin-aware fake transport only
-through the system-test overlay and injected adapter boundary.
+The isolated Compose workflow may emulate multiple logical Mastodon origins
+through an injected, origin-aware fake transport.
 
-Requirements:
+- Production Compose, images, `.env.example`, and staging configuration expose
+  no general instance transport override.
+- `compose.test.yaml` may enable a clearly test-only mode and enumerate exact
+  fake canonical/transport origins.
+- Runtime accepts the bypass only in explicit system-test mode with a loopback
+  public app URL and the configured Bot already using the external fake.
+- The bypass replaces guarded DNS/socket connection only. Origin validation,
+  redirects, identity matching, OAuth scopes, callback binding, timeouts, and
+  response limits remain active.
+- Unit and integration tests inject Fetch/DNS collaborators directly.
+- Healthchecks never contact a fake Mastodon origin.
 
-- `compose.yaml`, production images, `.env.example`, and staging configuration
-  expose no general remote-origin transport override;
-- `compose.test.yaml` may set a clearly test-only mode and exact organizer fake
-  canonical/transport origins;
-- runtime rejects the bypass unless the explicit system-test mode is set, the
-  public app URL is loopback, the configured Bot already uses the external fake,
-  and the requested canonical origin exactly matches the harness value;
-- the bypass is injected below origin/identity policy but replaces guarded DNS
-  connection only; cross-origin redirects, URI matching, scopes, callback
-  binding, credential placement, timeouts, and response validation remain
-  active;
-- ordinary unit/integration tests inject Fetch/DNS collaborators directly and
-  do not read process environment;
-- healthchecks never call either fake Mastodon origin.
+Fake configuration separates `organizerOrigin` from behavior/failure scenario.
+It must not use local/remote mode flags or scenario-name prefixes as product
+state.
 
 ## Deployment Wiring
 
-- Pass `MASTODON_BLOCKED_ORIGINS` to both web and Worker in `compose.yaml`.
-- Document an empty safe default in `.env.example` and
-  `.env.staging.example`; do not place real origins in tracked examples.
-- The database migration must run before either updated app starts because both
-  read canonical URI and registration fields.
-- Remote registration requires outbound HTTPS and DNS. Operations guidance must
-  recommend defense-in-depth egress denial for private, link-local, and cloud
-  metadata ranges without making a cloud firewall part of the baseline.
-- App origin or required-scope changes create a new registration key. Existing
-  event authorizations retain their old registration until cleanup.
+- Pass `MASTODON_BLOCKED_ORIGINS` to both applications.
+- Keep tracked example values empty; never include real blocked origins.
+- Apply the fresh unified-schema baseline before starting either updated app.
+  Local and staging databases are reset rather than migrated.
+- Dynamic registration requires outbound HTTPS and guarded DNS/socket access.
+  Operations may recommend defense-in-depth egress denial for private,
+  link-local, and cloud-metadata ranges.
+- Callback, scope, or registration-version changes create a new active
+  connection and retire the prior one. Existing events retain their bound
+  connection through cleanup.
 
 ## Diagnostics
 
-Allowed configuration diagnostics:
+Allowed diagnostics include whether the block set is empty, its normalized
+count, stable invalid-field category, registration version, connection UUID,
+and whether isolated test transport is active.
 
-- whether the block set is empty;
-- count of normalized blocked origins;
-- invalid field category and stable code;
-- remote registration version;
-- whether system-test transport mode is enabled in the isolated test stack.
-
-Prohibited diagnostics:
-
-- complete blocked-origin values;
-- client IDs or secrets;
-- registration responses;
-- event/creation/renewal tokens or digests;
-- OAuth state, code, verifier, callback query, or access token;
-- target content, candidate lists, organizer blocks, or remote response bodies.
-
+Never log complete configured block values, client credentials, registration
+responses, user tokens, token digests, OAuth callback data, target content,
+candidate/block pages, or provider response bodies.

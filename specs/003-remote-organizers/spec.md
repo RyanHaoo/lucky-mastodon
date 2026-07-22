@@ -1,442 +1,383 @@
-# Feature Specification: Remote Organizer Support
+# Feature Specification: Unified Mastodon Organizer Lifecycle
 
-**Feature Branch**: `[003-remote-organizers]`
+**Feature Branch**: `[003-remote-organizers]` (historical identifier)
 
 **Created**: 2026-07-21
 
-**Status**: Draft
+**Revised**: 2026-07-22
 
-**Input**: User description: "support organizers from remote instances"
+**Status**: Approved for implementation
+
+**Input**: Support organizers on any eligible Mastodon instance without exposing
+or preserving a local-versus-remote product mode.
 
 ## Clarifications
 
 ### Session 2026-07-21
 
-- Q: What remote-instance admission policy should this feature require? → A: Any safe, compatible public Mastodon instance is eligible by default; operators may block specific instances.
-- Q: When may an HTTPS redirect to a different hostname establish the authoritative organizer instance? → A: Never; cross-origin redirects are unsupported, and every normalized HTTPS origin is a separate instance.
-- Q: What should happen when an operator blocks an instance that already has active events? → A: The block prevents new setup and renewal, while confirmed events continue under their existing authorization.
+- Any safe, compatible public Mastodon instance is eligible by default;
+  operators may block specific instances.
+- Cross-origin redirects never change the authoritative instance. Every
+  normalized HTTPS origin is a separate instance, and instance-domain changes
+  are unsupported for an existing setup or event.
+- Blocking an instance prevents new setup and renewal while confirmed events
+  may finish with their existing authorization.
 
-## User Scenarios & Testing *(mandatory)*
+### Session 2026-07-22
 
-### User Story 1 - Authorize a Remote Organizer (Priority: P1)
+- The user and business workflows do not distinguish organizers by whether
+  their instance also hosts the Bot. The configured Bot origin is an
+  infrastructure concern only.
+- Local and staging data may be reset and the migration history squashed. No
+  backward-compatible schema, data backfill, or legacy-mode adapter is required
+  for this unpublished MVP.
+- The configured Bot origin uses hoster-provided OAuth application credentials
+  behind the same opaque instance-connection interface used by every event.
+  Other origins use dynamically registered OAuth applications.
+- Every organizer and candidate is displayed with a fully qualified federated
+  handle using the WebFinger domain reported by the relevant Mastodon instance.
+- A deployment whose configured Bot origin appears in the instance blocklist is
+  invalid and must fail startup.
+- Canonical actor and status URIs are preferred global identifiers. When an
+  eligible Mastodon response omits one, the scoped pair of normalized instance
+  origin and Mastodon numeric ID is the permitted fallback. A bare numeric ID is
+  never a global identity.
 
-An organizer whose Mastodon account belongs to a different instance from the
-Bot can mention the Bot in a public or unlisted target post, open the private
-setup link, authorize on the target post author's home instance, and reach the
-existing giveaway confirmation experience.
+## User Scenarios and Testing *(mandatory)*
 
-**Why this priority**: Remote identity verification is the capability that
-removes the current same-instance restriction. No later event behavior is safe
-unless the product can prove that the authorized remote account authored the
-target post.
+### User Story 1 - Authorize the Target-Post Author (Priority: P1)
 
-**Independent Test**: Can be tested with a Bot instance and one distinct
-compatible organizer instance by publishing a supported mention, opening the
-resulting setup link, authorizing as the author, and verifying that the
-confirmation form is shown without requiring the organizer to enter an
-instance domain or target-post URL.
+An organizer publishes a supported post that mentions the Bot, follows the
+private setup link, and authorizes on the instance authoritative for that post.
+The organizer reaches one confirmation experience regardless of where the Bot
+is hosted.
+
+**Why this priority**: Proving the author and target before event creation is
+the trust boundary for every later giveaway operation.
+
+**Independent Test**: Run the same creation contract with an organizer origin
+equal to and different from the Bot origin. Both reach confirmation; a different
+account, origin, target, or callback attempt is refused.
 
 **Acceptance Scenarios**:
 
-1. **Given** the author of a public or unlisted post belongs to a compatible
-   remote Mastodon instance and directly mentions the Bot, **When** the mention
-   is processed, **Then** the Bot sends that author one direct setup reply with
-   a creation link bound to the remote author, home instance, and target post.
-2. **Given** the remote author opens a valid creation link, **When**
-   authorization starts, **Then** the organizer is sent to the authoritative
-   home instance identified from the target post rather than being asked to
-   supply or choose an instance.
-3. **Given** the target-post author grants the required event-scoped access on
-   the authoritative home instance, **When** the authorization result is
-   verified, **Then** the organizer reaches the same manual and optional
-   assisted confirmation experience available to a same-instance organizer.
-4. **Given** a different account, a same-named account from another instance,
-   or an authorization result bound to another creation attempt, **When** that
-   user returns from authorization, **Then** access is refused, no event or
-   event credential is stored, and localized recovery guidance is shown.
-5. **Given** the target post or its author cannot be confirmed by its
-   authoritative home instance, **When** the setup attempt is checked, **Then**
-   the system does not fall back to the Bot instance's copy or accept
-   browser-supplied identity claims.
+1. **Given** an eligible organizer directly mentions the Bot in a public or
+   unlisted target post, **When** the mention is processed, **Then** the Bot
+   sends that author one direct setup reply containing a creation link already
+   bound to the organizer, target post, and authoritative instance connection.
+2. **Given** a valid creation link, **When** authorization begins, **Then** the
+   organizer is sent to the bound instance without entering an instance domain
+   or target-post URL.
+3. **Given** the target-post author grants the required access, **When** the
+   callback is verified, **Then** the authoritative account and status
+   representations are recorded and the existing confirmation experience is
+   shown.
+4. **Given** another account, another instance, another target, or a callback
+   from another browser attempt, **When** the callback returns, **Then** no event
+   or event credential is stored and localized recovery guidance is shown.
+5. **Given** the Bot origin and organizer origin are the same for one case and
+   different for another, **When** otherwise identical setup journeys run,
+   **Then** their business results and failure codes are identical.
 
 ---
 
-### User Story 2 - Run a Remote Organizer's Giveaway (Priority: P2)
+### User Story 2 - Complete a Giveaway (Priority: P2)
 
-A verified remote organizer can confirm the existing public or unlisted,
-favorite-only giveaway. The event then collects favorites and the organizer's
-block exclusions from the authoritative home instance, freezes candidates,
-draws once, and publishes the same transparent result as a same-instance event.
+A verified organizer confirms the existing public or unlisted, favorite-only
+giveaway. At the deadline, the system uses the event's bound instance connection
+to revalidate the target, collect favorites and organizer blocks, freeze
+candidates, draw once, publish through the Bot, and remove the event credential.
 
-**Why this priority**: Authorization has value only if the event can complete
-correctly across the instance boundary without weakening candidate integrity,
-privacy, or reproducibility.
+**Why this priority**: Authorization is useful only if the giveaway completes
+without weakening candidate integrity, privacy, or reproducibility.
 
-**Independent Test**: Can be tested by confirming a remote organizer's event,
-adding eligible favorites and an organizer-blocked account, advancing past the
-deadline, and verifying the frozen candidates, result, and Bot publications.
+**Independent Test**: Confirm equivalent events on two organizer origins, add
+eligible favorites and an organizer-blocked account, advance both deadlines,
+and verify equivalent frozen snapshots, results, publications, and credential
+cleanup.
 
 **Acceptance Scenarios**:
 
-1. **Given** a verified remote organizer has a valid creation link, **When**
-   they confirm valid settings, **Then** exactly one event is created for the
-   authoritative target post and the Bot publishes the existing
-   visibility-matched event notification.
-2. **Given** a remote organizer's event reaches its deadline, **When**
-   favorites and block exclusions are collected, **Then** both are obtained
-   under that event's authorization from the authoritative home instance and
-   the existing eligibility and exclusion rules are applied.
-3. **Given** a remote event has a frozen candidate list, **When** its result is
-   determined and published, **Then** the public timeline exposes the same
-   candidates, winners, reproducibility material, and publication state as an
-   equivalent same-instance event.
-4. **Given** duplicate or differently represented federated notifications for
-   the same authoritative target post, **When** they are processed or confirmed
-   concurrently, **Then** they produce no more than one creation path and one
-   event.
+1. **Given** a verified organizer and valid settings, **When** confirmation is
+   submitted, **Then** exactly one event is created for the authoritative target
+   and the event retains a non-null opaque instance-connection binding.
+2. **Given** an event reaches its deadline, **When** freeze begins, **Then**
+   status validation, favorites, and organizer blocks are read through the same
+   event authorization and authoritative instance connection.
+3. **Given** a person is observed through more than one Mastodon
+   representation, **When** candidates and exclusions are normalized, **Then**
+   the person receives at most one candidacy and an organizer block excludes
+   that same global account.
+4. **Given** a frozen candidate list, **When** the result is determined or
+   publication is retried, **Then** the list is unchanged and the result is
+   never redrawn.
+5. **Given** completion or freeze failure, **When** cleanup runs, **Then**
+   revocation is attempted against the issuing instance and encrypted token
+   material is deleted even if revocation cannot be confirmed.
 
 ---
 
-### User Story 3 - Renew Remote Event Authorization (Priority: P3)
+### User Story 3 - Renew Event Authorization (Priority: P3)
 
-A remote organizer receives the existing event-bound warning when a longer
-event's authorization becomes invalid and can renew access on the same
-authoritative home instance before freezing.
+An organizer receives an event-bound warning when scheduled validation finds an
+invalid event authorization and may replace it once before freeze on the same
+bound instance.
 
-**Why this priority**: Remote credentials are more exposed to independent
-instance policy and availability changes. Renewal preserves a valid event
-without turning event-scoped access into permanent account access.
+**Why this priority**: Every event token can expire or be revoked; reliability
+must not depend on whether the organizer happens to share the Bot's origin.
 
-**Independent Test**: Can be tested by invalidating a remote event credential,
-running the scheduled health check, completing the one-time renewal flow on the
-original home instance, and then freezing the event successfully.
+**Independent Test**: For both organizer-origin placements, invalidate the
+token, run the T-24 check, renew as the bound organizer, reject wrong-account
+and replay attempts, and complete freeze with the replacement token.
 
 **Acceptance Scenarios**:
 
-1. **Given** a remote event has at least 24 hours remaining and its scheduled
-   authorization check finds invalid access, **When** the warning is published,
-   **Then** the organizer receives one localized direct notification containing
-   an event-bound, one-time renewal link.
-2. **Given** the organizer opens a valid renewal link, **When** the original
-   target-post author authorizes on the event's authoritative home instance,
-   **Then** the event's credential is replaced without changing the event,
-   target post, organizer identity, deadline, or candidate state.
-3. **Given** renewal is attempted from another instance or account, **When**
-   the result returns, **Then** the existing credential is not replaced and the
-   event remains subject to normal freeze-time authorization validation.
-4. **Given** remote authorization is invalid when freezing begins, **When** it
-   cannot be validated or renewed, **Then** the event enters the existing
-   visible freeze-failure path and produces no winner.
+1. **Given** an event was confirmed at least 24 hours before its deadline,
+   **When** its scheduled validation finds invalid access, **Then** at most one
+   direct warning with an event-bound, one-time renewal link is published.
+2. **Given** a valid renewal link, **When** the bound organizer authorizes on
+   the event's bound instance, **Then** the credential is replaced atomically
+   without changing event, organizer, target, deadline, or candidate state.
+3. **Given** a different account, connection, browser attempt, expired link, or
+   replay, **When** renewal returns, **Then** the existing credential is not
+   replaced.
+4. **Given** authorization is invalid when freeze starts and was not renewed,
+   **When** validation fails, **Then** the event follows the existing visible
+   freeze-failure path and produces no winner.
 
 ---
 
-### User Story 4 - Understand Unsupported Remote Instances (Priority: P4)
+### User Story 4 - Stop Safely on Unsupported Instances (Priority: P4)
 
-An organizer on an unsafe, unreachable, or incompatible remote instance gets a
-clear localized explanation and a safe stopping point instead of a broken
-redirect, partial event, or misleading success state.
+An organizer on an unsafe, blocked, unreachable, incompatible, or
+identity-inconsistent instance receives a localized stopping point rather than
+a broken redirect, partial event, or misleading success state.
 
-**Why this priority**: Federation is an external compatibility boundary. Clear
-failure behavior prevents partial records and makes the supported scope honest
-without promising universal compatibility.
+**Why this priority**: Federation is an external security and compatibility
+boundary, so failure behavior must remain explicit and fail closed.
 
-**Independent Test**: Can be tested with unreachable, unsafe-destination,
-incompatible, denied-access, and malformed-authorization scenarios and by
-verifying that each stops before event creation without exposing secrets.
+**Independent Test**: Drive blocked, unsafe-destination, incompatible,
+unreachable, malformed, denied, identity-mismatch, and cross-origin redirect
+cases through setup and renewal and verify no partial mutation or secret leak.
 
 **Acceptance Scenarios**:
 
-1. **Given** the authoritative home instance is unreachable or lacks a required
-   capability, **When** setup or renewal is attempted, **Then** the organizer
-   sees localized instance-specific recovery guidance and no event is created
-   or falsely renewed.
-2. **Given** target-post metadata resolves to an unsafe network destination or
-   fails identity consistency checks, **When** it is evaluated, **Then** no
-   organizer credential is requested and no privileged request is sent to that
-   destination.
-3. **Given** a compatible remote instance temporarily fails after event
-   creation, **When** event work is attempted, **Then** bounded recovery follows
-   the existing event failure rules without changing the frozen list or
-   redrawing a determined result.
+1. **Given** setup or renewal targets a blocked, unreachable, or incompatible
+   instance, **When** the attempt is evaluated, **Then** it stops with localized
+   recovery guidance and no event is created or falsely renewed.
+2. **Given** an origin resolves to an unsafe destination or redirects across
+   origins, **When** a server request is attempted, **Then** no credential is
+   sent and no privileged request reaches that destination.
+3. **Given** an already-confirmed event's origin is newly blocklisted, **When**
+   freeze begins, **Then** the existing authorization may still be used subject
+   to destination-safety, compatibility, and normal failure rules; new setup
+   and renewal remain prohibited.
 
-### Edge Cases
+## Edge Cases
 
-- Two accounts with the same username on different instances are distinct
-  organizers and cannot authorize each other's creation links or events.
-- Numeric account and post identifiers are scoped to their issuing instance;
-  equal identifiers from different instances do not establish identity or
-  target-post equivalence.
-- Instance origins that differ only by hostname case, a trailing dot, or the
-  implicit default HTTPS port are compared consistently. Same-origin redirects
-  cannot change the bound organizer, target post, or authorization destination;
-  redirects to another origin are rejected.
-- If the author renames, migrates, or replaces their account after the creation
-  link is issued, the new identity does not silently inherit the old link. The
-  organizer must start a new supported mention when authorship can no longer be
-  proven for the bound identity.
-- If the remote target post is deleted, becomes unsupported visibility, changes
-  authoritatively in a way that invalidates the source snapshot, or becomes
-  inaccessible before confirmation, no event is created.
-- If a remote instance becomes unreachable after confirmation, event work
-  retries only within the existing bounded policy and never substitutes data
-  from another instance's federated copy.
-- If an operator blocks an instance after an event is confirmed, that event may
-  continue its existing authorization lifecycle and privileged requests. The
-  block prevents new setup and renewal for that instance but does not bypass
-  destination-safety checks or existing event failure rules.
-- If remote revocation cannot be acknowledged after completion or freeze
-  failure, local credential deletion is not postponed indefinitely and the
-  revocation failure remains diagnosable without retaining the plaintext
-  credential.
-- Candidate accounts may themselves belong to any federated instance; their
-  identity remains instance-scoped and duplicate representations of the same
-  account receive at most one candidacy.
-- A callback copied from one browser session, creation link, instance, or event
-  cannot complete another authorization or renewal attempt.
+- Same-named accounts on different instances are distinct until canonical
+  actor identity proves otherwise. Neither may authorize the other's link.
+- Equal numeric account or status IDs from different instance connections are
+  unrelated. Fallback identity always includes normalized origin and entity
+  type.
+- A later canonical URI may attach to an existing origin-scoped representation
+  without changing the internal entity ID. A canonical URI or representation
+  that is already bound to another entity fails closed and is never rebound.
+- A canonical URI can join multiple instance representations of the same actor
+  or target. Confirmation still requires the representation resolved through
+  the event's bound authoritative connection.
+- Instance origins normalize hostname case, trailing dot, and the implicit
+  HTTPS port consistently. Custom ports, credentials, fragments, IP literals,
+  unsafe addresses, and cross-origin redirects are rejected.
+- If an organizer migrates or the authoritative origin changes, the new origin
+  is a different instance. Existing links and authorizations do not transfer;
+  the organizer starts from a new mention.
+- If a target is deleted, becomes private/direct, changes author, or cannot be
+  resolved authoritatively before confirmation, no event is created.
+- Cross-instance target resolution prefers canonical status URI, then exact
+  status URL. Numeric-ID fallback is accepted only on the same bound connection.
+- A callback copied across browser sessions, purposes, creation links, renewal
+  links, connections, or events cannot complete another attempt.
+- Candidate accounts may belong to any Mastodon instance. Display handles are
+  qualified even when an API returns a bare local `acct` value.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: The system MUST accept a direct Bot mention in a public or
-  unlisted target post when the author belongs to a different compatible
-  Mastodon instance from the Bot.
-- **FR-002**: The system MUST bind each creation link to one authoritative
-  target post, organizer identity, and organizer home instance before the link
-  is delivered.
-- **FR-003**: The system MUST determine the authorization destination from
-  trusted federated target-post and author information; an organizer MUST NOT
-  need to enter an instance hostname or target-post URL to use a valid link.
-- **FR-004**: The system MUST treat any safe, compatible public Mastodon
-  instance as eligible without prior operator approval, while allowing an
-  operator to block specific instances. It MUST validate that a remote
-  authorization destination is permitted and supports the capabilities
-  required for the event before accepting its authorization result. A block
-  MUST prevent new setup and renewal for that instance but MUST NOT interrupt a
-  confirmed event's use of its existing event-scoped authorization.
-- **FR-005**: The system MUST require event-scoped authorization on the bound
-  organizer home instance before showing the confirmation form.
-- **FR-006**: The system MUST verify that the authorized account is the
-  authoritative author of the bound target post using identity that is scoped
-  to its issuing instance; a display name, username alone, or coincident local
-  identifier MUST NOT be sufficient.
-- **FR-007**: The system MUST resolve the target post to its authoritative
-  home-instance representation and MUST NOT treat differing local copies or
-  identifiers as different events when they represent the same authoritative
-  post.
-- **FR-008**: The system MUST revalidate the authoritative target post's author
-  and supported visibility before the first valid confirmation creates an
+- **FR-001**: The system MUST support the same public/unlisted,
+  favorite-only giveaway lifecycle for an organizer on any eligible Mastodon
+  instance, including the instance configured for the Bot.
+- **FR-002**: Product, domain, web-flow, and Worker business contracts MUST NOT
+  classify organizers or events as local or remote, branch on equality with the
+  Bot origin, or infer behavior from a nullable OAuth-registration field.
+- **FR-003**: Every creation link, OAuth attempt, event authorization, renewal
+  link, and event MUST bind to a non-null opaque instance connection before it
+  can advance.
+- **FR-004**: The system MUST determine the authoritative instance from trusted
+  federated actor/status metadata or exact target URL data and MUST NOT accept a
+  browser-supplied origin as authority.
+- **FR-005**: The configured Bot origin MUST be represented by the same
+  connection abstraction as other origins. Its hoster-provided client
+  credentials and trusted transport selection MUST remain private to the lower
+  infrastructure layer.
+- **FR-006**: Eligible non-configured origins MUST use a guarded connection and
+  reusable dynamically registered OAuth application without exposing its
+  provisioning kind to business code.
+- **FR-007**: The system MUST prefer canonical actor URI for account identity
+  and canonical status URI for target identity when supplied by a supported
+  response.
+- **FR-008**: When a canonical URI is absent, the system MUST use an
+  entity-typed fallback containing normalized instance origin and Mastodon
+  numeric ID. It MUST NOT compare or persist a bare numeric ID as global
+  identity.
+- **FR-009**: Accounts and target posts MUST have stable internal identities and
+  MAY have multiple instance-scoped Mastodon representations. Canonical and
+  representation bindings MUST be concurrency-safe and MUST reject rebinding.
+- **FR-010**: A canonical URI learned later MUST attach to the matching existing
+  representation without changing the internal account or target-post ID.
+- **FR-011**: Every stored and displayed Mastodon handle MUST be fully qualified
+  as `username@domain`. If an instance returns a bare `acct`, the system MUST
+  append the instance's reported WebFinger domain, not the Bot host.
+- **FR-012**: Authorization MUST verify that the returned account is the bound
+  target author by canonical URI when available, otherwise by the account
+  representation on the bound instance connection.
+- **FR-013**: Before confirmation, the system MUST resolve and revalidate the
+  exact authoritative target, author, and supported visibility through the
+  bound connection. It MUST NOT substitute a stale federated copy.
+- **FR-014**: The first valid confirmation MUST atomically create one event,
+  consume its creation link, retain the event credential, and schedule required
+  work. Concurrent or recovered confirmation MUST return the same event.
+- **FR-015**: Publication limits, candidate observations, organizer exclusions,
+  and draw input MUST use stable global account identity. Draw material MUST use
+  canonical actor URI when present and otherwise the deterministic
+  `mastodon-account:<origin>:<id>` fallback.
+- **FR-016**: T-24 authorization validation, at-most-once renewal, freeze-time
+  validation, target reads, favorites, organizer blocks, revocation, and local
+  credential deletion MUST follow one connection-bound lifecycle for every
   event.
-- **FR-009**: A verified remote organizer MUST receive the existing
-  confirmation behavior, including manual entry, optional configured model
-  assistance, validation, exact deadline preview, and explicit favorite-only
-  eligibility selection.
-- **FR-010**: The first valid remote confirmation MUST atomically create one
-  event, consume the creation link, retain that event's authorization, and
-  schedule the existing event work; concurrent or recovered submissions MUST
-  return the same event.
-- **FR-011**: Each remote event authorization MUST remain bound to one event,
-  one organizer identity, and one authoritative home instance and MUST NOT be
-  shared with another event or used as persistent user authorization.
-- **FR-012**: Favorite collection, organizer-block exclusions, authorization
-  health checks, and freeze-time authorization validation for a remote event
-  MUST use the event's authoritative home instance and event-scoped access.
-- **FR-013**: The system MUST apply the existing candidate limit, deduplication,
-  exclusion, freezing, draw, publication, and public-timeline rules without
-  weakening them for remote events.
-- **FR-014**: Bot setup, event, failure, and result notifications MUST continue
-  to originate from the deployment's Bot account and preserve the target
-  post's supported visibility semantics across the instance boundary.
-- **FR-015**: At most one creation path and one event may exist for the same
-  authoritative target post, including when federation exposes multiple local
-  representations or delivers duplicate notifications.
-- **FR-016**: Publication limits MUST attribute a remote organizer by an
-  instance-scoped identity so unrelated same-named accounts neither share nor
-  evade an organizer's allowance.
-- **FR-017**: When scheduled renewal applies and the bound instance is not
-  operator-blocked, the system MUST send one direct, event-bound renewal link
-  and accept replacement authorization only from the event's bound organizer
-  on its authoritative home instance. An operator-blocked instance MUST NOT
-  receive or complete renewal.
-- **FR-018**: Completion, freeze failure, expired setup links, and expired
-  renewal links MUST follow the existing credential revocation and deletion
-  lifecycle for remote authorizations.
-- **FR-019**: An unsafe, unreachable, incompatible, or identity-inconsistent
-  instance MUST be rejected with a stable failure outcome before event creation;
-  the system MUST NOT fall back to less authoritative federated data.
-- **FR-020**: Private and direct target posts, boost or combined eligibility,
-  editing, cancellation, persistent user authorization, additional locales,
-  and non-Mastodon Fediverse platforms MUST remain outside this feature.
+- **FR-017**: Scheduled authorization validation MUST exist exactly once for
+  each event confirmed at least 24 hours before its deadline. Events confirmed
+  later proceed directly to normal freeze-time validation.
+- **FR-018**: A newly blocked origin MUST reject new setup and renewal but MUST
+  NOT by itself stop a confirmed event from using its existing authorization.
+- **FR-019**: If the configured Bot origin appears in the normalized blocklist,
+  both web and Worker MUST fail startup with a stable content-free configuration
+  error.
+- **FR-020**: Completion and freeze failure MUST attempt issuer-bound token
+  revocation and delete encrypted event credential material even when the
+  issuer does not confirm revocation.
+- **FR-021**: Bot notifications and publications MUST continue through the
+  configured Bot account and preserve supported visibility semantics. Bot
+  publication is separate from organizer-authoritative event reads.
+- **FR-022**: Private/direct target posts, boost or combined eligibility,
+  editing, cancellation, persistent organizer accounts, additional locales,
+  non-Mastodon platforms, and origin migration of existing events remain out of
+  scope.
 
-### Privacy, Federation, and Localization Requirements *(mandatory where applicable)*
+### Privacy, Federation, and Localization Requirements
 
-- **PFL-001**: Creation-link secrets, renewal-link secrets, authorization
-  results, event credentials, and privileged remote-instance responses MUST NOT
-  appear in public pages, public Bot messages, client-visible state,
-  operator-facing diagnostics, or logs.
-- **PFL-002**: A remote event credential MUST be presented only to the
-  authoritative instance that issued it and MUST NOT be sent to the Bot's
-  instance, another remote instance, or the configured model service.
-- **PFL-003**: Remote-instance discovery and redirects MUST reject destinations
-  that are not permitted public network services. Server-side discovery,
-  authorization, token, and privileged API requests MUST reject cross-origin
-  redirects and preserve the bound instance and identity across every
-  authorization round trip. Browser navigation through an external login page
-  MUST NOT change the bound origin or the destination for privileged requests.
-- **PFL-004**: The system MUST use authoritative remote-instance data for
-  target-post ownership, supported visibility, favorites, and organizer block
-  exclusions; a potentially stale Bot-instance copy MUST NOT override it.
-- **PFL-005**: Remote support remains limited to public and unlisted target
-  posts. It MUST NOT expose private-event data, organizer block data, creation
-  links, or authorization material through public event surfaces.
-- **PFL-006**: Optional model assistance for a remote target post MUST retain
-  the existing disclosure, content minimization, attempt limit, and manual
-  fallback rules; remote-instance metadata and authorization material MUST NOT
-  be added to model input.
-- **PFL-007**: Every new setup, compatibility, identity, renewal, and failure
-  message visible to an organizer or published by the Bot MUST resolve through
-  the predefined `zh-CN` localization resources.
+- **PFL-001**: Creation and renewal secrets, OAuth state and codes, PKCE
+  verifiers, application credentials, event tokens, privileged responses, and
+  organizer block data MUST NOT enter public pages, public Bot messages,
+  client-visible state, fixtures, diagnostics, or logs.
+- **PFL-002**: A user token or OAuth client secret MUST be presented only to the
+  exact normalized instance connection that issued it. Cross-origin redirects
+  MUST never receive credentials.
+- **PFL-003**: Arbitrary-origin discovery and API calls MUST use HTTPS,
+  socket-time DNS/address enforcement, bounded same-origin redirects, timeouts,
+  response-size limits, and stable content-free failure codes.
+- **PFL-004**: OAuth attempts MUST bind purpose, browser nonce, creation or
+  renewal link, connection, organizer, target, locale, expiry, and one-time
+  state consumption. Pre-confirmation user tokens remain ephemeral and
+  encrypted event tokens remain server-only.
+- **PFL-005**: Optional model assistance MUST retain its existing disclosure,
+  content minimization, attempt limit, and manual fallback. Instance metadata,
+  identity bindings, and authorization material MUST NOT be added to model
+  input.
+- **PFL-006**: All new organizer-visible and Bot-visible messages MUST resolve
+  through predefined `zh-CN` localization resources.
 
-### Reliability and Recovery Requirements *(mandatory where applicable)*
+### Reliability and Recovery Requirements
 
-- **RR-001**: Duplicate federated delivery, alternate local representations,
+- **RR-001**: Duplicate notification delivery, alternate representations,
   repeated callbacks, concurrent confirmation, and task retries MUST NOT create
-  duplicate links, events, candidates, authorization replacements, or Bot
-  publications.
-- **RR-002**: A remote-instance timeout, denial, malformed response, redirect,
-  or compatibility failure before confirmation MUST leave no event or durable
-  event credential and MUST preserve a safe retry or restart path where one is
-  possible.
-- **RR-003**: A remote-instance failure after confirmation MUST use the existing
-  bounded retry and visible event-failure behavior and MUST NOT obtain the
-  missing data from a different instance.
-- **RR-004**: Once a candidate list is frozen, later remote-instance changes or
-  outages MUST NOT change it; once a result is determined, recovery or
-  publication retries MUST NOT redraw it.
-- **RR-005**: A renewal callback MUST replace authorization at most once and
-  only after all event, organizer, instance, and callback bindings are
-  revalidated.
-- **RR-006**: After event completion or freeze failure, the system MUST attempt
-  remote revocation and MUST delete locally retained event authorization even
-  when the remote instance cannot confirm revocation.
-- **RR-007**: Compatibility or security failures MUST identify a stable,
-  content-free reason suitable for organizer feedback and operator diagnosis
-  without exposing target-post content, block information, or credentials.
+  duplicate links, events, candidates, renewal replacements, or publications.
+- **RR-002**: A setup or renewal timeout, denial, malformed response,
+  compatibility failure, redirect violation, or identity mismatch MUST leave no
+  partial event or replacement credential.
+- **RR-003**: A failure after confirmation MUST use the existing bounded retry
+  and visible event-failure rules and MUST NOT switch to another instance
+  representation to obtain privileged event data.
+- **RR-004**: Frozen candidates and determined results MUST remain immutable
+  across retries, later identity enrichment, instance outages, and publication
+  recovery.
+- **RR-005**: Task payloads MUST contain internal IDs only and load connection
+  and credential context at execution time.
+- **RR-006**: Stable diagnostic outcomes MUST be content-free and MUST NOT reveal
+  origins when doing so would expose protected workflow data.
 
-### Verification and Maintainability Requirements *(mandatory)*
+## Key Entities
 
-- **VM-001**: Focused automated tests MUST prove instance-scoped identity
-  comparison, authoritative target-post equivalence, hostname normalization,
-  unsafe-destination rejection, callback binding, and same-named account
-  separation.
-- **VM-002**: Automated integration coverage MUST exercise successful and
-  failing remote authorization, confirmation, renewal, favorites, block
-  exclusions, revocation, duplicate delivery, and remote-instance outage
-  behavior using distinct controlled Bot and organizer instances.
-- **VM-003**: One isolated automated end-to-end scenario MUST prove the complete
-  remote path from a federated mention through authorization on the organizer's
-  home instance to a published, inspectable result without contacting live
-  external services.
-- **VM-004**: Existing same-instance automated scenarios MUST remain passing so
-  remote support does not regress the local organizer path.
-- **VM-005**: The compatibility policy and release evidence MUST document the
-  supported Mastodon expectations and a bounded live cross-instance staging
-  exercise; the feature does not claim compatibility with every server version
-  or non-Mastodon Fediverse platform.
-- **VM-006**: Product, feature, technical, testing, operations, localization,
-  and component guidance MUST be updated wherever the implementation changes
-  supported scope, authorization setup, diagnostics, configuration, or
-  verification procedures.
-
-### Key Entities *(include if feature involves data)*
-
-- **Federated Organizer Identity**: The target-post author identified by an
-  authoritative, instance-scoped identity rather than a username or local
-  numeric identifier alone.
-- **Remote Organizer Instance**: The organizer's authoritative Mastodon service,
-  identified by one normalized HTTPS origin and including its compatibility
-  status and the safety decision that permits or denies event authorization.
-  Another origin is a different instance even when one redirects to the other.
-- **Authoritative Target Post Reference**: The stable association between the
-  target post as observed by the Bot and the representation controlled by the
-  organizer's home instance; it is the uniqueness boundary for creation and the
-  source of authorship and visibility verification.
-- **Remote Authorization Attempt**: A short-lived setup or renewal attempt bound
-  to one link, browser session, organizer, authoritative instance, target post,
-  and intended purpose.
-- **Remote Event Authorization**: The event-scoped credential and issuing
-  instance used only for one event's verification, favorites, block exclusions,
-  health checks, renewal, and revocation lifecycle.
-- **Remote Compatibility Outcome**: A stable, content-free result stating
-  whether an instance is usable or why setup, renewal, or event work stopped.
+- **Instance Connection**: Opaque binding to one normalized Mastodon origin and
+  the infrastructure needed to authorize and call it. Provisioning kind and
+  OAuth application secrets are not business fields.
+- **Account**: Stable internal global identity with optional canonical actor
+  URI, deterministic fallback key, fully qualified handle, and one or more
+  instance-scoped account representations.
+- **Account Representation**: One connection's Mastodon numeric account ID for
+  an account.
+- **Target Post**: Stable internal giveaway target with optional canonical
+  status URI, deterministic fallback key, author, immutable source snapshots,
+  and one or more instance-scoped status representations.
+- **Target Post Representation**: One connection's Mastodon numeric status ID
+  for a target post.
+- **Creation Link**: One-time private setup capability bound to account, target,
+  connection, and expiry.
+- **Event Authorization**: Encrypted event-scoped user credential bound to one
+  event, organizer, target, and connection, with validation, replacement,
+  revocation, and deletion state.
+- **Renewal Link**: At-most-once private capability created for an invalid event
+  authorization and bound to the same organizer, target, connection, and event.
+- **Candidate Observation**: Instance response normalized to a global account;
+  frozen eligibility and exclusions reference the account rather than a local
+  Mastodon ID.
 
 ## Success Criteria *(mandatory)*
 
-### Measurable Outcomes
-
-- **SC-001**: In the supported remote-organizer scenario, the author reaches the
-  confirmation form after one authorization round trip without entering an
-  instance hostname or target-post URL.
-- **SC-002**: The complete controlled cross-instance acceptance scenario
-  produces exactly one event, one frozen candidate snapshot, one result, and
-  one published result for one remote target post.
-- **SC-003**: Across tests for a wrong account, a same-named account on another
-  instance, a swapped callback, and an inconsistent target-post authority,
-  100% of attempts are refused and zero events or event credentials are stored.
-- **SC-004**: For a completed remote event, the public timeline displays 100%
-  of the frozen candidates and winners plus all reproducibility material
-  required for the equivalent same-instance event.
-- **SC-005**: Duplicate and alternate-representation delivery of one remote
-  target post results in no more than one creation path and one event.
-- **SC-006**: In every tested unsafe, unreachable, incompatible, denied, and
-  malformed remote-instance case, the organizer receives a localized failure
-  outcome, no partial event is created, and no secret appears in public output
-  or diagnostics.
-- **SC-007**: In all tested normal-completion and freeze-failure cases, zero
-  usable event credentials remain locally retained after credential cleanup
-  finishes, including when remote revocation cannot be confirmed.
-- **SC-008**: All existing same-instance acceptance scenarios continue to pass
-  unchanged after remote-organizer support is introduced.
+- **SC-001**: The same automated creation, confirmation, renewal, freeze, draw,
+  publication, and cleanup contract passes with organizer origin equal to and
+  different from the Bot origin.
+- **SC-002**: Automated static checks find no organizer/event business mode
+  named local or remote, no `isRemote` classifier, no Bot-origin equality branch
+  that changes business behavior, and no nullable-registration mode inference.
+- **SC-003**: Concurrency tests prove one connection per normalized origin,
+  collision-safe account/status representation upserts, later canonical-URI
+  attachment, one event per target, and at-most-once renewal replacement.
+- **SC-004**: Every account shown in web, Bot, and public read models uses a
+  fully qualified federated handle.
+- **SC-005**: Unsafe, blocked, incompatible, unreachable, malformed,
+  wrong-account, wrong-target, swapped-callback, expired, replay, and revocation
+  failure cases stop without partial mutation or secret leakage.
+- **SC-006**: Unit, PostgreSQL integration, coverage, static, build, production
+  Compose, and two-origin system gates pass from a fresh database generated by
+  the squashed baseline migration.
+- **SC-007**: The bounded two-controlled-account staging exercise succeeds on
+  the configured Bot instance and another instance before release validation is
+  marked complete.
 
 ## Assumptions
 
-- The existing public/unlisted, favorite-only giveaway flow, optional model
-  assistance, candidate rules, draw behavior, and public timeline remain the
-  baseline; this feature changes organizer-instance reach, not event rules.
-- A compatible remote instance is a publicly reachable Mastodon service that
-  can authoritatively identify the organizer and target post and grant the
-  event-scoped access required by the existing lifecycle. Universal Mastodon
-  version compatibility is not assumed.
-- The Bot receives enough trusted federated metadata with a supported mention
-  to identify the target post author's home instance without asking the
-  organizer to type an arbitrary destination.
-- The organizer's home instance is authoritative for authorship, target-post
-  visibility, favorites, organizer blocks, event authorization, and revocation;
-  the Bot instance remains authoritative for its own outbound notifications.
-- Account migration or identity replacement does not transfer an existing
-  creation or renewal link. A newly authoritative identity starts from a new
-  mention rather than inheriting a credential or pending event.
-- Each normalized HTTPS origin is a separate instance. Cross-origin redirects
-  and instance-domain migration are unsupported; an organizer on a new origin
-  must start from a new supported mention. Same-origin redirects and external
-  browser login pages may be used only when they do not alter the bound origin
-  or the destination of privileged requests.
-- Any safe, compatible public Mastodon instance is eligible without prior
-  operator approval unless the operator has blocked it. How a deployment
-  establishes trust with each eligible remote instance and represents operator
-  blocks is a planning decision. After a supported setup link is issued, the
-  organizer must not need operator intervention, and the chosen approach must
-  preserve event-level authorization isolation and self-hosting without
-  requiring a persistent user-level grant.
-- Operator blocks are prospective admission controls: they prevent new setup
-  and renewal but do not interrupt confirmed events or invalidate their
-  existing event-scoped authorization. Runtime destination-safety,
-  compatibility, authorization, and bounded failure checks still apply.
-- One deployment still binds one Bot account and runs one Worker. Remote
-  organizers do not connect or coordinate separate Lucky Mastodon deployments.
-- Private events, additional eligibility rules, editing, cancellation,
-  additional locales, persistent organizer accounts, non-Mastodon platforms,
-  and an unbounded live compatibility matrix remain deferred.
-- Automated verification uses controlled external services. Live validation is
-  a separate, bounded release exercise and does not use real user content as a
-  fixture.
+- The Mastodon compatibility baseline exposes the OAuth, account, status,
+  favorites, blocks, search, instance metadata, and revocation capabilities
+  defined by the implementation contracts.
+- The reported instance `domain` is the WebFinger domain used to qualify bare
+  local `acct` values; API calls remain bound to the normalized connection
+  origin.
+- Every normalized HTTPS origin is a separate instance. Existing link and event
+  authority never follows an origin change.
+- This feature is still an unpublished MVP. Local and staging databases may be
+  discarded, migration history may be replaced by one fresh baseline, and no
+  production data conversion or backward compatibility is required.
+- The `003-remote-organizers` branch and directory names remain only as
+  historical identifiers and do not define product or architecture terminology.

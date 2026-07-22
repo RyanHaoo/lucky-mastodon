@@ -2,23 +2,21 @@
 
 ## Global Rules
 
-- Durable task payloads contain internal UUIDs or Bot-local notification IDs
-  only. They never contain origins, canonical URIs, callback values, protected
-  link tokens, OAuth application credentials, event user tokens, candidate
-  pages, block data, or response bodies.
-- Handlers load current bindings transactionally, then construct the exact
-  trusted Bot-origin or guarded remote-origin adapter.
-- Idempotency keys identify the logical transition, not an attempt number.
-- Remote failures map to stable codes. Retryable timeout/network/rate-limit/5xx
-  outcomes may reschedule through the existing `retry_pending` state under a
-  bounded task-specific policy. Identity, origin, redirect, scope, malformed
-  response, block, and 4xx compatibility failures are terminal.
-- Logs include task type, internal task/event ID, attempt count, and stable code
-  only. They exclude external payloads and secrets.
+- Durable payloads contain internal UUIDs or Bot notification IDs only. They do
+  not contain origins, canonical URIs, OAuth data, protected tokens,
+  credentials, candidate/block pages, or provider responses.
+- Handlers load one required `instanceConnectionId` and resolve the common
+  instance gateway. Business handlers never compare with Bot origin, inspect
+  connection provisioning, or select a local/remote mode.
+- Masto.js is used only for Bot notification, streaming, and publication work.
+- Idempotency keys identify logical transitions, not attempts.
+- Retryable timeout/network/rate-limit/5xx errors may schedule bounded retries.
+  Identity, representation collision, unsafe destination, redirect, scope,
+  malformed response, admission, and other stable compatibility errors are
+  terminal unless explicitly stated.
+- Logs contain task type, internal IDs, attempt count, and stable code only.
 
 ## Mention Preparation
-
-Existing task:
 
 ```text
 process_mention_notification
@@ -26,32 +24,30 @@ payload: { notificationId }
 idempotency: one accepted/ignored record per Bot notification
 ```
 
-Remote-supported behavior:
+Uniform behavior for every organizer origin:
 
-1. load the Bot notification through the trusted Masto.js adapter;
-2. classify supported visibility and direct Bot mention;
-3. require canonical status and actor URIs from the normalized Status DTO;
-4. normalize and require one matching home origin;
-5. reject the current operator block before remote contact;
-6. run guarded OAuth compatibility metadata checks;
-7. load or create the exact encrypted remote registration;
-8. transactionally upsert canonical organizer/target bindings, record the
-   notification, create at most one creation link bound to the registration,
-   and enqueue one creation-link publication.
+1. load the Bot notification through the Bot-channel adapter;
+2. validate supported visibility and direct Bot mention;
+3. normalize available actor/status URIs and exact status URL;
+4. determine the authoritative source origin without comparing it with the Bot
+   origin;
+5. resolve one admitted instance connection, provisioning it when necessary;
+6. transactionally upsert organizer/target global identities and their
+   Bot-observed representations;
+7. create at most one creation link with a required connection binding; and
+8. enqueue one creation-link Bot publication.
 
-Duplicate notification IDs, alternate Bot-local representations with the same
-canonical status URI, concurrent execution, and task retry converge on one
-target, link, and publication. A lost app-registration response may create an
-orphan remote application but cannot create duplicate local links/events.
+Canonical URI is preferred for convergence. If missing, the connection-scoped
+Mastodon ID is used. Alternate representations attach only after exact
+resolution; collisions fail closed. Duplicate notifications, concurrent work,
+and retries converge on one target, link, and publication.
 
-Before link creation, transient remote network/server/rate-limit failures use a
-small bounded retry budget. Exhaustion or terminal incompatibility records a
-stable reason and enqueues the existing localized unsupported-feedback path
-when a safe Bot reply target is available.
+Transient connection probes use a small bounded retry budget. An ambiguous
+dynamic registration POST is not automatically repeated. Exhausted or terminal
+compatibility failure records a stable reason and uses existing localized
+unsupported feedback when a safe Bot reply representation exists.
 
 ## Authorization Health
-
-New task:
 
 ```text
 check_event_authorization
@@ -60,24 +56,27 @@ idempotency: check_event_authorization:<eventId>
 runAt: deadline minus 24 hours
 ```
 
-Schedule only when event creation occurs at least 24 hours before its deadline.
-On execution:
+Schedule for every event confirmed at least 24 hours before its deadline. No
+legacy backfill is required because the database is reset to the fresh
+baseline.
 
-- no-op for terminal events, deleted authorization, or an already-created
-  renewal link;
-- verify credentials at the event authorization's issuing origin and require
-  exact actor/home-account binding;
-- valid authorization completes without publication;
-- 401/403 means invalid authorization;
-- operator-blocked invalid authorization produces no renewal link;
-- invalid, non-blocked authorization transactionally creates one renewal link
-  and enqueues one direct warning publication;
-- transient remote failure retries within a bounded window that finishes
-  before the deadline and never treats availability as revocation.
+Execution:
+
+- no-op for terminal events, deleted credentials, or an existing renewal link;
+- load the required connection and verify credentials through the common
+  gateway;
+- match the organizer by canonical actor URI when present, otherwise by exact
+  connection-scoped representation;
+- treat valid authorization as completion without publication;
+- treat 401/403 as invalid authorization;
+- create one renewal link and one direct warning publication for eligible
+  invalid authorization;
+- do not create or publish renewal when the connection origin is currently
+  blocked; and
+- retry transient instance failures within a bounded window ending before the
+  deadline without interpreting availability failure as revocation.
 
 ## Renewal Warning Publication
-
-New task:
 
 ```text
 publish_authorization_renewal
@@ -86,40 +85,34 @@ idempotency: publish_authorization_renewal:<renewalLinkId>
 ```
 
 Load and decrypt the protected renewal token only inside the handler. Publish a
-localized direct Bot reply mentioning the organizer and linking to the web
-renewal page. Bot publication uses the trusted configured Bot adapter and the
-existing publication allowance/idempotency boundary.
-
-Repeated execution returns the stored published result. Expired, used, missing,
-or operator-blocked links do not publish. Publication failure records a stable
-code without exposing the renewal URL/token.
+localized direct Bot reply mentioning the organizer by fully qualified handle
+and linking to the existing renewal page. Repeated execution returns the stored
+publication. Expired, used, missing, or blocked links do not publish.
 
 ## Close and Freeze
 
-Existing close/freeze tasks continue to own state advancement. Before remote
-candidate collection:
+Existing close/freeze tasks use one event lifecycle:
 
-1. load/decrypt the active event token and exact issuing registration/origin;
-2. verify credentials and exact organizer actor/home-account binding;
-3. read the home-local target status and require exact status URI, actor URI,
-   supported visibility, and home-local status/account IDs;
-4. paginate favorites and organizer blocks only through that origin;
-5. upsert/deduplicate actor URIs and apply block exclusions by actor URI;
-6. preserve existing 5,000-candidate limit, snapshot completion, draw, and
-   publication rules.
+1. load/decrypt the event token and required connection;
+2. verify the organizer through the common gateway and identity algorithm;
+3. revalidate the authoritative target representation, author, canonical URI
+   when known, and supported visibility;
+4. paginate favorites and organizer blocks through that same connection;
+5. normalize every result into Account plus AccountRepresentation;
+6. deduplicate favorites and exclusions by Account UUID; and
+7. preserve the 5,000-candidate cap, snapshot completion, draw, and publication
+   behavior.
 
-The operator admission block is intentionally not consulted for confirmed
-events. Destination safety, cross-origin redirect rejection, authorization,
-identity, and bounded remote-failure checks still apply.
+For draw material, use canonical actor URI when present; otherwise use
+`mastodon-account:<origin>:<id>` from the event connection representation.
+Persisted snapshot material does not change if a URI is learned later.
 
-A failed validation or exhausted remote read moves the event through the
-existing visible freeze-failure path, enqueues authorization cleanup, and
-produces no winner. Once the snapshot is complete, later remote changes do not
-alter it.
+Admission blocking is intentionally not consulted for confirmed event reads.
+Transport safety, authorization, identity, response bounds, and bounded failure
+rules remain enforced. Exhausted validation/read failure enters the existing
+visible freeze-failure path, enqueues cleanup, and produces no winner.
 
 ## Authorization Cleanup
-
-New task:
 
 ```text
 cleanup_event_authorization
@@ -129,22 +122,20 @@ idempotency: cleanup_event_authorization:<eventId>
 
 Enqueue after result publication or freeze failure. The handler:
 
-1. locks/loads an authorization whose state is `cleanup_pending`;
-2. decrypts the event token and exact issuing client credentials in memory;
-3. attempts one bounded, origin-guarded, idempotent `/oauth/revoke` request;
-4. in a finally-style repository transaction, clears encrypted user-token
-   ciphertext and records attempted/outcome/deleted timestamps;
+1. loads an authorization in `cleanup_pending` with its required connection;
+2. decrypts the event token and resolves issuing client credentials only in
+   memory through the connection registry;
+3. attempts one bounded, idempotent revocation through the common gateway;
+4. in a finally-style transaction, clears token ciphertext and records attempt,
+   outcome, and deletion timestamps; and
 5. treats repeated execution after deletion as success.
 
-Remote timeout, outage, denial, invalid client, or malformed response yields
-`remote_revocation_unconfirmed` but never postpones local deletion. Remote
-application registration secrets remain because other confirmed events and
-their cleanup may still reference that registration.
+Any unconfirmed revocation yields `instance_revocation_unconfirmed` but never
+postpones local deletion. Dynamic application secrets remain while another
+event or cleanup references that connection; configured secrets never enter
+the database.
 
 ## Bounded Retry Contract
-
-Extend the durable executor/store with explicit retry scheduling rather than
-sleeping inside handlers:
 
 ```text
 TaskHandlerError = {
@@ -155,20 +146,17 @@ TaskHandlerError = {
 ```
 
 The repository changes a claimed task to `retry_pending`, clears its lease, and
-sets `runAt` only when the handler marks the stable code retryable and the
-task-specific attempt/deadline budget remains. Otherwise it records `failed`.
-No task holds a database transaction or Worker lease while waiting for remote
-time to pass.
+sets `runAt` only while the task-specific attempt/deadline budget remains.
+Otherwise it records `failed`. No task holds a transaction or Worker lease
+while waiting.
 
-Suggested maximums for planning/task decomposition:
-
-| Task | Remote retry budget |
+| Task | Retry budget |
 | --- | --- |
-| mention preparation GET/probe | 3 total attempts with bounded backoff |
-| app registration POST | no automatic retry after an ambiguous transport result; a new mention may restart safely |
+| mention connection GET/probe | 3 total attempts with bounded backoff |
+| dynamic registration POST | no automatic retry after ambiguous transport failure |
 | authorization health | bounded retries ending before deadline |
-| candidate page/freeze | existing event retry/failure window, never beyond terminal freeze decision |
+| candidate page/freeze | existing event window, never past terminal freeze decision |
 | Bot publication | existing idempotent publication policy |
-| authorization cleanup | one remote attempt, then mandatory local deletion |
+| authorization cleanup | one provider attempt, then mandatory ciphertext deletion |
 
-Exact backoff constants stay Worker-owned and deterministic-clock tested.
+Exact backoff constants remain Worker-owned and deterministic-clock tested.

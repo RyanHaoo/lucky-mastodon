@@ -2,20 +2,20 @@
 
 ## Creation Page
 
-The protected creation page continues to expose only:
+The protected creation page exposes the immutable target snapshot, fully
+qualified organizer handle, supported visibility, existing confirmation form,
+and localized stable outcomes. It exposes no instance selector, domain input,
+target URL input, connection identifier, OAuth client credential, access token,
+callback parameter, or provider response.
 
-- immutable target snapshot, organizer presentation, supported visibility, and
-  existing manual/optional-assisted confirmation state;
-- localized stable setup, authorization, compatibility, identity, and recovery
-  outcomes;
-- no instance selector, domain input, target-post URL input, client credential,
-  access token, callback parameter, or remote response body.
-
-A valid remote creation link is already bound to one canonical actor URI,
-canonical status URI, home origin, organizer Account, target post, and remote
-application registration.
+Every valid creation link is already bound to one organizer Account, target
+post, and required `instanceConnectionId`. Canonical actor/status URIs are
+included when known but are not mandatory if an exact connection-scoped
+representation is available.
 
 ## Setup Start
+
+The existing route is unchanged:
 
 ```http
 GET /api/auth/mastodon/start?creationToken=<protected-token>&locale=<locale>
@@ -24,30 +24,20 @@ GET /api/auth/mastodon/start?creationToken=<protected-token>&locale=<locale>
 Processing order:
 
 1. digest and validate the creation link and expiry;
-2. load target, organizer, canonical URIs, home origin, and exact registration;
-3. reject a currently operator-blocked origin before remote contact;
-4. verify that target/actor/registration origins and callback URI still match;
-5. generate fresh state, PKCE verifier/challenge, and browser nonce;
-6. store the purpose-bound attempt in expiring web memory;
-7. set the attempt cookie and redirect to the bound authorization endpoint.
+2. load its organizer, target, and required opaque connection;
+3. reject a currently operator-blocked connection origin;
+4. validate bindings through the connection registry and instance gateway;
+5. generate state, PKCE verifier/challenge, and browser nonce;
+6. store the purpose-bound attempt in expiring web memory; and
+7. set the attempt cookie and redirect to the connection's authorization URL.
 
-Cookie:
-
-```text
-name: lucky_mastodon_oauth_attempt
-value: opaque random nonce
-HttpOnly: true
-Secure: true when APP_ORIGIN is HTTPS
-SameSite: Lax
-Path: /api/auth/mastodon/callback
-Max-Age: 600 seconds
-```
-
-The memory store keeps only a digest of the cookie nonce. Starting a new
-attempt may replace the browser's prior attempt cookie but cannot consume or
-complete a different creation/renewal link.
+The HttpOnly, SameSite=Lax callback cookie has a ten-minute lifetime and stores
+only an opaque nonce. Memory stores its digest. Starting another attempt cannot
+consume or complete a different setup or renewal link.
 
 ## Shared OAuth Callback
+
+The existing route is unchanged:
 
 ```http
 GET /api/auth/mastodon/callback?state=<state>&code=<code>
@@ -56,83 +46,66 @@ GET /api/auth/mastodon/callback?state=<state>&error=<provider-code>
 
 The callback:
 
-1. requires and consumes one unexpired state plus matching attempt cookie;
-2. clears the attempt cookie on every result;
-3. derives purpose, link, origin, registration, actor, status, and locale only
-   from server-held attempt state;
-4. handles provider denial without token exchange;
-5. exchanges a code only on the bound token endpoint with the bound client and
-   PKCE verifier;
-6. requires the complete scope set;
-7. verifies the exact canonical actor URI and stable home-local account ID;
-8. for setup, resolves and validates the exact canonical target status on the
-   home instance before issuing the organizer web session and pending grant;
-9. for renewal, revalidates event/link/origin/block/deadline and atomically
-   replaces the credential once;
-10. attempts immediate revocation of a newly issued token that fails any
-    post-exchange validation, then discards it regardless of revocation result.
+1. consumes one unexpired state and matching browser binding;
+2. clears the cookie on every outcome;
+3. derives purpose, link/event, connection, organizer, target, and locale only
+   from server-held state;
+4. exchanges the code with the bound gateway and requires all scopes;
+5. verifies organizer identity by canonical URI when available, otherwise by
+   exact connection-scoped account representation;
+6. for setup, resolves and validates the authoritative target by canonical URI,
+   exact URL, or permitted same-connection numeric fallback;
+7. for renewal, revalidates event, link, connection, admission, account, and
+   deadline before atomically replacing the credential once; and
+8. attempts immediate revocation when a newly issued token fails later
+   validation, then discards it regardless of revocation result.
 
-The callback never accepts an origin, registration ID, link ID, actor, status,
-purpose, locale path, or redirect path from query parameters.
+Query parameters never select an origin, connection, link, actor, status,
+purpose, locale route, or redirect route.
 
 ## Setup Success and Confirmation
 
-Successful setup creates the existing opaque organizer web session and an
-expiring pending grant keyed by its session reference. The pending grant adds
-the exact home origin, remote registration, canonical actor/status URIs, and
-resolved home-local IDs to the existing link/account bindings.
+Successful setup creates the existing opaque organizer session and a pending
+grant bound to the creation link, organizer, target, connection,
+authoritative representations, scopes, and token.
 
-Before the first valid confirmation creates an event, web:
+Before first confirmation, web:
 
-- rechecks link, session, pending grant, target, organizer, origin,
-  registration, and current operator block status;
-- re-reads the authoritative home-local target status with the pending token;
-- requires exact status URI, actor URI, account ID, and supported visibility;
-- runs the existing manual/assisted form validation;
-- passes encrypted credential inputs and exact remote bindings into the
-  repository confirmation transaction.
+- rechecks link, session, grant, organizer, target, connection, and admission;
+- revalidates the authoritative target through the instance gateway;
+- enforces exact author identity and supported visibility;
+- runs existing manual/assisted form validation; and
+- passes encrypted credential input plus opaque connection and representation
+  bindings to the confirmation transaction.
 
-If the operator blocked the origin after link delivery, confirmation stops and
-the pending token is revoked/discarded. A confirmed event is not retroactively
-blocked.
-
-Committed confirmation retry behavior is unchanged: a valid used link and
-matching organizer session return the stored event even without a pending
-grant, never replace authorization, and never recontact the remote instance.
+If admission changes before confirmation, the issued token is revoked and
+discarded. Confirmation retry remains idempotent: a valid used link and matching
+session return the stored event without another provider request or credential
+replacement.
 
 ## Renewal Entry and Start
 
-The localized direct Bot message links to:
+Existing routes remain unchanged:
 
 ```text
 /{locale}/renew/{protected-token}
-```
-
-The page validates the digest, expiry, unused state, event state, organizer,
-origin, registration, deadline, and operator block. It displays only localized
-event-bound explanation and a continue action.
-
-The continue action starts OAuth through:
-
-```http
 GET /api/auth/mastodon/renew?renewalToken=<protected-token>&locale=<locale>
 ```
 
-It creates the same browser-bound attempt with `purpose=renewal`. The browser is
-sent to the original bound origin and registration. It cannot select or type an
-instance.
+The page validates digest, expiry, unused state, event state, organizer,
+required connection, deadline, and admission. It displays only an event-bound
+explanation and continue action. The user cannot select or type an instance.
 
-Successful callback atomically consumes the renewal link and replaces only:
+Renewal creates the same browser-bound OAuth attempt with
+`purpose=renewal`. Every connection follows the same verification and atomic
+replacement contract. Successful renewal changes only encrypted user token,
+sorted scopes, replacement timestamp, and active credential state. It never
+changes event, target, organizer, connection, deadline, candidate snapshot,
+result, or publication state.
 
-- encrypted user token;
-- sorted granted scopes;
-- `replacedAt` timestamp;
-- active credential state.
-
-It does not change event, target, organizer, origin, registration, deadline,
-candidate snapshot, result, or publication state. Repeated callback, used link,
-expired link, blocked origin, wrong actor, wrong origin, or changed home-local
-account ID leaves the existing authorization unchanged.
+Replay, expiry, wrong account, wrong connection representation, identity URI
+conflict, insufficient scope, or new admission block leaves the existing
+authorization unchanged.
 
 ## Stable Web Result Codes
 
@@ -143,40 +116,36 @@ browser_binding_mismatch
 oauth_denied
 oauth_exchange_failed
 insufficient_scope
-author_mismatch
+identity_mismatch
 target_mismatch
 target_unavailable
-remote_origin_blocked
-remote_origin_invalid
-remote_destination_unsafe
-remote_redirect_rejected
-remote_instance_incompatible
-remote_instance_unreachable
-remote_rate_limited
-remote_response_invalid
+instance_origin_blocked
+instance_origin_invalid
+instance_destination_unsafe
+instance_redirect_rejected
+instance_incompatible
+instance_unreachable
+instance_rate_limited
+instance_response_invalid
+instance_target_unsupported
 renewal_not_available
 renewal_expired
 renewal_already_used
 renewal_failed
 ```
 
-Codes map to predefined `zh-CN` catalog messages. Client-visible results may
-include only code, recoverable/restart guidance, and safe route context. They
-must not include the remote origin when doing so would reveal protected event
-context, complete provider errors, endpoint URLs, scopes beyond the documented
-required set, callback data, credentials, or response content.
+Codes map to localized catalog entries. Client results contain only code,
+recovery/restart guidance, and safe route context. They never expose protected
+event origin, provider errors, endpoints, OAuth callback data, credentials,
+post content, or response bodies.
 
 ## Accessibility and Recovery
 
 - Authorization-required, blocked, incompatible, expired, wrong-account,
-  target-mismatch, and retry states use headings and programmatically
-  associated descriptions.
-- Continue/restart actions are real links or buttons with localized accessible
-  names and visible focus.
-- Failure messages do not rely on color and identify whether restarting from a
-  new supported mention is required.
-- The renewal page exposes no public event management controls and remains
-  operable at the supported mobile viewport.
-- Browser back/reload after consumed state never repeats token exchange; it
-  returns localized invalid/restart guidance.
-
+  target-mismatch, and retry states use headings and associated descriptions.
+- Continue and restart actions are semantic links/buttons with visible focus.
+- Failure meaning does not depend on color.
+- The renewal page remains operable at the supported mobile viewport and
+  exposes no event-management controls.
+- Back/reload after state consumption never repeats exchange and returns
+  localized restart guidance.

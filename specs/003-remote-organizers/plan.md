@@ -1,288 +1,250 @@
-# Implementation Plan: Remote Organizer Support
+# Implementation Plan: Unified Mastodon Organizer Lifecycle
 
-**Branch**: `003-remote-organizers` | **Date**: 2026-07-21 | **Spec**: [spec.md](spec.md)
-
-**Input**: Feature specification from `specs/003-remote-organizers/spec.md`
+**Branch**: `003-remote-organizers` (historical name retained) | **Date**: 2026-07-22 | **Spec**: [spec.md](spec.md)
 
 ## Summary
 
-Extend the implemented public/unlisted, favorite-only giveaway path so a Bot
-mention can bind a remote author's canonical ActivityPub actor and status URIs,
-register and cache one encrypted OAuth application per compatible remote
-Mastodon origin, authorize the organizer on that origin with state and PKCE,
-and resolve the home-local status/account IDs before confirmation. Retain
-Masto.js for the operator-configured Bot origin. Add a narrow shared remote
-Mastodon adapter protected by `@atproto-labs/fetch-node` for discovery, OAuth,
-identity resolution, event reads, and revocation. PostgreSQL owns canonical
-identity/target uniqueness, encrypted application and event credentials,
-renewal links, and durable lifecycle tasks; web owns browser OAuth attempts and
-callbacks; Worker owns remote mention preparation, authorization health checks,
-candidate collection, cleanup, and Bot publications. Deterministic two-instance
-fakes prove the complete path without contacting live services.
+Replace the implementation-era local/remote organizer split with one organizer
+lifecycle. Business workflows bind every creation link, OAuth attempt, event,
+renewal, and durable task to an opaque Mastodon instance connection. The
+configured Bot origin and dynamically registered origins differ only inside
+the connection registry and transport adapters.
+
+Accounts and target posts become global internal entities with instance-scoped
+Mastodon representations. Canonical actor/status URIs are preferred identity
+keys. If a supported response omits them, identity falls back to the tuple of
+normalized instance origin, entity kind, and instance-local Mastodon ID. A
+canonical URI learned later augments the existing entity without changing its
+internal ID. Every account is displayed with its fully qualified federated
+handle.
+
+The migration history is replaced with one fresh baseline. Local and staging
+data are reset rather than converted; no legacy schema compatibility or event
+backfill is implemented. Automated implementation stops after Gate 4. Gate 5
+requires separate staging-deployment authorization and user-reported live
+results.
 
 ## Technical Context
 
-**Language/Version**: TypeScript on Node.js 24; Next.js 16 App Router and React
-19 for web; latest TypeScript 7 `tsc` executable with TypeScript 6 retained for
-Next.js compiler compatibility.
+**Runtime**: TypeScript, Node.js 24, Next.js 16 App Router, React 19, one
+long-running Worker, PostgreSQL, npm workspaces.
 
-**Primary Dependencies**: Existing Next.js, React, next-intl, Drizzle ORM,
-node-postgres, Masto.js 7.12, Vitest, Testing Library, Playwright,
-Testcontainers, and Docker Compose. Add the reviewed exact
-`@atproto-labs/fetch-node` 0.3.5 dependency to `packages/mastodon`; retain
-Masto.js in Worker for the trusted Bot origin and do not add Megalodon, Fedify,
-or a generic OAuth SDK.
+**Dependencies**: Keep Next.js, Drizzle ORM, node-postgres, Masto.js 7.12,
+`@atproto-labs/fetch-node` 0.3.5, Vitest, Testing Library, Playwright,
+Testcontainers, and Docker Compose. Masto.js remains limited to the configured
+Bot channel. The guarded REST/OAuth client serves event-authorized operations
+for every organizer origin.
 
-**Storage**: PostgreSQL through `packages/db` for canonical actor/status URI
-identity, remote application registrations with encrypted client secrets,
-home-local identity resolution, registration-bound event authorization,
-one-time renewal links, credential cleanup outcomes, and durable tasks. OAuth
-state, PKCE verifiers, authorization codes, browser-attempt nonces, and
-pre-confirmation user tokens remain expiring web-process memory only.
+**Persistence**: PostgreSQL owns instance connections, global accounts and
+target posts, origin-scoped representations, event credentials, one-time
+renewal links, candidate observations, frozen draw material, and durable tasks.
+Configured OAuth client secrets remain environment-owned; dynamically
+registered client secrets remain encrypted in PostgreSQL.
 
-**Testing**: Vitest unit/component projects; real PostgreSQL integration tests
-with Testcontainers; existing static, coverage, accessibility, and build gates;
-isolated Playwright/Compose system verification with distinct controlled Bot
-and organizer Mastodon fake origins. Live cross-instance compatibility remains
-a bounded manual release exercise.
+**Identity**: Prefer normalized canonical actor/status URI. Otherwise use
+`mastodon-account:<origin>:<id>` or `mastodon-status:<origin>:<id>`. Bare
+numeric IDs are never global identity. URI or representation rebinding fails
+closed.
 
-**Target Platform**: Single-host Docker Compose deployment with one web
-container, exactly one Worker container, and PostgreSQL, built from one source
-revision and application version. Remote Mastodon services are external and
-are never healthcheck dependencies.
+**Display**: Preserve qualified `acct`. Qualify bare `acct` with the WebFinger
+domain returned as `domain` by `/api/v2/instance`, never with the Bot host.
 
-**Project Type**: npm-workspaces web application plus long-running Worker and
-shared TypeScript packages. The feature changes web, Worker, database,
-localization, shared Mastodon contracts/transport, external fakes, system tests,
-and deployment documentation without adding an app or package.
+**Security**: Arbitrary origins continue through HTTPS/DNS/redirect/response
+bounds. The configured Bot origin may use `MASTODON_API_ORIGIN` and trusted
+client credentials. Startup rejects configuration when the normalized Bot
+origin is present in `MASTODON_BLOCKED_ORIGINS`. A later block prevents new
+setup and renewal but does not interrupt freeze using an existing event token.
 
-**Performance Goals**: Bound every remote call to 10 seconds and an
-endpoint-specific response size. A setup or renewal callback performs no more
-than the required token, account, and status-resolution requests and does not
-retry non-idempotent operations automatically. Existing candidate collection
-remains paginated at up to 80 accounts per page and stops at the 5,000-candidate
-product limit.
-
-**Constraints**: Open-by-default admission with an operator origin block set;
-Mastodon 4.3-compatible OAuth metadata and PKCE S256; HTTPS DNS origins on the
-default port only; no IP literal, private/special address, or cross-origin
-redirect; actor/status URI exact matching; event-scoped application use of a
-Mastodon user token; one Worker; one event per canonical target; existing
-public/unlisted and favorite-only rules; predefined `zh-CN` localization only;
-no secrets or privileged remote response bodies in logs or client-visible
-state.
-
-**Scale/Scope**: One Bot and Worker per deployment; one cached remote OAuth
-registration per normalized origin, callback URI, scope set, and registration
-version; one ephemeral setup/renewal attempt at a time per browser flow; one
-encrypted authorization and at most one renewal link per event; up to 5,000
-frozen candidates; a bounded live compatibility matrix rather than universal
-Mastodon or Fediverse support.
+**Testing**: Test-first Vitest unit and PostgreSQL integration work, followed by
+two-origin production-container Playwright/Compose verification. The same
+business contract suite is parameterized over organizer origin placement.
 
 ## Constitution Check
 
-*GATE: Must pass before Phase 0 research. Re-checked after Phase 1 design.*
+- **Community self-hosting — PASS**: no hosted control plane or proprietary
+  dependency is introduced; configured and dynamic connections are local
+  deployment concerns.
+- **Transparency and privacy — PASS**: frozen identity material is stable and
+  explainable, credentials remain encrypted or environment-owned, and durable
+  payloads contain internal IDs only.
+- **Automated verification — PASS**: every behavior stage begins with tests and
+  ends with a focused gate; live services are excluded from automation.
+- **Architecture boundaries — PASS**: web owns browser OAuth, Worker owns Bot
+  streaming/publication and durable work, shared Mastodon code owns protocol
+  adapters, and PostgreSQL owns transactional identity bindings.
+- **Maintainability — PASS**: local/remote business modes and migration
+  compatibility are removed, while product, technical, testing, operations,
+  and component guidance are updated with the implementation.
 
-- **Community self-hosting**: PASS. Dynamic registration uses each organizer's
-  Mastodon instance directly, operator blocking is local configuration, the
-  guarded transport is open source, and no hosted control plane or cross-
-  deployment coordination is introduced.
-- **Fediverse transparency and privacy**: PASS. Canonical actor/status URIs and
-  frozen candidate actor URIs make identity and result inputs explainable.
-  User and application credentials are encrypted and origin-bound, transient
-  OAuth material stays in memory, public surfaces remain unchanged, and all new
-  organizer/Bot copy is localized.
-- **Automated verification**: PASS. The plan assigns focused unit tests,
-  PostgreSQL integration tests, accessibility checks, and a distinct-origin
-  Compose E2E flow using deterministic fakes. Automation contacts no live
-  Mastodon, drand, model service, developer database, `.env`, or persistent
-  volume.
-- **Architecture boundaries**: PASS. Web retains browser OAuth/session
-  orchestration; Worker retains streaming, preparation, scheduling, collection,
-  and cleanup; shared Mastodon code owns only common DTOs and guarded REST
-  behavior; PostgreSQL owns transactional persistence; no package imports an
-  app; the one-Worker and matched-image contracts remain intact.
-- **Contributor and agent maintainability**: PASS. The plan names concrete
-  paths, stable error/task contracts, migration and cleanup states, security
-  dependency review, deterministic fake behavior, configuration validation,
-  diagnostics, operations guidance, and required source-of-truth updates.
+No constitution exception is required.
 
-## Project Structure
+## Architecture and Data Flow
 
-### Documentation (this feature)
+### Instance connection registry
 
-```text
-specs/003-remote-organizers/
-├── plan.md
-├── research.md
-├── data-model.md
-├── quickstart.md
-├── contracts/
-│   ├── configuration.md
-│   ├── remote-mastodon.md
-│   ├── web.md
-│   └── worker-tasks.md
-└── tasks.md                       # Created later by /speckit-tasks
-```
+`mastodon_instance_connections` stores one active record per normalized origin
+and exposes only an opaque `instanceConnectionId` to business code. A
+`configured` connection resolves hoster-provided OAuth client credentials and
+trusted transport at composition time; a `dynamic` connection resolves an
+encrypted registration and guarded transport. Provisioning kind is not a
+business discriminator.
 
-### Source Code (repository root)
+Every creation link, event authorization, renewal link, and authoritative post
+representation has a non-null connection. Browser attempts bind purpose, link
+or event, nonce digest, connection, organizer, and target.
 
-```text
-apps/web/
-├── app/[locale]/
-│   ├── create/[token]/
-│   │   ├── actions.ts                         # Remote confirmation revalidation
-│   │   ├── create-flow.ts                     # Purpose/origin-bound OAuth attempts
-│   │   ├── create-flow.unit.test.ts
-│   │   └── page.tsx                           # Localized remote failure states
-│   └── renew/[token]/
-│       ├── page.tsx                           # Event-bound renewal entry
-│       └── renewal-flow.unit.test.ts
-├── app/api/auth/mastodon/
-│   ├── start/route.ts                         # Setup attempt cookie + redirect
-│   ├── callback/route.ts                      # Setup/renewal callback dispatch
-│   └── renew/route.ts                         # Renewal attempt start
-├── lib/
-│   ├── mastodon-oauth-client.ts               # Bound registration/token client
-│   ├── mastodon-oauth-client.unit.test.ts
-│   ├── public-giveaway-runtime.ts             # Registration/remote adapter composition
-│   └── public-giveaway-runtime.unit.test.ts
-└── AGENTS.md                                  # Remote OAuth and secret-boundary rules
+### Global identity and representations
 
-apps/worker/
-├── src/
-│   ├── index.ts                               # Remote adapter and task wiring
-│   ├── mastodon/
-│   │   └── masto-worker-adapter.ts            # Trusted Bot-origin adapter remains
-│   └── tasks/
-│       ├── durable-task-executor.ts           # New typed lifecycle tasks
-│       ├── public-giveaway-creation.ts         # Remote URI binding/registration
-│       ├── public-giveaway-authorization.ts    # Health, renewal, cleanup handlers
-│       └── public-giveaway-result.ts           # Origin-bound remote collection
-└── AGENTS.md                                  # Remote-read and task ownership guidance
+- `accounts` contains internal identity, optional canonical actor URI, stable
+  fallback key, qualified `acct`, URL, and timestamps.
+- `account_representations` maps an account to a connection and that
+  instance's Mastodon account ID.
+- `target_posts` contains internal identity, optional canonical status URI,
+  stable fallback key, author, and immutable source snapshots.
+- `target_post_representations` maps a target post to a connection and that
+  instance's Mastodon status ID.
+- Candidate observations and exclusions reference `accountId`; frozen draw
+  material uses canonical actor URI or the account fallback key.
 
-packages/
-├── AGENTS.md                                  # Shared guarded-adapter ownership
-├── db/
-│   ├── drizzle/
-│   │   ├── 0003_remote_organizers.sql         # Identity, registration, renewal migration
-│   │   └── meta/                              # Generated snapshots and journal
-│   ├── src/
-│   │   ├── schema.ts                          # Canonical URIs and auth lifecycle
-│   │   ├── public-giveaway-repositories.ts    # Transactional bindings/replacement/cleanup
-│   │   └── public-giveaway-security.ts        # Existing encrypted envelopes/digests
-│   └── test/
-│       └── public-giveaway-core.integration.test.ts
-├── domain/
-│   └── src/
-│       ├── public-giveaway-core.ts             # Stable remote compatibility/state codes
-│       └── public-giveaway-feedback.ts         # Remote failure classifications
-├── i18n/
-│   ├── messages/zh-CN/web.json                 # Setup/renewal/recovery copy
-│   ├── messages/zh-CN/worker.json              # Bot warning/failure copy
-│   └── src/                                    # Catalog types and validation
-└── mastodon/
-    ├── package.json                            # Guarded Fetch dependency
-    └── src/
-        ├── index.ts                            # Shared exports
-        ├── public-giveaway-core.ts             # Actor/status URI DTOs and identity
-        ├── remote-instance-client.ts            # Narrow guarded Mastodon REST/OAuth adapter
-        ├── remote-instance-client.unit.test.ts
-        ├── remote-origin-policy.ts              # Normalization, DNS/redirect policy
-        └── remote-origin-policy.unit.test.ts
+Upsert matches canonical URI first and exact connection representation second.
+An exact resolved object may attach a representation or later canonical URI.
+Conflicting URI/representation bindings are terminal identity failures.
 
-tests/
-├── compose/
-│   ├── context.ts                              # Distinct Bot/organizer fake origins
-│   ├── local-test-client.ts                    # Typed remote scenarios
-│   ├── run.ts                                  # Cross-instance system flow
-│   └── validation.env                          # Non-secret blocked-origin baseline
-├── e2e/public-giveaway-core.spec.ts            # Remote setup through publication
-└── fakes/external/src/
-    ├── contracts.ts                            # Remote scenarios and state snapshots
-    └── mastodon/                               # Two-origin metadata/OAuth/REST behavior
+### Unified lifecycle
 
-compose.yaml                                    # Shared operator block configuration
-compose.test.yaml                               # Test-only remote transport routing
-.env.example                                    # Operator block contract
-.env.staging.example                            # Staging-safe example
-package-lock.json                               # Single workspace dependency lock
-doc/init/{prd,spec,tech}.md                     # Authoritative behavior and architecture
-doc/testing.md                                  # Two-instance fake and suite boundaries
-doc/operations/compose.md                       # Configuration, migration, diagnostics, recovery
-README.md                                       # Roadmap only after implementation verification
-AGENTS.md                                       # Repository current state after completion
-```
+1. Worker loads a Bot notification through Masto.js, derives the authoritative
+   source origin from trusted actor/status data, resolves one connection, and
+   stores Bot-observed plus authoritative representations.
+2. Web resolves the same connection for creation OAuth, verifies the returned
+   account, resolves/revalidates the exact target, and atomically confirms the
+   event.
+3. Worker schedules authorization health for every qualifying event. Invalid
+   credentials create at most one event-bound renewal link.
+4. Renewal uses the same connection and identity rules and atomically replaces
+   only the event credential.
+5. Freeze verifies the organizer and authoritative target, then reads
+   favorites and organizer blocks through the event client. It stores global
+   account identities, applies exclusions by `accountId`, and freezes stable
+   canonical-or-fallback material.
+6. Completion or freeze failure attempts one bounded token revocation through
+   the connection registry and transactionally deletes ciphertext regardless
+   of acknowledgement. Bot publications remain on the configured Bot channel.
 
-**Structure Decision**: Extend the current workspaces in place. Web owns
-browser authorization attempts, callback cookies, pending grants, confirmation,
-and renewal pages. Worker owns remote mention preparation, scheduled health,
-candidate collection, and credential cleanup. `packages/mastodon` owns the
-shared normalized URI contracts and guarded remote endpoint adapter because
-both apps use them; it does not own either app's workflow. PostgreSQL owns
-uniqueness, encrypted registration/event credentials, renewal links, and task
-idempotency. The existing external-fake workspace gains a second logical
-Mastodon origin rather than adding another deployable application.
+Cross-instance target resolution prefers canonical status URI, then exact
+status URL. A numeric ID alone is valid only on its issuing connection.
 
-## Phase 0 Research
+## Implementation and Commit Gates
 
-Research decisions are recorded in [research.md](research.md). Phase 0 resolves:
+### Gate 0 — Decision-complete design
 
-- open-source Mastodon/OAuth client fit and maintenance evidence;
-- an SSRF- and DNS-rebinding-safe Fetch implementation for arbitrary origins;
-- authoritative actor/status identity and home-local REST ID resolution;
-- the Mastodon 4.3 metadata, PKCE, scope, and dynamic registration baseline;
-- encrypted per-origin application registration reuse;
-- ephemeral setup/renewal attempt binding and callback security;
-- prospective operator block semantics and configuration;
-- remote authorization health, replacement, revocation, and local deletion;
-- deterministic two-origin verification and bounded live staging.
+Rewrite specification, research, data model, contracts, this plan, quickstart,
+and tasks around the unified lifecycle. Record the approved fallback identity,
+configured/dynamic connection boundary, fresh-baseline migration, blocklist
+startup invariant, automated gates, and authorization-bound live gate.
 
-## Phase 1 Design
+**Gate**: requirements checklist and read-only Speckit analysis find no
+unresolved clarification or local/remote business-mode contradiction.
 
-Phase 1 produces:
+**Commit**: `docs(federation): specify unified organizer instance model`
 
-- [data-model.md](data-model.md) for canonical identity/target fields,
-  remote registrations, creation bindings, event authorization lifecycle,
-  renewal links, candidate identity, and state transitions;
-- [contracts/remote-mastodon.md](contracts/remote-mastodon.md) for origin
-  policy, compatibility metadata, endpoints, DTOs, scopes, redirects, response
-  bounds, and stable failures;
-- [contracts/web.md](contracts/web.md) for setup/renewal start, browser binding,
-  callback, confirmation revalidation, cookies, and localized results;
-- [contracts/configuration.md](contracts/configuration.md) for operator blocks,
-  secret wiring, validation, and test-only transport isolation;
-- [contracts/worker-tasks.md](contracts/worker-tasks.md) for ID-only task
-  payloads, timing, idempotency, failure, and cleanup;
-- [quickstart.md](quickstart.md) for focused, PostgreSQL, accessibility,
-  isolated Compose, and bounded live compatibility verification.
+### Gate 1 — Identity and connection foundation
 
-## Post-Design Constitution Check
+Add the generic connection registry, global entities and representations,
+concurrency-safe upserts, configured/dynamic provisioning, startup blocklist
+validation, canonical/fallback identity material, and WebFinger-domain handle
+qualification. Transitional projections may keep current consumers compiling.
 
-- **Community self-hosting**: PASS. The design uses open-source dependencies,
-  local PostgreSQL, per-origin Mastodon registration, and environment-based
-  operator controls. It adds no required cloud service or private deployment
-  knowledge.
-- **Fediverse transparency and privacy**: PASS. Contracts distinguish global
-  actor/status URIs from local representations, bind every credential to an
-  origin and event, exclude secrets from tasks/logs/client state, delete user
-  tokens after bounded revocation, and localize every new visible outcome.
-- **Automated verification**: PASS. The data model and contracts identify the
-  lowest sufficient tests for normalization, DNS/redirect security, OAuth
-  binding, concurrent uniqueness, renewal, cleanup, candidate equivalence, and
-  full two-origin E2E behavior. All automated dependencies remain local and
-  deterministic.
-- **Architecture boundaries**: PASS. The shared package exposes protocol
-  contracts and transport only; web and Worker retain their workflows;
-  PostgreSQL remains the tested persistence semantics; dependencies are owned
-  by importers; no application imports another; exactly one Worker remains.
-- **Contributor and agent maintainability**: PASS. Exact files, external
-  contracts, migration rules, task states, stable diagnostics, dependency
-  review notes, configuration, fake behavior, validation commands, and required
-  documentation updates are all recorded.
+**Gate**: Mastodon unit tests, PostgreSQL identity integration tests, affected
+workspace typechecks, and `npm run db:migrations:check` pass.
 
-All Phase 0 unknowns are resolved. No post-design gate violation remains.
+**Commit**: `refactor(identity): add unified Mastodon instance representations`
 
-## Complexity Tracking
+### Gate 2 — Unified ingestion and creation OAuth
 
-No constitution violations require justification at either gate.
+Remove organizer classification, `isRemote`, remote-only preparation, and
+nullable-registration mode selection. Always resolve a connection, bind the
+creation flow to global organizer/target IDs, verify OAuth identity using
+canonical URI or exact representation, and revalidate the authoritative target
+through the event client.
+
+**Gate**: parameterized Worker and web tests pass for configured-origin and
+other-origin organizers, including the same-instance callback regression,
+wrong account, URI fallback, target mismatch, callback swapping/replay, expiry,
+denial, scope, and origin-policy failures. Run `npm run precommit`.
+
+**Commit**: `refactor(organizers): unify creation and OAuth across instances`
+
+### Gate 3 — Unified event lifecycle and fresh baseline
+
+Make event authorization, health scheduling, renewal, freeze, candidate
+collection, block exclusion, revocation, and credential deletion connection-
+bound and mode-free. Remove transitional fields and adapters. Replace migrations
+`0000`–`0003` plus Drizzle metadata with one generated baseline; do not add a
+conversion or backfill.
+
+**Gate**: full unit and PostgreSQL integration suites, `npm run precommit`, and
+migration verification pass. Tests cover health timing/idempotency, renewal
+races, freeze validation, candidates/blocks, fallback material, revocation,
+and deletion for both origin placements.
+
+**Commit**: `refactor(lifecycle): unify authorization renewal and giveaway execution`
+
+### Gate 4 — System proof and authoritative documentation
+
+Decouple fake `organizerOrigin` from behavior; remove remote-prefixed scenario
+classification. Run the same product assertions on both origin placements and
+retain two-origin journeys only as federation/transport proof. Update product,
+technical, testing, operations, validation, README, and affected AGENTS guides.
+README describes implemented behavior but leaves live validation unchecked.
+
+**Gate**: `npm run test:all`, both Compose configuration validations, a static
+search for removed business discriminators, and secret-free artifact review
+pass.
+
+**Commit**: `test(federation): prove unified organizer lifecycle`
+
+### Gate 5 — Separately authorized staging evidence
+
+No staging mutation or deployment is authorized by this implementation plan.
+After separate user authorization, verify the exact staging target before any
+reset, deploy matched web/Worker images, and conduct controlled checks for an
+organizer on the Bot origin, an organizer on another origin, renewal through
+freeze, qualified handles, publication, and credential cleanup. Record only
+revision, version, timestamps, pass/fail, and stable content-free codes.
+
+After the user confirms live success, update validation evidence and roadmap
+status.
+
+**Commit**: `docs(release): record unified organizer staging validation`
+
+## Project Areas
+
+- `packages/db`: schema, fresh migration, connection/entity representation
+  repositories, event lifecycle transactions, read models, integration tests.
+- `packages/mastodon`: identity normalization, origin policy, guarded event
+  client, configured connection composition, protocol unit tests.
+- `apps/web`: connection-bound OAuth attempt/callback, confirmation,
+  revalidation, renewal, localized result mapping.
+- `apps/worker`: notification ingestion, health/renewal scheduling, freeze,
+  candidate/block reads, revocation/cleanup, Bot publications.
+- `tests`: origin/behavior-independent fakes, parameterized system setup,
+  two-origin E2E and leak assertions.
+- `doc`, `README.md`, and component `AGENTS.md`: current product, architecture,
+  verification, operations, and ownership authority.
+
+## Final Acceptance
+
+- No business module classifies organizers as local or remote, compares an
+  organizer origin to the Bot origin, or treats a null registration as mode.
+- Every event and authorization path has a non-null instance connection.
+- Accounts and target posts accept multiple origin-scoped representations and
+  refuse conflicting rebinding.
+- Canonical URI is preferred but the approved origin-scoped ID fallback works
+  and can later gain a URI without internal identity change.
+- All displayed accounts are fully qualified.
+- Configured and dynamic connection providers pass the same business contract
+  tests.
+- One fresh migration baseline represents the final schema; local/staging data
+  is reset instead of migrated.
+- Automated implementation ends at Gate 4; Gate 5 remains pending separate
+  authorization. No version bump or production release is included.

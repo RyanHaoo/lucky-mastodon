@@ -1,139 +1,74 @@
-# Remote Mastodon Contract
+# Mastodon Instance Gateway Contract
+
+The historical filename is retained, but this contract applies uniformly to
+the configured Bot origin and every other supported Mastodon instance.
 
 ## Boundary
 
-`packages/mastodon` exposes a narrow remote-instance client consumed by web and
-Worker. It owns URL/origin normalization, guarded transport, Mastodon request
-and response DTO validation, pagination links, and stable error
-classification. It does not own browser sessions, OAuth attempt state,
-creation/event policy, durable scheduling, localized messages, or database
-transactions.
+`packages/mastodon` exposes one lower-layer instance gateway resolved from an
+opaque `instanceConnectionId`. Web and Worker use the same interface for:
 
-Masto.js remains the configured Bot-origin client. The remote client uses
-`@atproto-labs/fetch-node` through an injectable Fetch-shaped boundary and does
-not mutate global Fetch or the global Undici dispatcher.
+- OAuth authorization URL creation and code exchange;
+- credential verification and normalized account identity;
+- exact target resolution and revalidation;
+- favorites and blocks pagination;
+- authorization health checks; and
+- OAuth token revocation.
 
-## Origin Policy
+The gateway and connection registry own origin normalization, provisioning,
+guarded transport, DTO validation, fully qualified account handles, pagination
+links, and stable error classification. They do not own browser sessions,
+OAuth attempt state, event policy, scheduling, localization, or transactions.
 
-A production remote origin is accepted only when all conditions hold:
+Masto.js remains limited to the Bot channel: streaming, notifications, and Bot
+publications. The configured connection may use `MASTODON_API_ORIGIN`; other
+connections use guarded public HTTPS transport. This composition is invisible
+to callers of the gateway.
 
-- absolute `https:` URL;
-- no username, password, query, or fragment;
-- hostname, not an IPv4/IPv6 literal;
-- default HTTPS port only;
-- normalized through the platform URL parser, including lowercased IDNA ASCII
-  hostname, removed trailing dot, and omitted default port;
-- not present in the parsed operator block set for admission operations;
-- every OS-resolved A and AAAA answer is public unicast;
-- canonical actor URI, canonical status URI, OAuth metadata issuer/endpoints,
-  and API requests remain on the same normalized origin.
+## Origin and Transport Policy
 
-The network guard rejects loopback, private, link-local, carrier-grade NAT,
-multicast, unspecified, documentation, benchmark, transition, reserved,
-special-use, and IPv4-mapped unsafe IPv6 addresses. If a hostname resolves to a
-mix of safe and unsafe addresses, the entire request is rejected.
+Every production connection origin must be an absolute, normalized HTTPS
+origin with no credentials, query, fragment, IP-literal host, or non-default
+port. Guarded transport requires all resolved A/AAAA answers to be public
+unicast and supplies the validated address to the actual socket connection.
+Mixed safe/unsafe results fail closed.
 
-The validated address must be supplied by the guarded lookup to the actual
-socket connection. A separate resolve-then-fetch check is insufficient.
+Reject loopback, private, link-local, carrier-grade NAT, multicast,
+unspecified, documentation, benchmark, transition, reserved, special-use, and
+IPv4-mapped unsafe IPv6 addresses. Admission operations additionally reject an
+origin in `MASTODON_BLOCKED_ORIGINS`.
 
-## Redirect Policy
-
-Every request starts with `redirect: "manual"`.
-
-- Accept only 301, 302, 303, 307, or 308 with one syntactically valid
-  `Location` value.
-- Resolve relative locations against the current request URL.
-- Follow at most three redirects.
-- Re-run origin and guarded-socket validation for every followed hop.
-- Reject a different normalized origin, including a different port.
-- Preserve method/body only as defined for the specific endpoint; OAuth,
-  registration, token, revocation, and credential-bearing requests do not
-  automatically follow redirects.
-- Never forward `Authorization`, client credentials, access tokens, state,
-  codes, or cookies to another origin.
-
-Browser navigation inside a remote instance's login/SSO flow is outside this
-server redirect loop. It cannot alter the bound origin or the server-side token
-and API endpoints.
-
-## Transport Bounds
+Every server request uses manual redirects. Follow at most three same-origin
+HTTP redirects after revalidating the destination and socket. Credential-
+bearing OAuth, registration, token, and revocation requests do not
+automatically follow redirects. Never forward authorization data across an
+origin boundary.
 
 | Endpoint class | Timeout | Maximum decoded response |
 | --- | ---: | ---: |
-| OAuth metadata, app registration, token, revoke | 10 seconds | 256 KiB |
-| account verification, instance, status, search | 10 seconds | 1 MiB |
+| OAuth metadata, registration, token, revoke | 10 seconds | 256 KiB |
+| credential, instance, status, search | 10 seconds | 1 MiB |
 | favorite/block account page | 10 seconds | 4 MiB |
 
-Reject responses exceeding the endpoint bound even when `Content-Length` is
-absent or false. Do not automatically retry POST requests. GET retry decisions
-belong to the owning web request or durable Worker task.
+GET retry decisions belong to the owning web request or Worker task. POST
+requests are not automatically retried.
 
-## Compatibility Probe
+## Connection Provisioning
 
-Request:
+The registry ensures one active connection for a normalized origin, callback
+URI, required scope set, and registration version.
 
-```http
-GET /.well-known/oauth-authorization-server
-Accept: application/json
-```
+- For `MASTODON_ORIGIN`, it resolves the configured client ID/secret and stores
+  neither secret nor a nullable business-mode marker in PostgreSQL.
+- For any other admitted origin, it validates OAuth metadata and dynamically
+  registers an application. Client secrets are encrypted before persistence.
+- Callers receive only `instanceConnectionId` and gateway behavior. They never
+  branch on provisioning kind or compare with the Bot origin.
 
-Required validated properties:
-
-```text
-issuer == bound origin
-authorization_endpoint origin == bound origin
-token_endpoint origin == bound origin
-revocation_endpoint origin == bound origin
-app_registration_endpoint origin == bound origin
-grant_types_supported includes authorization_code
-code_challenge_methods_supported includes S256
-scopes_supported includes every required scope
-```
-
-The endpoint paths may be the standard Mastodon paths, but the adapter never
-trusts metadata to change the origin. Missing metadata or PKCE support is an
-incompatible result. The supported baseline is Mastodon 4.3 or compatible.
-
-## OAuth Application Registration
-
-Request only after origin and metadata validation:
-
-```http
-POST /api/v1/apps
-Content-Type: application/json
-
-{
-  "client_name": "Lucky Mastodon",
-  "redirect_uris": ["<exact application callback URI>"],
-  "scopes": "read:accounts read:blocks read:favourites read:search read:statuses",
-  "website": "<application origin>"
-}
-```
-
-Validate a non-empty `client_id` and `client_secret`. Other response fields are
-ignored. Encrypt the secret before persistence and discard the parsed response.
-Never log request/response bodies. A registration is cached by normalized
-origin, callback URI, sorted scope set, and project registration version.
-
-## Authorization Code Flow
-
-The web application constructs the browser URL on the metadata-validated,
-bound authorization endpoint with:
-
-```text
-response_type=code
-client_id=<bound registration>
-redirect_uri=<exact registered callback>
-scope=<exact required scopes>
-state=<fresh random state>
-code_challenge=<S256 challenge>
-code_challenge_method=S256
-```
-
-Token exchange is a form POST to the bound token endpoint containing
-`grant_type=authorization_code`, code, exact redirect URI, client ID, client
-secret, and PKCE verifier. Validate a non-empty bearer `access_token` and the
-complete granted scope set. Refresh tokens are ignored and must not be stored.
+Dynamic compatibility requires authorization-code flow, S256 PKCE, every
+required scope, and same-origin authorization/token/revocation/registration
+endpoints. Registration uses the exact application callback URI and the
+project registration version.
 
 Required scopes:
 
@@ -145,135 +80,105 @@ read:favourites
 read:blocks
 ```
 
-Mastodon cannot limit a user token to one post. Lucky Mastodon enforces event
-scope by attaching the encrypted token to one event and using it only through
-that event's lifecycle.
+Refresh tokens are ignored. A user access token is attached to one event and
+used only through that event lifecycle.
 
-## Authoritative Identity and Status Resolution
+## Normalized Account
 
-### Verify account
-
-```http
-GET /api/v1/accounts/verify_credentials
-Authorization: Bearer <event-user-token>
-```
-
-Runtime-validated fields:
+`verifyCredentials` and account-page methods return:
 
 ```text
-id: non-empty string
-uri: absolute HTTPS actor URI on bound origin
-username: non-empty string
-acct: non-empty string (presentation only)
-url: optional absolute URL
+mastodonAccountId: non-empty connection-scoped string
+canonicalActorUri: optional absolute HTTPS ActivityPub actor URI
+acct: fully qualified username@webfinger-domain
+url: optional absolute profile URL
 ```
 
-The returned actor URI must exactly equal the creation/event-bound canonical
-actor URI. After the first authoritative success, a changed home-local account
-ID is an identity mismatch.
+The adapter preserves a qualified Mastodon `acct`. If it is bare, the adapter
+loads/caches `/api/v2/instance` for the same connection and appends its
+validated `domain` value. It never appends the Bot host or API-origin host by
+assumption.
 
-### Resolve target after OAuth
+Identity matching prefers exact canonical actor URI. When either side lacks a
+canonical URI, it requires the exact `(instanceConnectionId,
+mastodonAccountId)` representation. A conflict between URI and representation
+is an identity mismatch; the repository must not merge or rebind entities.
 
-```http
-GET /api/v2/search?q=<canonical-status-uri>&type=statuses&resolve=true&limit=1
-Authorization: Bearer <event-user-token>
-```
+## Target Resolution and Revalidation
 
-Require exactly one status whose:
+After OAuth, resolve the authoritative target through the bound connection:
 
-- `uri` exactly equals the bound canonical status URI;
-- `account.uri` exactly equals the bound canonical actor URI;
-- `account.id` equals the verified home-local account ID;
-- visibility is `public` or `unlisted` and matches the supported source
-  snapshot;
-- canonical URI and account actor URI remain on the bound origin.
+1. search with the canonical status URI when present;
+2. otherwise search/resolve the exact stored status URL;
+3. use a numeric ID directly only when the source and authoritative
+   representation belong to the same connection.
 
-Persist the returned home-local status ID only after all checks pass. Search
-failure never falls back to the Bot instance's local status ID.
+The resolved status must belong to the verified organizer account, retain
+supported `public` or `unlisted` visibility, and match every available
+canonical URI plus its exact representation binding. Persist a newly learned
+canonical URI or connection representation only after all checks pass.
 
-### Revalidate target
-
-```http
-GET /api/v1/statuses/<home-local-status-id>
-Authorization: Bearer <event-user-token>
-```
-
-Before confirmation and freeze, require the same canonical status URI, actor
-URI, home-local account ID, supported visibility, and bound origin. Content
-changes do not replace the original immutable creation snapshot; an
-author/visibility/identity change rejects creation or fails freeze.
+Before confirmation and freeze, re-read the target by its authoritative
+connection representation and enforce the same author, identity, and
+visibility rules. The immutable creation snapshot is not replaced by later
+content edits. If cross-instance resolution lacks both a canonical URI and an
+exact resolvable URL, return `instance_target_unsupported`.
 
 ## Event Reads
 
-Favorite page:
+The gateway paginates:
 
 ```http
-GET /api/v1/statuses/<home-local-status-id>/favourited_by?limit=80[&max_id=<cursor>]
-Authorization: Bearer <event-user-token>
-```
-
-Organizer block page:
-
-```http
+GET /api/v1/statuses/<connection-status-id>/favourited_by?limit=80[&max_id=<cursor>]
 GET /api/v1/blocks?limit=80[&max_id=<cursor>]
-Authorization: Bearer <event-user-token>
 ```
 
-Every Account requires a canonical actor URI. Deduplicate and compare favorites
-and blocks by actor URI, not `acct`, username, or the page issuer's local ID.
-Read the next cursor only from a same-origin `Link` URL with `rel="next"` and a
-single non-empty `max_id`; reject cross-origin or malformed links.
+Normalize every account into the global account/representation repository and
+deduplicate favorites and blocks by Account UUID. A missing canonical actor URI
+is supported through the connection-scoped representation fallback. Accept a
+next cursor only from a same-origin `Link` URL containing one non-empty
+`max_id`.
 
 ## Health and Revocation
 
-Authorization health uses `verify_credentials` and exact actor matching. A 401
-or 403 means invalid authorization; timeout, rate limit, network failure, or 5xx
-means transient remote failure and must not be interpreted as user revocation.
+Health calls `verifyCredentials` and applies the same organizer identity
+algorithm for every connection. HTTP 401/403 is invalid authorization;
+timeouts, rate limits, network failures, and 5xx are transient availability
+failures.
 
-Revocation:
-
-```http
-POST /oauth/revoke
-Content-Type: application/x-www-form-urlencoded
-
-client_id=<issuing registration>&
-client_secret=<issuing registration>&
-token=<event-user-token>
-```
-
-Mastodon documents revocation as idempotent. After one bounded attempt, the
-Worker records a stable outcome and deletes local ciphertext regardless of
-remote acknowledgement.
+Revocation posts the issuing connection's client credentials and event token
+to its bound revocation endpoint. After one bounded attempt, cleanup records a
+stable result and deletes local token ciphertext regardless of acknowledgement.
+Configured and dynamically registered connections follow the same contract.
 
 ## Stable Failure Codes
 
 ```text
-remote_origin_invalid
-remote_origin_blocked
-remote_destination_unsafe
-remote_cross_origin_redirect
-remote_timeout
-remote_network_error
-remote_rate_limited
-remote_denied
-remote_not_found
-remote_server_error
-remote_response_too_large
-remote_response_invalid
-remote_oauth_metadata_incompatible
-remote_pkce_unsupported
-remote_scope_unsupported
-remote_app_registration_failed
-remote_oauth_exchange_failed
-remote_oauth_scope_insufficient
-remote_author_mismatch
-remote_status_mismatch
-remote_status_unavailable
-remote_revocation_unconfirmed
+instance_origin_invalid
+instance_origin_blocked
+instance_destination_unsafe
+instance_cross_origin_redirect
+instance_timeout
+instance_network_error
+instance_rate_limited
+instance_denied
+instance_not_found
+instance_server_error
+instance_response_too_large
+instance_response_invalid
+instance_oauth_metadata_incompatible
+instance_pkce_unsupported
+instance_scope_unsupported
+instance_app_registration_failed
+instance_oauth_exchange_failed
+instance_oauth_scope_insufficient
+instance_identity_mismatch
+instance_target_mismatch
+instance_target_unavailable
+instance_target_unsupported
+instance_revocation_unconfirmed
 ```
 
-Adapters return codes plus safe control metadata such as recoverability and
-HTTP status class. They never return raw provider exceptions, response bodies,
-credentials, callback parameters, post content, block data, or complete query
-URLs to diagnostics.
-
+Gateway errors expose a stable code, retryability, and safe HTTP status class
+only. They never expose raw provider exceptions, bodies, credentials, OAuth
+parameters, target content, block data, or complete query URLs.

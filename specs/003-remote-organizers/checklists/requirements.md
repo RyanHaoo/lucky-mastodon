@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Remote Organizer Support
+# Specification Quality Checklist: Unified Mastodon Organizer Lifecycle
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-07-21
@@ -31,8 +31,8 @@
 
 ## Notes
 
-- Validation iteration 1 removed implementation-facing wording from the
-  credential-exposure and remote-instance onboarding assumptions while
-  preserving their privacy and user-experience outcomes.
-- Validation iteration 2 passed all checklist items with no clarification
-  markers or template placeholders remaining.
+- Validation iteration 3 replaced the historical two-mode organizer design
+  with one connection-bound lifecycle, representation identity, and a fresh
+  baseline migration contract.
+- All five clarification decisions are reflected with no unresolved markers or
+  template placeholders.
