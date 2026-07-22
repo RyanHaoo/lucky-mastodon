@@ -48,15 +48,39 @@ async function createEvent(winnerCount = 1) {
     authorAccountId: organizer.accountId,
     contentSnapshot: "Giveaway",
   });
+  const connection = await repository.createOrGetMastodonInstanceConnection({
+    instanceOrigin: "https://social.test",
+    credentialSource: "configured",
+    registrationKey: "configured-social-v1",
+    redirectUri: "https://app.test/api/auth/mastodon/callback",
+    scopeSet: ["read:accounts", "read:statuses"],
+    registrationVersion: "v1",
+  });
+  const binding = await repository.bindResolvedInstanceRepresentations({
+    instanceConnectionId: connection.instanceConnectionId,
+    account: {
+      accountId: organizer.accountId,
+      mastodonAccountId: organizer.mastodonAccountId,
+    },
+    targetPost: {
+      targetPostId: targetPost.targetPostId,
+      mastodonStatusId: targetPost.mastodonStatusId,
+    },
+  });
+  if (binding.kind !== "resolved") {
+    throw new Error("Test creation source did not bind.");
+  }
   const link = await repository.createCreationLink({
     targetPostId: targetPost.targetPostId,
     organizerAccountId: organizer.accountId,
+    instanceConnectionId: connection.instanceConnectionId,
     tokenDigest: `digest-${suffix}`,
     encryptedToken: "encrypted-link-token",
     expiresAt: new Date("2030-01-02T00:00:00.000Z"),
   });
   const { event } = await repository.createEventWithAuthorization({
     creationLinkId: link.creationLinkId,
+    instanceConnectionId: connection.instanceConnectionId,
     publicId: `public-${suffix}`,
     deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
     displayTimezone: "UTC",

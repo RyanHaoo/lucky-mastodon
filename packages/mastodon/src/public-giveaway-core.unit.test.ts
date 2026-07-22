@@ -50,7 +50,7 @@ const botMention = {
 
 function createStatus(
   visibility: string = "public",
-  account = organizerAccount,
+  account: Parameters<typeof normalizeMastodonAccount>[0] = organizerAccount,
   overrides: Record<string, unknown> = {},
 ) {
   return {
@@ -243,7 +243,7 @@ describe("Mastodon DTO normalization", () => {
 
 describe("public giveaway mention classification", () => {
   it.each(["public", "unlisted"])(
-    "supports a same-instance direct Bot mention with %s visibility",
+    "supports a direct Bot mention with %s visibility",
     (visibility) => {
       const notification = normalizeMastodonMentionNotification(
         {
@@ -258,12 +258,10 @@ describe("public giveaway mention classification", () => {
       expect(
         classifyPublicGiveawayMention(notification, {
           botAccountId: "bot-1",
-          supportedInstanceOrigin: instanceOrigin,
         }),
       ).toMatchObject({
         supported: true,
         targetStatus: { visibility },
-        organizerClassification: "same_instance",
       });
     },
   );
@@ -284,7 +282,6 @@ describe("public giveaway mention classification", () => {
       expect(
         classifyPublicGiveawayMention(notification, {
           botAccountId: "bot-1",
-          supportedInstanceOrigin: instanceOrigin,
         }),
       ).toEqual({
         supported: false,
@@ -295,9 +292,10 @@ describe("public giveaway mention classification", () => {
     },
   );
 
-  it("classifies a remote organizer as unsupported", () => {
+  it("supports a federated organizer with origin-scoped fallback identity", () => {
     const remoteAccount = {
       ...organizerAccount,
+      uri: null,
       acct: "organizer@remote.example",
       url: "https://remote.example/@organizer",
     };
@@ -306,7 +304,7 @@ describe("public giveaway mention classification", () => {
         id: "notification-remote",
         type: "mention",
         account: remoteAccount,
-        status: createStatus("public", remoteAccount),
+        status: createStatus("public", remoteAccount, { uri: null }),
       },
       instanceOrigin,
     );
@@ -314,13 +312,16 @@ describe("public giveaway mention classification", () => {
     expect(
       classifyPublicGiveawayMention(notification, {
         botAccountId: "bot-1",
-        supportedInstanceOrigin: instanceOrigin,
       }),
-    ).toEqual({
-      supported: false,
-      code: MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer,
-      notificationId: "notification-remote",
-      organizerClassification: "remote_instance",
+    ).toMatchObject({
+      supported: true,
+      targetStatus: {
+        uri: null,
+        author: {
+          canonicalActorUri: null,
+          instanceOrigin: "https://remote.example",
+        },
+      },
     });
   });
 
@@ -346,11 +347,9 @@ describe("public giveaway mention classification", () => {
     expect(
       classifyPublicGiveawayMention(notification, {
         botAccountId: "bot-1",
-        supportedInstanceOrigin: instanceOrigin,
       }),
     ).toMatchObject({
       supported: true,
-      organizerClassification: "remote_instance",
       targetStatus: {
         uri: "https://remote.example/users/organizer/statuses/1",
         author: {
@@ -374,7 +373,6 @@ describe("public giveaway mention classification", () => {
     expect(
       classifyPublicGiveawayMention(notification, {
         botAccountId: "bot-1",
-        supportedInstanceOrigin: instanceOrigin,
       }),
     ).toEqual({
       supported: false,
@@ -395,7 +393,6 @@ describe("Mastodon OAuth authorization contracts", () => {
       classifyMastodonOAuthAuthorization({
         authorizedAccount: normalizedOrganizer,
         targetAuthorAccountId: "organizer-1",
-        supportedInstanceOrigin: instanceOrigin,
         accessToken: "ephemeral-access-token",
         grantedScopes: ["read:accounts", "read:statuses", "read:favourites"],
         requiredScopes: ["read:accounts", "read:statuses"],
@@ -408,34 +405,14 @@ describe("Mastodon OAuth authorization contracts", () => {
     });
   });
 
-  it("returns stable remote, author mismatch, and insufficient-scope errors", () => {
+  it("returns stable author mismatch and insufficient-scope errors", () => {
     const baseInput = {
       authorizedAccount: normalizedOrganizer,
       targetAuthorAccountId: "organizer-1",
-      supportedInstanceOrigin: instanceOrigin,
       accessToken: "ephemeral-access-token",
       grantedScopes: ["read:accounts"],
       requiredScopes: ["read:accounts"],
     };
-    const remoteOrganizer = normalizeMastodonAccount(
-      {
-        ...organizerAccount,
-        acct: "organizer@remote.example",
-        url: "https://remote.example/@organizer",
-      },
-      instanceOrigin,
-    );
-
-    expect(
-      classifyMastodonOAuthAuthorization({
-        ...baseInput,
-        authorizedAccount: remoteOrganizer,
-      }),
-    ).toEqual({
-      ok: false,
-      code: MASTODON_OAUTH_ERROR_CODES.remoteOrganizer,
-      recoverable: false,
-    });
     expect(
       classifyMastodonOAuthAuthorization({
         ...baseInput,

@@ -94,6 +94,32 @@ export interface UpsertTargetPostIdentityInput {
   readonly observedAt?: Date;
 }
 
+export interface BindResolvedInstanceRepresentationsInput {
+  readonly instanceConnectionId: string;
+  readonly account: {
+    readonly accountId: string;
+    readonly mastodonAccountId: string;
+    readonly canonicalActorUri?: string | null;
+  };
+  readonly targetPost: {
+    readonly targetPostId: string;
+    readonly mastodonStatusId: string;
+    readonly canonicalStatusUri?: string | null;
+  };
+  readonly observedAt?: Date;
+}
+
+export type BindResolvedInstanceRepresentationsResult =
+  | {
+      readonly kind: "resolved";
+      readonly organizer: AccountIdentity;
+      readonly target: TargetPostIdentity;
+    }
+  | {
+      readonly kind: "identity_conflict";
+      readonly reason: IdentityConflictReason;
+    };
+
 export type CreateEventWithAuthorizationResult =
   | { readonly kind: "created"; readonly event: PublicGiveawayRecord }
   | {
@@ -678,6 +704,320 @@ export class PublicGiveawayRepository {
     });
   }
 
+  async bindResolvedInstanceRepresentations(
+    input: BindResolvedInstanceRepresentationsInput,
+  ): Promise<BindResolvedInstanceRepresentationsResult> {
+    if (
+      input.account.mastodonAccountId.length === 0 ||
+      input.targetPost.mastodonStatusId.length === 0
+    ) {
+      throw new Error("Mastodon representation IDs must not be empty.");
+    }
+    const observedAt = input.observedAt ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `account:${input.account.accountId}`,
+        `target:${input.targetPost.targetPostId}`,
+        `account-representation:${input.instanceConnectionId}:${input.account.mastodonAccountId}`,
+        `target-representation:${input.instanceConnectionId}:${input.targetPost.mastodonStatusId}`,
+        ...(input.account.canonicalActorUri
+          ? [`account-canonical:${input.account.canonicalActorUri}`]
+          : []),
+        ...(input.targetPost.canonicalStatusUri
+          ? [`target-canonical:${input.targetPost.canonicalStatusUri}`]
+          : []),
+      ]);
+
+      const [[connection], [organizer], [targetPost]] = await Promise.all([
+        transaction
+          .select()
+          .from(schema.mastodonInstanceConnections)
+          .where(
+            eq(
+              schema.mastodonInstanceConnections.instanceConnectionId,
+              input.instanceConnectionId,
+            ),
+          )
+          .limit(1),
+        transaction
+          .select()
+          .from(schema.accounts)
+          .where(eq(schema.accounts.accountId, input.account.accountId))
+          .limit(1),
+        transaction
+          .select()
+          .from(schema.targetPosts)
+          .where(
+            eq(schema.targetPosts.targetPostId, input.targetPost.targetPostId),
+          )
+          .limit(1),
+      ]);
+      if (!connection || !organizer || !targetPost) {
+        throw new Error("Creation source binding does not exist.");
+      }
+      if (targetPost.authorAccountId !== organizer.accountId) {
+        return { kind: "identity_conflict", reason: "target_author_mismatch" };
+      }
+      if (
+        input.account.canonicalActorUri &&
+        organizer.canonicalActorUri &&
+        organizer.canonicalActorUri !== input.account.canonicalActorUri
+      ) {
+        return { kind: "identity_conflict", reason: "canonical_uri_rebinding" };
+      }
+      if (
+        input.targetPost.canonicalStatusUri &&
+        targetPost.canonicalStatusUri &&
+        targetPost.canonicalStatusUri !== input.targetPost.canonicalStatusUri
+      ) {
+        return { kind: "identity_conflict", reason: "canonical_uri_rebinding" };
+      }
+
+      const [canonicalOrganizer] = input.account.canonicalActorUri
+        ? await transaction
+            .select({ accountId: schema.accounts.accountId })
+            .from(schema.accounts)
+            .where(
+              eq(
+                schema.accounts.canonicalActorUri,
+                input.account.canonicalActorUri,
+              ),
+            )
+            .limit(1)
+        : [undefined];
+      if (
+        canonicalOrganizer &&
+        canonicalOrganizer.accountId !== organizer.accountId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "canonical_representation_conflict",
+        };
+      }
+      const [canonicalTarget] = input.targetPost.canonicalStatusUri
+        ? await transaction
+            .select({ targetPostId: schema.targetPosts.targetPostId })
+            .from(schema.targetPosts)
+            .where(
+              eq(
+                schema.targetPosts.canonicalStatusUri,
+                input.targetPost.canonicalStatusUri,
+              ),
+            )
+            .limit(1)
+        : [undefined];
+      if (
+        canonicalTarget &&
+        canonicalTarget.targetPostId !== targetPost.targetPostId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "canonical_representation_conflict",
+        };
+      }
+
+      const [[accountRepresentation], [targetRepresentation]] =
+        await Promise.all([
+          transaction
+            .select()
+            .from(schema.accountRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.accountRepresentations.instanceConnectionId,
+                  input.instanceConnectionId,
+                ),
+                eq(
+                  schema.accountRepresentations.mastodonAccountId,
+                  input.account.mastodonAccountId,
+                ),
+              ),
+            )
+            .limit(1),
+          transaction
+            .select()
+            .from(schema.targetPostRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.targetPostRepresentations.instanceConnectionId,
+                  input.instanceConnectionId,
+                ),
+                eq(
+                  schema.targetPostRepresentations.mastodonStatusId,
+                  input.targetPost.mastodonStatusId,
+                ),
+              ),
+            )
+            .limit(1),
+        ]);
+      if (
+        accountRepresentation &&
+        accountRepresentation.accountId !== organizer.accountId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "representation_rebinding",
+        };
+      }
+      if (
+        targetRepresentation &&
+        targetRepresentation.targetPostId !== targetPost.targetPostId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "representation_rebinding",
+        };
+      }
+
+      const [[otherAccountRepresentation], [otherTargetRepresentation]] =
+        await Promise.all([
+          transaction
+            .select()
+            .from(schema.accountRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.accountRepresentations.accountId,
+                  organizer.accountId,
+                ),
+                eq(
+                  schema.accountRepresentations.instanceConnectionId,
+                  input.instanceConnectionId,
+                ),
+              ),
+            )
+            .limit(1),
+          transaction
+            .select()
+            .from(schema.targetPostRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.targetPostRepresentations.targetPostId,
+                  targetPost.targetPostId,
+                ),
+                eq(
+                  schema.targetPostRepresentations.instanceConnectionId,
+                  input.instanceConnectionId,
+                ),
+              ),
+            )
+            .limit(1),
+        ]);
+      if (
+        otherAccountRepresentation &&
+        otherAccountRepresentation.mastodonAccountId !==
+          input.account.mastodonAccountId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "connection_representation_conflict",
+        };
+      }
+      if (
+        otherTargetRepresentation &&
+        otherTargetRepresentation.mastodonStatusId !==
+          input.targetPost.mastodonStatusId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "connection_representation_conflict",
+        };
+      }
+
+      const [[updatedOrganizer], [updatedTarget]] = await Promise.all([
+        transaction
+          .update(schema.accounts)
+          .set({
+            canonicalActorUri: sql`COALESCE(${schema.accounts.canonicalActorUri}, ${input.account.canonicalActorUri ?? null})`,
+            lastSeenAt: observedAt,
+          })
+          .where(eq(schema.accounts.accountId, organizer.accountId))
+          .returning(),
+        transaction
+          .update(schema.targetPosts)
+          .set({
+            canonicalStatusUri: sql`COALESCE(${schema.targetPosts.canonicalStatusUri}, ${input.targetPost.canonicalStatusUri ?? null})`,
+            observedAt,
+          })
+          .where(eq(schema.targetPosts.targetPostId, targetPost.targetPostId))
+          .returning(),
+      ]);
+      if (!updatedOrganizer || !updatedTarget) {
+        throw new Error("Creation source enrichment returned no row.");
+      }
+
+      const [resolvedAccountRepresentation] = accountRepresentation
+        ? [accountRepresentation]
+        : await transaction
+            .insert(schema.accountRepresentations)
+            .values({
+              accountId: organizer.accountId,
+              instanceConnectionId: input.instanceConnectionId,
+              mastodonAccountId: input.account.mastodonAccountId,
+              observedAt,
+            })
+            .returning();
+      const [resolvedTargetRepresentation] = targetRepresentation
+        ? [targetRepresentation]
+        : await transaction
+            .insert(schema.targetPostRepresentations)
+            .values({
+              targetPostId: targetPost.targetPostId,
+              instanceConnectionId: input.instanceConnectionId,
+              mastodonStatusId: input.targetPost.mastodonStatusId,
+              observedAt,
+            })
+            .returning();
+      if (!resolvedAccountRepresentation || !resolvedTargetRepresentation) {
+        throw new Error(
+          "Creation source representation insert returned no row.",
+        );
+      }
+      if (accountRepresentation) {
+        await transaction
+          .update(schema.accountRepresentations)
+          .set({ observedAt })
+          .where(
+            eq(
+              schema.accountRepresentations.accountRepresentationId,
+              accountRepresentation.accountRepresentationId,
+            ),
+          );
+      }
+      if (targetRepresentation) {
+        await transaction
+          .update(schema.targetPostRepresentations)
+          .set({ observedAt })
+          .where(
+            eq(
+              schema.targetPostRepresentations.targetPostRepresentationId,
+              targetRepresentation.targetPostRepresentationId,
+            ),
+          );
+      }
+
+      return {
+        kind: "resolved",
+        organizer: {
+          account: updatedOrganizer,
+          representation: {
+            ...resolvedAccountRepresentation,
+            observedAt,
+          },
+        },
+        target: {
+          targetPost: updatedTarget,
+          representation: {
+            ...resolvedTargetRepresentation,
+            observedAt,
+          },
+        },
+      };
+    });
+  }
+
   async findAccountRepresentation(input: {
     readonly instanceConnectionId: string;
     readonly mastodonAccountId: string;
@@ -1060,27 +1400,56 @@ export class PublicGiveawayRepository {
   async createCreationLink(
     input: typeof schema.creationLinks.$inferInsert,
   ): Promise<CreationLinkRecord> {
-    const [created] = await this.database
-      .insert(schema.creationLinks)
-      .values(input)
-      .onConflictDoNothing({ target: schema.creationLinks.targetPostId })
-      .returning();
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [`target:${input.targetPostId}`]);
+      const [binding] = await transaction
+        .select({
+          targetAuthorAccountId: schema.targetPosts.authorAccountId,
+          connectionStatus: schema.mastodonInstanceConnections.status,
+        })
+        .from(schema.targetPosts)
+        .innerJoin(
+          schema.mastodonInstanceConnections,
+          eq(
+            schema.mastodonInstanceConnections.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+        )
+        .where(eq(schema.targetPosts.targetPostId, input.targetPostId))
+        .limit(1);
+      if (
+        !binding ||
+        binding.connectionStatus !== "active" ||
+        binding.targetAuthorAccountId !== input.organizerAccountId
+      ) {
+        throw new Error("CREATION_LINK_BINDING_INVALID");
+      }
 
-    if (created) {
-      return created;
-    }
+      const [created] = await transaction
+        .insert(schema.creationLinks)
+        .values(input)
+        .onConflictDoNothing({ target: schema.creationLinks.targetPostId })
+        .returning();
+      if (created) {
+        return created;
+      }
 
-    const [existing] = await this.database
-      .select()
-      .from(schema.creationLinks)
-      .where(eq(schema.creationLinks.targetPostId, input.targetPostId))
-      .limit(1);
-
-    if (!existing) {
-      throw new Error("Creation-link conflict returned no existing row.");
-    }
-
-    return existing;
+      const [existing] = await transaction
+        .select()
+        .from(schema.creationLinks)
+        .where(eq(schema.creationLinks.targetPostId, input.targetPostId))
+        .limit(1);
+      if (!existing) {
+        throw new Error("Creation-link conflict returned no existing row.");
+      }
+      if (
+        existing.organizerAccountId !== input.organizerAccountId ||
+        existing.instanceConnectionId !== input.instanceConnectionId
+      ) {
+        throw new Error("CREATION_LINK_BINDING_CONFLICT");
+      }
+      return existing;
+    });
   }
 
   async findValidCreationLink(
@@ -1208,6 +1577,7 @@ export class PublicGiveawayRepository {
 
   async createEventWithAuthorization(input: {
     creationLinkId: string;
+    instanceConnectionId: string;
     publicId: string;
     title?: string | null;
     deadlineAt: Date;
@@ -1257,7 +1627,10 @@ export class PublicGiveawayRepository {
         throw new Error("CREATION_AUTHORIZATION_REQUIRED");
       }
 
-      const [[targetPost], [organizer]] = await Promise.all([
+      if (link.instanceConnectionId !== input.instanceConnectionId) {
+        throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
+      }
+      const [[targetPost], [organizer], [connection]] = await Promise.all([
         transaction
           .select()
           .from(schema.targetPosts)
@@ -1268,12 +1641,69 @@ export class PublicGiveawayRepository {
           .from(schema.accounts)
           .where(eq(schema.accounts.accountId, link.organizerAccountId))
           .limit(1),
+        transaction
+          .select()
+          .from(schema.mastodonInstanceConnections)
+          .where(
+            eq(
+              schema.mastodonInstanceConnections.instanceConnectionId,
+              link.instanceConnectionId,
+            ),
+          )
+          .limit(1),
       ]);
-      if (!targetPost || !organizer) {
+      if (
+        !targetPost ||
+        !organizer ||
+        !connection ||
+        connection.status !== "active" ||
+        targetPost.authorAccountId !== organizer.accountId
+      ) {
         throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
       }
-      const authorizationOrigin =
-        input.instanceOrigin ?? targetPost.instanceOrigin;
+      const [[organizerRepresentation], [targetRepresentation]] =
+        await Promise.all([
+          transaction
+            .select()
+            .from(schema.accountRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.accountRepresentations.accountId,
+                  organizer.accountId,
+                ),
+                eq(
+                  schema.accountRepresentations.instanceConnectionId,
+                  connection.instanceConnectionId,
+                ),
+              ),
+            )
+            .limit(1),
+          transaction
+            .select()
+            .from(schema.targetPostRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.targetPostRepresentations.targetPostId,
+                  targetPost.targetPostId,
+                ),
+                eq(
+                  schema.targetPostRepresentations.instanceConnectionId,
+                  connection.instanceConnectionId,
+                ),
+              ),
+            )
+            .limit(1),
+        ]);
+      const authorizationOrigin = connection.instanceOrigin;
+      if (
+        !organizerRepresentation ||
+        !targetRepresentation ||
+        (input.instanceOrigin && input.instanceOrigin !== authorizationOrigin)
+      ) {
+        throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
+      }
       if (link.oauthRegistrationId) {
         const [registration] = await transaction
           .select()
@@ -1289,13 +1719,7 @@ export class PublicGiveawayRepository {
           input.oauthRegistrationId !== link.oauthRegistrationId ||
           !registration ||
           registration.status !== "active" ||
-          registration.instanceOrigin !== authorizationOrigin ||
-          targetPost.homeInstanceOrigin !== authorizationOrigin ||
-          organizer.homeInstanceOrigin !== authorizationOrigin ||
-          !targetPost.homeMastodonStatusId ||
-          !targetPost.canonicalStatusUri ||
-          !organizer.homeMastodonAccountId ||
-          !organizer.canonicalActorUri
+          registration.instanceOrigin !== authorizationOrigin
         ) {
           throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
         }
@@ -1324,6 +1748,7 @@ export class PublicGiveawayRepository {
       await transaction.insert(schema.eventAuthorizations).values({
         eventId: event.eventId,
         organizerAccountId: event.organizerAccountId,
+        instanceConnectionId: connection.instanceConnectionId,
         instanceOrigin: authorizationOrigin,
         oauthRegistrationId: input.oauthRegistrationId ?? null,
         scopeSet: input.scopeSet,

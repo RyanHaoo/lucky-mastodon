@@ -6,62 +6,63 @@ import {
   canonicalizeCandidates,
   createCandidateSnapshotDigest,
   createDrawRuleVersion,
-  isRetryableRemoteCompatibilityCode,
+  isRetryableMastodonInstanceResultCode,
+  MASTODON_INSTANCE_RESULT_CODES,
   PUBLIC_GIVEAWAY_RESULT_CODES,
   PUBLIC_GIVEAWAY_STATES,
-  REMOTE_COMPATIBILITY_CODES,
   selectDeterministicWinners,
   transitionPublicGiveawayState,
   validatePublicGiveawayDeadline,
   validateWinnerCount,
 } from "./index.js";
 
-describe("remote compatibility outcomes", () => {
+describe("Mastodon instance outcomes", () => {
   it("keeps security and compatibility outcomes content-free and stable", () => {
-    expect(new Set(Object.values(REMOTE_COMPATIBILITY_CODES))).toEqual(
+    expect(new Set(Object.values(MASTODON_INSTANCE_RESULT_CODES))).toEqual(
       new Set([
-        "remote_app_registration_failed",
-        "remote_author_mismatch",
-        "remote_cross_origin_redirect",
-        "remote_destination_unsafe",
-        "remote_denied",
-        "remote_oauth_metadata_incompatible",
-        "remote_network_error",
-        "remote_not_found",
-        "remote_oauth_exchange_failed",
-        "remote_oauth_scope_insufficient",
-        "remote_origin_blocked",
-        "remote_origin_invalid",
-        "remote_pkce_unsupported",
-        "remote_rate_limited",
-        "remote_response_invalid",
-        "remote_response_too_large",
-        "remote_revocation_unconfirmed",
-        "remote_scope_unsupported",
-        "remote_server_error",
-        "remote_status_mismatch",
-        "remote_status_unavailable",
-        "remote_timeout",
+        "instance_app_registration_failed",
+        "instance_identity_mismatch",
+        "instance_cross_origin_redirect",
+        "instance_destination_unsafe",
+        "instance_denied",
+        "instance_oauth_metadata_incompatible",
+        "instance_network_error",
+        "instance_not_found",
+        "instance_oauth_exchange_failed",
+        "instance_oauth_scope_insufficient",
+        "instance_origin_blocked",
+        "instance_origin_invalid",
+        "instance_pkce_unsupported",
+        "instance_rate_limited",
+        "instance_response_invalid",
+        "instance_response_too_large",
+        "instance_revocation_unconfirmed",
+        "instance_scope_unsupported",
+        "instance_server_error",
+        "instance_target_mismatch",
+        "instance_target_unavailable",
+        "instance_target_unsupported",
+        "instance_timeout",
       ]),
     );
   });
 
   it.each([
-    REMOTE_COMPATIBILITY_CODES.networkError,
-    REMOTE_COMPATIBILITY_CODES.rateLimited,
-    REMOTE_COMPATIBILITY_CODES.serverError,
-    REMOTE_COMPATIBILITY_CODES.timeout,
+    MASTODON_INSTANCE_RESULT_CODES.networkError,
+    MASTODON_INSTANCE_RESULT_CODES.rateLimited,
+    MASTODON_INSTANCE_RESULT_CODES.serverError,
+    MASTODON_INSTANCE_RESULT_CODES.timeout,
   ])("classifies %s as retryable", (code) => {
-    expect(isRetryableRemoteCompatibilityCode(code)).toBe(true);
+    expect(isRetryableMastodonInstanceResultCode(code)).toBe(true);
   });
 
   it.each([
-    REMOTE_COMPATIBILITY_CODES.authorMismatch,
-    REMOTE_COMPATIBILITY_CODES.crossOriginRedirect,
-    REMOTE_COMPATIBILITY_CODES.destinationUnsafe,
-    REMOTE_COMPATIBILITY_CODES.originBlocked,
+    MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
+    MASTODON_INSTANCE_RESULT_CODES.crossOriginRedirect,
+    MASTODON_INSTANCE_RESULT_CODES.destinationUnsafe,
+    MASTODON_INSTANCE_RESULT_CODES.originBlocked,
   ])("classifies %s as terminal", (code) => {
-    expect(isRetryableRemoteCompatibilityCode(code)).toBe(false);
+    expect(isRetryableMastodonInstanceResultCode(code)).toBe(false);
   });
 });
 

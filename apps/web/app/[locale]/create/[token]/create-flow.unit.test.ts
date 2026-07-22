@@ -23,6 +23,7 @@ function createRepository(): CreationFlowRepository {
       creationLinkId: "link-1",
       targetPostId: "post-1",
       organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
       aiAssistanceAttemptCount: 0,
@@ -31,6 +32,7 @@ function createRepository(): CreationFlowRepository {
       creationLinkId: "link-1",
       targetPostId: "post-1",
       organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
       aiAssistanceAttemptCount: 0,
@@ -59,9 +61,25 @@ function createRepository(): CreationFlowRepository {
       homeMastodonAccountId: "mastodon-account-1",
       acct: "organizer",
     }),
+    findAccountRepresentation: vi
+      .fn()
+      .mockImplementation(async ({ mastodonAccountId }) =>
+        mastodonAccountId === "mastodon-account-1"
+          ? {
+              account: { accountId: "account-1" },
+              representation: { mastodonAccountId },
+            }
+          : null,
+      ),
+    findTargetPostRepresentation: vi.fn().mockResolvedValue({
+      targetPost: { targetPostId: "post-1" },
+      representation: { mastodonStatusId: "status-1" },
+    }),
     findWebSession: vi.fn().mockResolvedValue(null),
     createWebSession: vi.fn().mockResolvedValue({ sessionId: "session-1" }),
-    bindRemoteResolvedIdentity: vi.fn().mockResolvedValue(undefined),
+    bindResolvedInstanceRepresentations: vi
+      .fn()
+      .mockResolvedValue({ kind: "resolved" }),
     createEventWithAuthorization: vi.fn().mockResolvedValue({
       kind: "created",
       event: {
@@ -75,6 +93,11 @@ function createRepository(): CreationFlowRepository {
 
 function createOAuthClient(): MastodonOAuthClient {
   return {
+    origin: "https://social.example",
+    resolveStatus: vi.fn().mockResolvedValue({
+      sourceMastodonStatusId: "status-1",
+      sourceMastodonAccountId: "mastodon-account-1",
+    }),
     createAuthorizationUrl: vi
       .fn()
       .mockReturnValue("https://social.example/oauth/authorize?state=state-1"),
@@ -126,7 +149,7 @@ describe("creation-link loading", () => {
   });
 });
 
-describe("same-instance OAuth", () => {
+describe("configured-origin OAuth", () => {
   let repository: CreationFlowRepository;
   let oauthClient: MastodonOAuthClient;
 
@@ -135,7 +158,7 @@ describe("same-instance OAuth", () => {
     oauthClient = createOAuthClient();
   });
 
-  it("starts authorization with PKCE for a valid same-instance link", async () => {
+  it("starts authorization with PKCE for a valid connection-bound link", async () => {
     const attempts = createMemoryOAuthAttemptStore();
 
     const result = await startMastodonOAuth(
@@ -144,7 +167,6 @@ describe("same-instance OAuth", () => {
         repository,
         oauthClient,
         attempts,
-        mastodonOrigin: "https://social.example",
       },
     );
 
@@ -170,7 +192,6 @@ describe("same-instance OAuth", () => {
         repository,
         oauthClient,
         attempts,
-        mastodonOrigin: "https://social.example",
       },
     );
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
@@ -198,7 +219,7 @@ describe("same-instance OAuth", () => {
     });
     expect(oauthClient.verifyCredentials).toHaveBeenCalledWith(
       "organizer-access-token",
-      null,
+      "https://social.example/users/organizer",
     );
     expect(repository.createWebSession).toHaveBeenCalledOnce();
     expect(
@@ -225,7 +246,6 @@ describe("same-instance OAuth", () => {
         repository,
         oauthClient,
         attempts,
-        mastodonOrigin: "https://social.example",
       },
     );
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
@@ -262,7 +282,6 @@ describe("same-instance OAuth", () => {
         repository,
         oauthClient,
         attempts,
-        mastodonOrigin: "https://social.example",
       },
     );
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
@@ -294,7 +313,6 @@ describe("same-instance OAuth", () => {
         repository,
         oauthClient,
         attempts,
-        mastodonOrigin: "https://social.example",
       },
     );
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
@@ -321,15 +339,163 @@ describe("same-instance OAuth", () => {
     });
     expect(oauthClient.exchangeCode).not.toHaveBeenCalled();
   });
+
+  it("consumes callback state once and refuses replay", async () => {
+    const attempts = createMemoryOAuthAttemptStore();
+    const started = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      { repository, oauthClient, attempts },
+    );
+    if (!started.ok) throw new Error("Expected OAuth start to succeed");
+    const callback = {
+      state: started.state,
+      code: "authorization-code",
+      browserNonce: started.browserNonce,
+      now: NOW,
+    };
+    const dependencies = {
+      repository,
+      oauthClient,
+      attempts,
+      pendingGrants: createMemoryPendingGrantStore(),
+    };
+
+    await expect(
+      completeMastodonOAuth(callback, dependencies),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      completeMastodonOAuth(callback, dependencies),
+    ).resolves.toEqual({
+      ok: false,
+      code: "invalid_state",
+      redirectPath: "/zh-CN/create/invalid",
+    });
+  });
+
+  it("refuses expired and connection-swapped callbacks before token exchange", async () => {
+    const attempts = createMemoryOAuthAttemptStore();
+    const expired = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      { repository, oauthClient, attempts },
+    );
+    if (!expired.ok) throw new Error("Expected OAuth start to succeed");
+    await expect(
+      completeMastodonOAuth(
+        {
+          state: expired.state,
+          code: "authorization-code",
+          browserNonce: expired.browserNonce,
+          now: new Date(NOW.getTime() + 11 * 60_000),
+        },
+        {
+          repository,
+          oauthClient,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, code: "invalid_state" });
+
+    const swapped = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      { repository, oauthClient, attempts },
+    );
+    if (!swapped.ok) throw new Error("Expected OAuth start to succeed");
+    vi.mocked(repository.findValidCreationLink).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      instanceConnectionId: "connection-swapped",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    });
+    await expect(
+      completeMastodonOAuth(
+        {
+          state: swapped.state,
+          code: "authorization-code",
+          browserNonce: swapped.browserNonce,
+          now: NOW,
+        },
+        {
+          repository,
+          oauthClient,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, code: "invalid_link" });
+    expect(oauthClient.exchangeCode).not.toHaveBeenCalled();
+  });
+
+  it("revokes grants with insufficient scope or an unresolvable target", async () => {
+    oauthClient.revoke = vi.fn();
+    vi.mocked(oauthClient.exchangeCode).mockResolvedValueOnce({
+      accessToken: "limited-token",
+      scopes: ["read:accounts"],
+    });
+    const attempts = createMemoryOAuthAttemptStore();
+    const limited = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      { repository, oauthClient, attempts },
+    );
+    if (!limited.ok) throw new Error("Expected OAuth start to succeed");
+    await expect(
+      completeMastodonOAuth(
+        {
+          state: limited.state,
+          code: "authorization-code",
+          browserNonce: limited.browserNonce,
+          now: NOW,
+        },
+        {
+          repository,
+          oauthClient,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, code: "insufficient_scope" });
+    expect(oauthClient.revoke).toHaveBeenCalledWith("limited-token");
+
+    const resolveStatus = oauthClient.resolveStatus;
+    if (!resolveStatus) throw new Error("Expected status resolver");
+    vi.mocked(resolveStatus).mockRejectedValueOnce(
+      new Error("target not exact"),
+    );
+    const unresolved = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      { repository, oauthClient, attempts },
+    );
+    if (!unresolved.ok) throw new Error("Expected OAuth start to succeed");
+    await expect(
+      completeMastodonOAuth(
+        {
+          state: unresolved.state,
+          code: "authorization-code",
+          browserNonce: unresolved.browserNonce,
+          now: NOW,
+        },
+        {
+          repository,
+          oauthClient,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, code: "target_mismatch" });
+  });
 });
 
-describe("remote organizer OAuth", () => {
+describe("other-origin OAuth", () => {
   it("binds the ephemeral attempt and pending grant to the authoritative origin, actor, and status", async () => {
     const repository = createRepository();
     vi.mocked(repository.findValidCreationLink).mockResolvedValue({
       creationLinkId: "link-remote",
       targetPostId: "post-remote",
       organizerAccountId: "account-remote",
+      instanceConnectionId: "connection-remote",
       oauthRegistrationId: "registration-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
@@ -339,6 +505,7 @@ describe("remote organizer OAuth", () => {
       creationLinkId: "link-remote",
       targetPostId: "post-remote",
       organizerAccountId: "account-remote",
+      instanceConnectionId: "connection-remote",
       oauthRegistrationId: "registration-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
@@ -368,6 +535,7 @@ describe("remote organizer OAuth", () => {
       acct: "organizer@remote.example",
     });
     const remoteClient: MastodonOAuthClient = {
+      origin: "https://remote.example",
       requiredScopes: [
         "read:accounts",
         "read:blocks",
@@ -393,12 +561,12 @@ describe("remote organizer OAuth", () => {
         canonicalActorUri: "https://remote.example/users/organizer",
       }),
       resolveStatus: vi.fn().mockResolvedValue({
-        homeMastodonStatusId: "home-status-1",
-        homeMastodonAccountId: "home-account-1",
+        sourceMastodonStatusId: "home-status-1",
+        sourceMastodonAccountId: "home-account-1",
       }),
       revoke: vi.fn(),
     };
-    const resolveOAuthClient = vi.fn().mockResolvedValue(remoteClient);
+    const resolveInstanceOAuthClient = vi.fn().mockResolvedValue(remoteClient);
     const attempts = createMemoryOAuthAttemptStore();
     const pendingGrants = createMemoryPendingGrantStore();
 
@@ -407,9 +575,8 @@ describe("remote organizer OAuth", () => {
       {
         repository,
         oauthClient: createOAuthClient(),
-        resolveOAuthClient,
+        resolveInstanceOAuthClient,
         attempts,
-        mastodonOrigin: "https://bot.example",
       },
     );
     if (!started.ok) throw new Error("Expected remote OAuth start to succeed");
@@ -429,10 +596,9 @@ describe("remote organizer OAuth", () => {
       },
     );
 
-    expect(resolveOAuthClient).toHaveBeenCalledWith({
-      origin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
-    });
+    expect(resolveInstanceOAuthClient).toHaveBeenCalledWith(
+      "connection-remote",
+    );
     expect(remoteClient.verifyCredentials).toHaveBeenCalledWith(
       "remote-token",
       "https://remote.example/users/organizer",
@@ -440,16 +606,28 @@ describe("remote organizer OAuth", () => {
     expect(remoteClient.resolveStatus).toHaveBeenCalledWith("remote-token", {
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
       canonicalActorUri: "https://remote.example/users/organizer",
-      homeMastodonAccountId: "home-account-1",
+      sourceMastodonAccountId: "home-account-1",
+      sourceMastodonStatusId: null,
+      statusUrl: "https://remote.example/@organizer/1",
       visibility: "public",
     });
-    expect(repository.bindRemoteResolvedIdentity).toHaveBeenCalledWith({
-      accountId: "account-remote",
-      targetPostId: "post-remote",
-      homeInstanceOrigin: "https://remote.example",
-      homeMastodonAccountId: "home-account-1",
-      homeMastodonStatusId: "home-status-1",
-    });
+    expect(repository.bindResolvedInstanceRepresentations).toHaveBeenCalledWith(
+      {
+        instanceConnectionId: "connection-remote",
+        account: {
+          accountId: "account-remote",
+          mastodonAccountId: "home-account-1",
+          canonicalActorUri: "https://remote.example/users/organizer",
+        },
+        targetPost: {
+          targetPostId: "post-remote",
+          mastodonStatusId: "home-status-1",
+          canonicalStatusUri:
+            "https://remote.example/users/organizer/statuses/1",
+        },
+        observedAt: NOW,
+      },
+    );
     expect(result).toMatchObject({
       ok: true,
       sessionReference: SESSION_REFERENCE,
@@ -460,8 +638,8 @@ describe("remote organizer OAuth", () => {
       oauthRegistrationId: "registration-1",
       canonicalActorUri: "https://remote.example/users/organizer",
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
-      homeMastodonAccountId: "home-account-1",
-      homeMastodonStatusId: "home-status-1",
+      sourceMastodonAccountId: "home-account-1",
+      sourceMastodonStatusId: "home-status-1",
     });
   });
 
@@ -480,7 +658,6 @@ describe("remote organizer OAuth", () => {
         repository,
         oauthClient,
         attempts,
-        mastodonOrigin: "https://social.example",
       },
     );
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
@@ -795,6 +972,12 @@ describe("confirmation action", () => {
     pendingGrants.set(SESSION_REFERENCE, {
       creationLinkId: "link-1",
       organizerAccountId: "account-1",
+      targetPostId: "post-1",
+      instanceConnectionId: "connection-1",
+      origin: "https://social.example",
+      statusUrl: "https://social.example/@organizer/1",
+      sourceMastodonAccountId: "mastodon-account-1",
+      sourceMastodonStatusId: "status-1",
       credential: "organizer-access-token",
       scopes: [
         "read:accounts",
@@ -850,6 +1033,8 @@ describe("confirmation action", () => {
     const grant = {
       creationLinkId: "link-1",
       organizerAccountId: "account-1",
+      targetPostId: "post-1",
+      instanceConnectionId: "connection-1",
       credential: "remote-access-token",
       scopes: ["read:accounts", "read:statuses"],
       origin: "https://remote.example",
@@ -857,8 +1042,9 @@ describe("confirmation action", () => {
       canonicalActorUri: "https://remote.example/users/organizer",
       canonicalStatusUri:
         "https://remote.example/users/organizer/statuses/status-1",
-      homeMastodonAccountId: "home-account-1",
-      homeMastodonStatusId: "home-status-1",
+      statusUrl: "https://remote.example/@organizer/status-1",
+      sourceMastodonAccountId: "home-account-1",
+      sourceMastodonStatusId: "home-status-1",
       expiresAt: new Date("2026-07-18T02:30:00.000Z"),
     } as const;
     pendingGrants.set(SESSION_REFERENCE, grant);
@@ -904,6 +1090,7 @@ describe("confirmation action", () => {
       creationLinkId: "link-1",
       targetPostId: "post-1",
       organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: new Date("2026-07-18T02:01:00.000Z"),
       aiAssistanceAttemptCount: 0,
@@ -955,6 +1142,7 @@ describe("confirmation action", () => {
       creationLinkId: "link-1",
       targetPostId: "post-1",
       organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: new Date("2026-07-18T02:01:00.000Z"),
       aiAssistanceAttemptCount: 2,
@@ -1005,6 +1193,7 @@ describe("confirmation action", () => {
       creationLinkId: "link-1",
       targetPostId: "post-1",
       organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: new Date("2026-07-18T02:01:00.000Z"),
       aiAssistanceAttemptCount: 0,
@@ -1057,6 +1246,12 @@ async function confirm(formData: FormData) {
   pendingGrants.set(SESSION_REFERENCE, {
     creationLinkId: "link-1",
     organizerAccountId: "account-1",
+    targetPostId: "post-1",
+    instanceConnectionId: "connection-1",
+    origin: "https://social.example",
+    statusUrl: "https://social.example/@organizer/1",
+    sourceMastodonAccountId: "mastodon-account-1",
+    sourceMastodonStatusId: "status-1",
     credential: "organizer-access-token",
     scopes: [
       "read:accounts",
@@ -1104,6 +1299,12 @@ function authorizedPendingGrants() {
   pendingGrants.set(SESSION_REFERENCE, {
     creationLinkId: "link-1",
     organizerAccountId: "account-1",
+    targetPostId: "post-1",
+    instanceConnectionId: "connection-1",
+    origin: "https://social.example",
+    statusUrl: "https://social.example/@organizer/1",
+    sourceMastodonAccountId: "mastodon-account-1",
+    sourceMastodonStatusId: "status-1",
     credential: "organizer-access-token",
     scopes: [
       "read:accounts",

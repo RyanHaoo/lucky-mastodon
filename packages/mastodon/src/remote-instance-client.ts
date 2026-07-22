@@ -117,10 +117,17 @@ export interface RemoteMastodonToken {
 }
 
 export interface AuthoritativeStatusBinding {
-  readonly canonicalStatusUri: string;
-  readonly canonicalActorUri: string;
+  readonly canonicalStatusUri?: string | null;
+  readonly statusUrl?: string | null;
+  readonly mastodonStatusId?: string | null;
+  readonly canonicalActorUri?: string | null;
   readonly homeMastodonAccountId: string;
   readonly visibility: SupportedPublicGiveawayVisibility;
+}
+
+export interface MastodonAccountIdentityBinding {
+  readonly canonicalActorUri?: string | null;
+  readonly mastodonAccountId?: string | null;
 }
 
 export interface RemoteMastodonClientOptions {
@@ -151,7 +158,7 @@ export interface RemoteMastodonClient {
   }): Promise<RemoteMastodonToken>;
   verifyCredentials(
     accessToken: string,
-    canonicalActorUri: string,
+    binding?: MastodonAccountIdentityBinding,
   ): Promise<NormalizedMastodonAccount>;
   resolveAuthoritativeStatus(
     accessToken: string,
@@ -463,7 +470,7 @@ export function createRemoteMastodonClient(
       });
     },
 
-    async verifyCredentials(accessToken, canonicalActorUri) {
+    async verifyCredentials(accessToken, binding = {}) {
       const instanceDomain = await loadInstanceDomain();
       const { value } = await requestJson(
         "/api/v1/accounts/verify_credentials",
@@ -475,12 +482,19 @@ export function createRemoteMastodonClient(
         origin,
         instanceDomain,
       );
-      const expectedActor = requireCanonicalMastodonUriOnOrigin(
-        canonicalActorUri,
-        origin,
-        "Bound actor URI",
-      );
-      if (account.canonicalActorUri !== expectedActor) {
+      const expectedActor = binding.canonicalActorUri
+        ? requireCanonicalMastodonUriOnOrigin(
+            binding.canonicalActorUri,
+            origin,
+            "Bound actor URI",
+          )
+        : null;
+      if (
+        (expectedActor !== null &&
+          account.canonicalActorUri !== expectedActor) ||
+        (binding.mastodonAccountId != null &&
+          account.mastodonAccountId !== binding.mastodonAccountId)
+      ) {
         throw new RemoteMastodonError(
           REMOTE_MASTODON_ERROR_CODES.authorMismatch,
         );
@@ -489,9 +503,26 @@ export function createRemoteMastodonClient(
     },
 
     async resolveAuthoritativeStatus(accessToken, binding) {
+      if (
+        !binding.canonicalStatusUri &&
+        !binding.statusUrl &&
+        binding.mastodonStatusId
+      ) {
+        return this.readAuthoritativeStatus(
+          accessToken,
+          binding.mastodonStatusId,
+          binding,
+        );
+      }
+      const searchTarget = binding.canonicalStatusUri ?? binding.statusUrl;
+      if (!searchTarget) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.statusUnavailable,
+        );
+      }
       const instanceDomain = await loadInstanceDomain();
       const url = new PlatformUrl("/api/v2/search", origin);
-      url.searchParams.append("q", binding.canonicalStatusUri);
+      url.searchParams.append("q", searchTarget);
       url.searchParams.append("type", "statuses");
       url.searchParams.append("resolve", "true");
       url.searchParams.append("limit", "1");
@@ -607,25 +638,44 @@ function validateStatusBinding(
     origin,
     instanceDomain,
   );
-  const expectedStatus = requireCanonicalMastodonUriOnOrigin(
-    binding.canonicalStatusUri,
-    origin,
-    "Bound status URI",
-  );
-  const expectedActor = requireCanonicalMastodonUriOnOrigin(
-    binding.canonicalActorUri,
-    origin,
-    "Bound actor URI",
-  );
+  const expectedStatus = binding.canonicalStatusUri
+    ? requireCanonicalMastodonUriOnOrigin(
+        binding.canonicalStatusUri,
+        origin,
+        "Bound status URI",
+      )
+    : null;
+  const expectedActor = binding.canonicalActorUri
+    ? requireCanonicalMastodonUriOnOrigin(
+        binding.canonicalActorUri,
+        origin,
+        "Bound actor URI",
+      )
+    : null;
+  const expectedStatusUrl = binding.statusUrl
+    ? normalizeExactStatusUrl(binding.statusUrl)
+    : null;
   if (
-    status.uri !== expectedStatus ||
-    status.author.canonicalActorUri !== expectedActor ||
+    (expectedStatus !== null && status.uri !== expectedStatus) ||
+    (expectedStatusUrl !== null && status.url !== expectedStatusUrl) ||
+    (binding.mastodonStatusId != null &&
+      status.mastodonStatusId !== binding.mastodonStatusId) ||
+    (expectedActor !== null &&
+      status.author.canonicalActorUri !== expectedActor) ||
     status.author.mastodonAccountId !== binding.homeMastodonAccountId ||
     status.visibility !== binding.visibility
   ) {
     throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.statusMismatch);
   }
   return status;
+}
+
+function normalizeExactStatusUrl(value: string): string {
+  try {
+    return new PlatformUrl(value).href;
+  } catch {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.statusMismatch);
+  }
 }
 
 export type MastodonInstanceOAuthMetadata = RemoteMastodonOAuthMetadata;
@@ -675,6 +725,20 @@ function requireString(
   return value.trim();
 }
 
+function optionalString(
+  object: Readonly<Record<string, unknown>>,
+  key: string,
+): string | null {
+  const value = object[key];
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.responseInvalid);
+  }
+  return value.trim();
+}
+
 function requireStringArray(
   object: Readonly<Record<string, unknown>>,
   key: string,
@@ -711,7 +775,7 @@ function requireAccountDto(value: unknown): MastodonAccountDto {
   const object = requireObject(value);
   return {
     id: requireString(object, "id"),
-    uri: requireString(object, "uri"),
+    uri: optionalString(object, "uri"),
     username: requireString(object, "username"),
     acct: requireString(object, "acct"),
     display_name:
@@ -724,7 +788,8 @@ function requireStatusDto(value: unknown): MastodonStatusDto {
   const object = requireObject(value);
   return {
     id: requireString(object, "id"),
-    uri: requireString(object, "uri"),
+    uri: optionalString(object, "uri"),
+    url: optionalString(object, "url"),
     created_at: requireString(object, "created_at"),
     visibility: requireString(object, "visibility"),
     spoiler_text:

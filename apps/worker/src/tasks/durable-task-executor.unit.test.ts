@@ -50,7 +50,7 @@ const dispatchCases = [
   [
     "publish_unsupported_feedback",
     {
-      remoteCode: "remote_response_invalid",
+      instanceCode: "instance_response_invalid",
       recipientAccountId: "account-1",
       replyToStatusId: "status-remote",
     },

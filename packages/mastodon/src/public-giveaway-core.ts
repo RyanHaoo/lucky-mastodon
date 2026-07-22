@@ -1,7 +1,6 @@
 export const MASTODON_MENTION_CLASSIFICATION_CODES = {
   botNotMentioned: "bot_not_mentioned",
   missingTargetStatus: "missing_target_status",
-  remoteOrganizer: "remote_organizer",
   unsupportedNotificationType: "unsupported_notification_type",
   unsupportedVisibility: "unsupported_visibility",
 } as const;
@@ -15,7 +14,6 @@ export const MASTODON_OAUTH_ERROR_CODES = {
   authorMismatch: "oauth_author_mismatch",
   insufficientScope: "oauth_insufficient_scope",
   invalidState: "oauth_invalid_state",
-  remoteOrganizer: "oauth_remote_organizer",
   tokenExchangeFailed: "oauth_token_exchange_failed",
 } as const;
 
@@ -115,17 +113,12 @@ export interface NormalizedMastodonMentionNotification {
   readonly status: NormalizedMastodonStatus | null;
 }
 
-export type OrganizerInstanceClassification =
-  | "same_instance"
-  | "remote_instance";
-
 export interface SupportedPublicGiveawayMention {
   readonly supported: true;
   readonly notificationId: string;
   readonly targetStatus: NormalizedMastodonStatus & {
     readonly visibility: SupportedPublicGiveawayVisibility;
   };
-  readonly organizerClassification: OrganizerInstanceClassification;
 }
 
 export type UnsupportedPublicGiveawayMention =
@@ -134,12 +127,6 @@ export type UnsupportedPublicGiveawayMention =
       readonly code: typeof MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedVisibility;
       readonly notificationId: string;
       readonly targetVisibility: string;
-    }
-  | {
-      readonly supported: false;
-      readonly code: typeof MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer;
-      readonly notificationId: string;
-      readonly organizerClassification: "remote_instance";
     }
   | {
       readonly supported: false;
@@ -157,7 +144,6 @@ export type PublicGiveawayMentionClassification =
 export interface MastodonOAuthAuthorizationInput {
   readonly authorizedAccount: NormalizedMastodonAccount;
   readonly targetAuthorAccountId: string;
-  readonly supportedInstanceOrigin: string;
   readonly accessToken: string;
   readonly grantedScopes: readonly string[];
   readonly requiredScopes: readonly string[];
@@ -596,16 +582,6 @@ export function normalizeMastodonMentionNotification(
   });
 }
 
-export function classifyOrganizerInstance(
-  organizer: NormalizedMastodonAccount,
-  supportedInstanceOrigin: string,
-): OrganizerInstanceClassification {
-  return organizer.instanceOrigin ===
-    normalizeInstanceOrigin(supportedInstanceOrigin)
-    ? "same_instance"
-    : "remote_instance";
-}
-
 function isSupportedVisibility(
   visibility: string,
 ): visibility is SupportedPublicGiveawayVisibility {
@@ -616,7 +592,6 @@ export function classifyPublicGiveawayMention(
   notification: NormalizedMastodonMentionNotification,
   options: {
     readonly botAccountId: string;
-    readonly supportedInstanceOrigin: string;
   },
 ): PublicGiveawayMentionClassification {
   if (notification.notificationType !== "mention") {
@@ -658,37 +633,12 @@ export function classifyPublicGiveawayMention(
     };
   }
 
-  const organizerClassification = classifyOrganizerInstance(
-    targetStatus.author,
-    options.supportedInstanceOrigin,
-  );
-  if (organizerClassification === "remote_instance") {
-    const actorUri = targetStatus.author.canonicalActorUri;
-    const statusUri = targetStatus.uri;
-    if (
-      !actorUri ||
-      !statusUri ||
-      canonicalMastodonUriOrigin(actorUri) !==
-        canonicalMastodonUriOrigin(statusUri) ||
-      canonicalMastodonUriOrigin(actorUri) !==
-        targetStatus.author.instanceOrigin
-    ) {
-      return {
-        supported: false,
-        code: MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer,
-        notificationId: notification.notificationId,
-        organizerClassification,
-      };
-    }
-  }
-
   return {
     supported: true,
     notificationId: notification.notificationId,
     targetStatus: targetStatus as NormalizedMastodonStatus & {
       readonly visibility: SupportedPublicGiveawayVisibility;
     },
-    organizerClassification,
   };
 }
 
@@ -708,19 +658,6 @@ function normalizedScopes(scopes: readonly string[]): readonly string[] {
 export function classifyMastodonOAuthAuthorization(
   input: MastodonOAuthAuthorizationInput,
 ): MastodonOAuthAuthorizationResult {
-  if (
-    classifyOrganizerInstance(
-      input.authorizedAccount,
-      input.supportedInstanceOrigin,
-    ) === "remote_instance"
-  ) {
-    return {
-      ok: false,
-      code: MASTODON_OAUTH_ERROR_CODES.remoteOrganizer,
-      recoverable: false,
-    };
-  }
-
   if (
     input.authorizedAccount.mastodonAccountId !==
     requireNonEmpty(input.targetAuthorAccountId, "Target author account id")

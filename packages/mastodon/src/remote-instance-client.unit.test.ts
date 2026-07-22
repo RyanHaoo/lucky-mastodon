@@ -150,7 +150,10 @@ describe("remote Mastodon client", () => {
     const client = createRemoteMastodonClient({ origin, fetch });
 
     await expect(
-      client.verifyCredentials("token-1", actorUri),
+      client.verifyCredentials("token-1", {
+        canonicalActorUri: actorUri,
+        mastodonAccountId: "account-1",
+      }),
     ).resolves.toMatchObject({
       mastodonAccountId: "account-1",
       canonicalActorUri: actorUri,
@@ -164,6 +167,57 @@ describe("remote Mastodon client", () => {
         visibility: "public",
       }),
     ).resolves.toMatchObject({ mastodonStatusId: "status-1", uri: statusUri });
+  });
+
+  it("uses exact URL and source IDs when canonical URIs are unavailable", async () => {
+    const statusUrl = `${origin}/@organizer/1`;
+    const account = {
+      id: "account-1",
+      username: "organizer",
+      acct: "organizer",
+      url: `${origin}/@organizer`,
+    };
+    const status = {
+      id: "status-1",
+      url: statusUrl,
+      created_at: "2026-07-21T00:00:00.000Z",
+      visibility: "public",
+      spoiler_text: "",
+      content: "giveaway",
+      account,
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(json(account))
+      .mockResolvedValueOnce(json({ statuses: [status] }));
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.verifyCredentials("token-1", {
+        mastodonAccountId: "account-1",
+      }),
+    ).resolves.toMatchObject({
+      mastodonAccountId: "account-1",
+      canonicalActorUri: null,
+    });
+    await expect(
+      client.resolveAuthoritativeStatus("token-1", {
+        statusUrl,
+        mastodonStatusId: "status-1",
+        homeMastodonAccountId: "account-1",
+        visibility: "public",
+      }),
+    ).resolves.toMatchObject({
+      mastodonStatusId: "status-1",
+      uri: null,
+      url: statusUrl,
+    });
+    expect(fetch.mock.calls[2]?.[0]).toMatchObject({
+      url: expect.stringContaining(
+        `/api/v2/search?q=${encodeURIComponent(statusUrl)}`,
+      ),
+    });
   });
 
   it("accepts only a same-origin max_id pagination cursor", async () => {

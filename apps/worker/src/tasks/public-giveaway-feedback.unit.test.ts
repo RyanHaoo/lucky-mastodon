@@ -110,15 +110,15 @@ describe("publish_unsupported_feedback", () => {
     });
 
     await handler({
-      remoteCode: "remote_destination_unsafe",
+      instanceCode: "instance_destination_unsafe",
       recipientAccountId: "organizer-1",
       replyToStatusId: "status-remote",
     });
 
     expect(repository.createPublication).toHaveBeenCalledWith(
       expect.objectContaining({
-        messageKey: "PublicGiveaway.remoteUnsafe",
-        idempotencyKey: expect.stringContaining("remote_destination_unsafe"),
+        messageKey: "PublicGiveaway.instanceUnsafe",
+        idempotencyKey: expect.stringContaining("instance_destination_unsafe"),
       }),
     );
     expect(publish).toHaveBeenCalledWith(

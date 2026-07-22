@@ -91,6 +91,29 @@ describe("Mastodon OAuth callback route", () => {
     );
   });
 
+  it("clears the browser-bound attempt after a replay is refused", async () => {
+    completeOAuth.mockResolvedValue({
+      ok: false,
+      code: "invalid_state",
+      redirectPath: "/zh-CN/create/invalid",
+    });
+
+    const response = await GET(
+      new Request(
+        "https://app.example/api/auth/mastodon/callback?state=consumed-state&code=replayed-code",
+        { headers: { cookie: "lucky_oauth_attempt=browser-nonce" } },
+      ),
+    );
+
+    expect(response.headers.get("location")).toBe(
+      "https://app.example/zh-CN/create/invalid?oauthError=invalid_state",
+    );
+    expect(response.headers.get("set-cookie")).toContain(
+      "lucky_oauth_attempt=;",
+    );
+    expect(response.headers.get("set-cookie")).not.toContain("lucky_session=");
+  });
+
   it("completes renewal without creating an event-session cookie", async () => {
     completeOAuth.mockResolvedValue({
       ok: true,

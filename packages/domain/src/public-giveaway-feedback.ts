@@ -1,13 +1,13 @@
 import {
-  isRetryableRemoteCompatibilityCode,
-  REMOTE_COMPATIBILITY_CODES,
-  type RemoteCompatibilityCode,
+  isRetryableMastodonInstanceResultCode,
+  MASTODON_INSTANCE_RESULT_CODES,
+  type MastodonInstanceResultCode,
 } from "./public-giveaway-core.js";
 
 export const PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS = {
   privateEvent: "private_event",
   directMention: "direct_mention",
-  remoteOrganizer: "remote_organizer",
+  unsupportedInstance: "unsupported_instance",
   boostEligibility: "boost_eligibility",
   editing: "editing",
   cancellation: "cancellation",
@@ -20,7 +20,7 @@ export type PublicGiveawayUnsupportedClassification =
 export const PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES = {
   privateEvent: "unsupported_private_event",
   directMention: "unsupported_direct_mention",
-  remoteOrganizer: "unsupported_remote_organizer",
+  unsupportedInstance: "unsupported_instance",
   boostEligibility: "unsupported_boost_eligibility",
   editing: "unsupported_editing",
   cancellation: "unsupported_cancellation",
@@ -33,7 +33,7 @@ export type PublicGiveawayUnsupportedFeedbackCode =
 export type PublicGiveawayUnsupportedMessageKey =
   | "unsupportedPrivateEvent"
   | "unsupportedDirectMention"
-  | "unsupportedRemoteOrganizer"
+  | "unsupportedInstance"
   | "unsupportedBoostEligibility"
   | "unsupportedEditing"
   | "unsupportedCancellation"
@@ -45,138 +45,142 @@ export interface PublicGiveawayUnsupportedFeedback {
   readonly messageKey: PublicGiveawayUnsupportedMessageKey;
 }
 
-export type RemoteOrganizerFeedbackMessageKey =
-  | "remoteBlocked"
-  | "remoteDenied"
-  | "remoteIdentityMismatch"
-  | "remoteIncompatible"
-  | "remoteMalformed"
-  | "remoteUnsafe"
-  | "remoteUnavailable";
+export type MastodonInstanceFeedbackMessageKey =
+  | "instanceBlocked"
+  | "instanceDenied"
+  | "instanceIdentityMismatch"
+  | "instanceIncompatible"
+  | "instanceMalformed"
+  | "instanceUnsafe"
+  | "instanceUnavailable";
 
-export type RemoteOrganizerRecoveryAction =
+export type MastodonInstanceRecoveryAction =
   | "contact_operator"
   | "repost"
   | "restart"
   | "retry";
 
-export interface RemoteOrganizerFeedback {
-  readonly code: RemoteCompatibilityCode;
-  readonly messageKey: RemoteOrganizerFeedbackMessageKey;
-  readonly recoveryAction: RemoteOrganizerRecoveryAction;
+export interface MastodonInstanceFeedback {
+  readonly code: MastodonInstanceResultCode;
+  readonly messageKey: MastodonInstanceFeedbackMessageKey;
+  readonly recoveryAction: MastodonInstanceRecoveryAction;
   readonly retryable: boolean;
 }
 
-const remoteFeedbackByCode: Readonly<
+const instanceFeedbackByCode: Readonly<
   Record<
-    RemoteCompatibilityCode,
-    Omit<RemoteOrganizerFeedback, "code" | "retryable">
+    MastodonInstanceResultCode,
+    Omit<MastodonInstanceFeedback, "code" | "retryable">
   >
 > = {
-  [REMOTE_COMPATIBILITY_CODES.appRegistrationFailed]: {
-    messageKey: "remoteIncompatible",
+  [MASTODON_INSTANCE_RESULT_CODES.appRegistrationFailed]: {
+    messageKey: "instanceIncompatible",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.authorMismatch]: {
-    messageKey: "remoteIdentityMismatch",
+  [MASTODON_INSTANCE_RESULT_CODES.identityMismatch]: {
+    messageKey: "instanceIdentityMismatch",
     recoveryAction: "repost",
   },
-  [REMOTE_COMPATIBILITY_CODES.crossOriginRedirect]: {
-    messageKey: "remoteUnsafe",
+  [MASTODON_INSTANCE_RESULT_CODES.crossOriginRedirect]: {
+    messageKey: "instanceUnsafe",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.denied]: {
-    messageKey: "remoteDenied",
+  [MASTODON_INSTANCE_RESULT_CODES.denied]: {
+    messageKey: "instanceDenied",
     recoveryAction: "restart",
   },
-  [REMOTE_COMPATIBILITY_CODES.destinationUnsafe]: {
-    messageKey: "remoteUnsafe",
+  [MASTODON_INSTANCE_RESULT_CODES.destinationUnsafe]: {
+    messageKey: "instanceUnsafe",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.metadataIncompatible]: {
-    messageKey: "remoteIncompatible",
+  [MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible]: {
+    messageKey: "instanceIncompatible",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.networkError]: {
-    messageKey: "remoteUnavailable",
+  [MASTODON_INSTANCE_RESULT_CODES.networkError]: {
+    messageKey: "instanceUnavailable",
     recoveryAction: "retry",
   },
-  [REMOTE_COMPATIBILITY_CODES.notFound]: {
-    messageKey: "remoteIncompatible",
+  [MASTODON_INSTANCE_RESULT_CODES.notFound]: {
+    messageKey: "instanceIncompatible",
     recoveryAction: "repost",
   },
-  [REMOTE_COMPATIBILITY_CODES.oauthExchangeFailed]: {
-    messageKey: "remoteDenied",
+  [MASTODON_INSTANCE_RESULT_CODES.oauthExchangeFailed]: {
+    messageKey: "instanceDenied",
     recoveryAction: "restart",
   },
-  [REMOTE_COMPATIBILITY_CODES.oauthScopeInsufficient]: {
-    messageKey: "remoteDenied",
+  [MASTODON_INSTANCE_RESULT_CODES.oauthScopeInsufficient]: {
+    messageKey: "instanceDenied",
     recoveryAction: "restart",
   },
-  [REMOTE_COMPATIBILITY_CODES.originBlocked]: {
-    messageKey: "remoteBlocked",
+  [MASTODON_INSTANCE_RESULT_CODES.originBlocked]: {
+    messageKey: "instanceBlocked",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.originInvalid]: {
-    messageKey: "remoteUnsafe",
+  [MASTODON_INSTANCE_RESULT_CODES.originInvalid]: {
+    messageKey: "instanceUnsafe",
     recoveryAction: "repost",
   },
-  [REMOTE_COMPATIBILITY_CODES.pkceUnsupported]: {
-    messageKey: "remoteIncompatible",
+  [MASTODON_INSTANCE_RESULT_CODES.pkceUnsupported]: {
+    messageKey: "instanceIncompatible",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.rateLimited]: {
-    messageKey: "remoteUnavailable",
+  [MASTODON_INSTANCE_RESULT_CODES.rateLimited]: {
+    messageKey: "instanceUnavailable",
     recoveryAction: "retry",
   },
-  [REMOTE_COMPATIBILITY_CODES.responseInvalid]: {
-    messageKey: "remoteMalformed",
+  [MASTODON_INSTANCE_RESULT_CODES.responseInvalid]: {
+    messageKey: "instanceMalformed",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.responseTooLarge]: {
-    messageKey: "remoteMalformed",
+  [MASTODON_INSTANCE_RESULT_CODES.responseTooLarge]: {
+    messageKey: "instanceMalformed",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.revocationUnconfirmed]: {
-    messageKey: "remoteUnavailable",
+  [MASTODON_INSTANCE_RESULT_CODES.revocationUnconfirmed]: {
+    messageKey: "instanceUnavailable",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.scopeUnsupported]: {
-    messageKey: "remoteIncompatible",
+  [MASTODON_INSTANCE_RESULT_CODES.scopeUnsupported]: {
+    messageKey: "instanceIncompatible",
     recoveryAction: "contact_operator",
   },
-  [REMOTE_COMPATIBILITY_CODES.serverError]: {
-    messageKey: "remoteUnavailable",
+  [MASTODON_INSTANCE_RESULT_CODES.serverError]: {
+    messageKey: "instanceUnavailable",
     recoveryAction: "retry",
   },
-  [REMOTE_COMPATIBILITY_CODES.statusMismatch]: {
-    messageKey: "remoteIdentityMismatch",
+  [MASTODON_INSTANCE_RESULT_CODES.targetMismatch]: {
+    messageKey: "instanceIdentityMismatch",
     recoveryAction: "repost",
   },
-  [REMOTE_COMPATIBILITY_CODES.statusUnavailable]: {
-    messageKey: "remoteIncompatible",
+  [MASTODON_INSTANCE_RESULT_CODES.targetUnavailable]: {
+    messageKey: "instanceIncompatible",
     recoveryAction: "repost",
   },
-  [REMOTE_COMPATIBILITY_CODES.timeout]: {
-    messageKey: "remoteUnavailable",
+  [MASTODON_INSTANCE_RESULT_CODES.targetUnsupported]: {
+    messageKey: "instanceIncompatible",
+    recoveryAction: "repost",
+  },
+  [MASTODON_INSTANCE_RESULT_CODES.timeout]: {
+    messageKey: "instanceUnavailable",
     recoveryAction: "retry",
   },
 };
 
-export function classifyRemoteOrganizerFeedback(
-  code: RemoteCompatibilityCode,
-): RemoteOrganizerFeedback {
+export function classifyMastodonInstanceFeedback(
+  code: MastodonInstanceResultCode,
+): MastodonInstanceFeedback {
   return {
     code,
-    ...remoteFeedbackByCode[code],
-    retryable: isRetryableRemoteCompatibilityCode(code),
+    ...instanceFeedbackByCode[code],
+    retryable: isRetryableMastodonInstanceResultCode(code),
   };
 }
 
-export function classifyRemoteOrganizerFeedbackMessage(
-  code: RemoteCompatibilityCode,
-): RemoteOrganizerFeedbackMessageKey {
-  return classifyRemoteOrganizerFeedback(code).messageKey;
+export function classifyMastodonInstanceFeedbackMessage(
+  code: MastodonInstanceResultCode,
+): MastodonInstanceFeedbackMessageKey {
+  return classifyMastodonInstanceFeedback(code).messageKey;
 }
 
 const unsupportedFeedbackByClassification: Readonly<
@@ -195,10 +199,11 @@ const unsupportedFeedbackByClassification: Readonly<
     code: PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES.directMention,
     messageKey: "unsupportedDirectMention",
   }),
-  remote_organizer: Object.freeze({
-    classification: PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.remoteOrganizer,
-    code: PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES.remoteOrganizer,
-    messageKey: "unsupportedRemoteOrganizer",
+  unsupported_instance: Object.freeze({
+    classification:
+      PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.unsupportedInstance,
+    code: PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES.unsupportedInstance,
+    messageKey: "unsupportedInstance",
   }),
   boost_eligibility: Object.freeze({
     classification:

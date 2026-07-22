@@ -69,23 +69,23 @@ results.
 
 ### Tests first
 
-- [ ] T023 [P] [US1] Add failing parameterized mention-ingestion tests for configured-origin and other-origin organizers in `apps/worker/src/tasks/public-giveaway-creation.unit.test.ts`
-- [ ] T024 [P] [US1] Add failing creation-flow tests for canonical matching, representation fallback, target revalidation, wrong account, swapped callback, replay, expiry, denial, and insufficient scope in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts`
-- [ ] T025 [P] [US1] Add failing route tests for connection-bound state, browser nonce, purpose isolation, callback replay, and the same-instance callback regression in `apps/web/app/api/auth/mastodon/start/route.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
-- [ ] T026 [P] [US1] Add failing runtime tests proving both configured and dynamic providers satisfy one event-client interface in `apps/web/lib/public-giveaway-runtime.unit.test.ts`
-- [ ] T027 [P] [US1] Add failing PostgreSQL tests for non-null creation-link connections, authoritative representations, duplicate notification convergence, and one-event target uniqueness in `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T023 [P] [US1] Add failing parameterized mention-ingestion tests for configured-origin and other-origin organizers in `apps/worker/src/tasks/public-giveaway-creation.unit.test.ts`
+- [X] T024 [P] [US1] Add failing creation-flow tests for canonical matching, representation fallback, target revalidation, wrong account, swapped callback, replay, expiry, denial, and insufficient scope in `apps/web/app/[locale]/create/[token]/create-flow.unit.test.ts`
+- [X] T025 [P] [US1] Add failing route tests for connection-bound state, browser nonce, purpose isolation, callback replay, and the same-instance callback regression in `apps/web/app/api/auth/mastodon/start/route.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
+- [X] T026 [P] [US1] Add failing runtime tests proving both configured and dynamic providers satisfy one event-client interface in `apps/web/lib/public-giveaway-runtime.unit.test.ts`
+- [X] T027 [P] [US1] Add failing PostgreSQL tests for non-null creation-link connections, authoritative representations, duplicate notification convergence, and one-event target uniqueness in `packages/db/test/public-giveaway-core.integration.test.ts`
 
 ### Implementation
 
-- [ ] T028 [US1] Remove `OrganizerInstanceClassification`, `classifyOrganizerInstance`, and organizer origin comparison from notification normalization in `packages/mastodon/src/public-giveaway-core.ts`
-- [ ] T029 [US1] Resolve one authoritative source connection and persist Bot-observed plus source representations for every accepted mention in `apps/worker/src/tasks/public-giveaway-creation.ts`
-- [ ] T030 [US1] Replace remote-only preparation with one connection provisioning path while retaining guarded transport failures in `apps/worker/src/index.ts`
-- [ ] T031 [US1] Bind creation OAuth attempts and pending grants to connection, organizer ID, target ID, purpose, and browser nonce in `apps/web/app/[locale]/create/[token]/create-flow.ts`
-- [ ] T032 [US1] Resolve OAuth authorize/exchange/verification through the opaque connection in `apps/web/lib/mastodon-oauth-client.ts` and `apps/web/lib/public-giveaway-runtime.ts`
-- [ ] T033 [US1] Match returned organizers by canonical URI or exact bound representation and revalidate the authoritative target through the event client in `apps/web/app/[locale]/create/[token]/create-flow.ts`
-- [ ] T034 [US1] Persist connection-bound authorization and target representation during atomic confirmation in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T035 [US1] Replace remote-specific business result codes with instance/identity results and update localized mappings in `packages/domain/src/public-giveaway-feedback.ts`, `packages/i18n/messages/zh-CN/web.json`, and `packages/i18n/messages/zh-CN/worker.json`
-- [ ] T036 [US1] Run focused Worker/web/database tests and `npm run precommit`; verify the former same-instance callback regression stays green
+- [X] T028 [US1] Remove `OrganizerInstanceClassification`, `classifyOrganizerInstance`, and organizer origin comparison from notification normalization in `packages/mastodon/src/public-giveaway-core.ts`
+- [X] T029 [US1] Resolve one authoritative source connection and persist Bot-observed plus source representations for every accepted mention in `apps/worker/src/tasks/public-giveaway-creation.ts`
+- [X] T030 [US1] Replace remote-only preparation with one connection provisioning path while retaining guarded transport failures in `apps/worker/src/index.ts`
+- [X] T031 [US1] Bind creation OAuth attempts and pending grants to connection, organizer ID, target ID, purpose, and browser nonce in `apps/web/app/[locale]/create/[token]/create-flow.ts`
+- [X] T032 [US1] Resolve OAuth authorize/exchange/verification through the opaque connection in `apps/web/lib/mastodon-oauth-client.ts` and `apps/web/lib/public-giveaway-runtime.ts`
+- [X] T033 [US1] Match returned organizers by canonical URI or exact bound representation and revalidate the authoritative target through the event client in `apps/web/app/[locale]/create/[token]/create-flow.ts`
+- [X] T034 [US1] Persist connection-bound authorization and target representation during atomic confirmation in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T035 [US1] Replace remote-specific business result codes with instance/identity results and update localized mappings in `packages/domain/src/public-giveaway-feedback.ts`, `packages/i18n/messages/zh-CN/web.json`, and `packages/i18n/messages/zh-CN/worker.json`
+- [X] T036 [US1] Run focused Worker/web/database tests and `npm run precommit`; verify the former same-instance callback regression stays green
 
 **Commit checkpoint**: `refactor(organizers): unify creation and OAuth across instances`
 

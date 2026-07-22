@@ -8,8 +8,8 @@ import {
 } from "@lucky-mastodon/db";
 import { defaultLocale } from "@lucky-mastodon/i18n";
 import {
-  assertRemoteMastodonOriginAllowed,
-  createRemoteMastodonClient,
+  assertMastodonInstanceOriginAllowed,
+  createMastodonInstanceClient,
   createSystemTestRemoteMastodonFetch,
   parseBlockedMastodonOrigins,
   REMOTE_MASTODON_REQUIRED_SCOPES,
@@ -121,11 +121,124 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       return;
     }
 
+    const redirectUri = new URL(
+      "/api/auth/mastodon/callback",
+      config.appOrigin,
+    ).toString();
+    const registrationVersion = "instance-connection-v1";
+    const registrationKeyFor = (origin: string, credentialSource: string) =>
+      createHash("sha256")
+        .update(
+          JSON.stringify({
+            origin,
+            credentialSource,
+            redirectUri,
+            scopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+            registrationVersion,
+          }),
+        )
+        .digest("hex");
+    const configuredConnection =
+      await repository.createOrGetMastodonInstanceConnection({
+        instanceOrigin: config.mastodonOrigin,
+        credentialSource: "configured",
+        registrationKey: registrationKeyFor(
+          config.mastodonOrigin,
+          "configured",
+        ),
+        redirectUri,
+        scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+        registrationVersion,
+      });
+
+    const prepareSourceConnection = async ({ origin }: { origin: string }) => {
+      if (origin === config.mastodonOrigin) {
+        return {
+          instanceConnectionId: configuredConnection.instanceConnectionId,
+          legacyOauthRegistrationId: null,
+        };
+      }
+
+      const allowedOrigin = assertMastodonInstanceOriginAllowed(
+        origin,
+        config.blockedMastodonOrigins,
+      );
+      const registrationKey = registrationKeyFor(allowedOrigin, "dynamic");
+      const [existingConnection, existingLegacyRegistration] =
+        await Promise.all([
+          repository.findMastodonInstanceConnectionByKey(registrationKey),
+          repository.findRemoteOauthRegistrationByKey(registrationKey),
+        ]);
+      if (
+        existingConnection?.status === "active" &&
+        existingLegacyRegistration?.status === "active"
+      ) {
+        return {
+          instanceConnectionId: existingConnection.instanceConnectionId,
+          legacyOauthRegistrationId: existingLegacyRegistration.registrationId,
+        };
+      }
+
+      let clientId =
+        existingConnection?.clientId ?? existingLegacyRegistration?.clientId;
+      let encryptedClientSecret =
+        existingConnection?.encryptedClientSecret ??
+        existingLegacyRegistration?.encryptedClientSecret;
+      if (!clientId || !encryptedClientSecret) {
+        const instance = createMastodonInstanceClient({
+          origin: allowedOrigin,
+          fetch: systemTestRemoteFetch,
+        });
+        await instance.discoverOAuthMetadata();
+        const registered = await instance.registerApplication({
+          callbackUri: redirectUri,
+          website: config.appOrigin,
+        });
+        clientId = registered.clientId;
+        encryptedClientSecret = JSON.stringify(
+          encryptCredential(
+            registered.clientSecret,
+            config.credentialEncryptionKey,
+          ),
+        );
+      }
+
+      const connection =
+        existingConnection?.status === "active"
+          ? existingConnection
+          : await repository.createOrGetMastodonInstanceConnection({
+              instanceOrigin: allowedOrigin,
+              credentialSource: "dynamic",
+              registrationKey,
+              redirectUri,
+              scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+              registrationVersion,
+              clientId,
+              encryptedClientSecret,
+            });
+      const legacyRegistration =
+        existingLegacyRegistration?.status === "active"
+          ? existingLegacyRegistration
+          : await repository.createOrGetRemoteOauthRegistration({
+              registrationKey,
+              instanceOrigin: allowedOrigin,
+              redirectUri,
+              scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+              registrationVersion,
+              clientId,
+              encryptedClientSecret,
+            });
+      return {
+        instanceConnectionId: connection.instanceConnectionId,
+        legacyOauthRegistrationId: legacyRegistration.registrationId,
+      };
+    };
+
     const handlers = {
       process_mention_notification: createProcessMentionNotificationHandler({
         repository: creationRepository,
         botAccountId,
-        instanceOrigin: config.mastodonOrigin,
+        botObservationConnectionId: configuredConnection.instanceConnectionId,
         loadNotification: (notificationId) =>
           mastodon.loadNotification(notificationId),
         createCreationSecret: (createdAt) =>
@@ -133,58 +246,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             createdAt,
             config.credentialEncryptionKey,
           ),
-        prepareRemoteOrigin: async ({ origin }) => {
-          const allowedOrigin = assertRemoteMastodonOriginAllowed(
-            origin,
-            config.blockedMastodonOrigins,
-          );
-          const redirectUri = new URL(
-            "/api/auth/mastodon/callback",
-            config.appOrigin,
-          ).toString();
-          const registrationVersion = "remote-organizer-v1";
-          const registrationKey = createHash("sha256")
-            .update(
-              JSON.stringify({
-                origin: allowedOrigin,
-                redirectUri,
-                scopes: REMOTE_MASTODON_REQUIRED_SCOPES,
-                registrationVersion,
-              }),
-            )
-            .digest("hex");
-          const existing =
-            await repository.findRemoteOauthRegistrationByKey(registrationKey);
-          if (existing?.status === "active") {
-            return { registrationId: existing.registrationId };
-          }
-          const remote = createRemoteMastodonClient({
-            origin: allowedOrigin,
-            fetch: systemTestRemoteFetch,
-          });
-          await remote.discoverOAuthMetadata();
-          const registered = await remote.registerApplication({
-            callbackUri: redirectUri,
-            website: config.appOrigin,
-          });
-          const persisted = await repository.createOrGetRemoteOauthRegistration(
-            {
-              registrationKey,
-              instanceOrigin: allowedOrigin,
-              redirectUri,
-              scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
-              registrationVersion,
-              clientId: registered.clientId,
-              encryptedClientSecret: JSON.stringify(
-                encryptCredential(
-                  registered.clientSecret,
-                  config.credentialEncryptionKey,
-                ),
-              ),
-            },
-          );
-          return { registrationId: persisted.registrationId };
-        },
+        prepareSourceConnection,
       }),
       publish_creation_link: createPublishCreationLinkHandler({
         repository: creationRepository,
@@ -239,7 +301,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
           ) {
             throw new Error("Remote event authorization binding is invalid.");
           }
-          const remote = createRemoteMastodonClient({
+          const remote = createMastodonInstanceClient({
             origin: registration.instanceOrigin,
             fetch: systemTestRemoteFetch,
           });
@@ -291,7 +353,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             config.credentialEncryptionKey,
           ),
         revokeRemoteToken: async (input) => {
-          await createRemoteMastodonClient({
+          await createMastodonInstanceClient({
             origin: input.instanceOrigin,
             fetch: systemTestRemoteFetch,
           }).revokeToken(input);
@@ -322,10 +384,13 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             return "invalid";
           }
           try {
-            const identity = await createRemoteMastodonClient({
+            const identity = await createMastodonInstanceClient({
               origin: input.instanceOrigin,
               fetch: systemTestRemoteFetch,
-            }).verifyCredentials(input.accessToken, input.canonicalActorUri);
+            }).verifyCredentials(input.accessToken, {
+              canonicalActorUri: input.canonicalActorUri,
+              mastodonAccountId: input.homeMastodonAccountId,
+            });
             return identity.mastodonAccountId === input.homeMastodonAccountId
               ? "valid"
               : "invalid";

@@ -8,7 +8,6 @@ import {
 } from "@lucky-mastodon/db";
 import { validateWinnerCount } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
-import { normalizeRemoteMastodonOrigin } from "@lucky-mastodon/mastodon";
 import sanitizeHtml from "sanitize-html";
 import {
   type FilteredModelProposalResult,
@@ -37,6 +36,7 @@ interface CreationLinkView {
   creationLinkId: string;
   targetPostId: string;
   organizerAccountId: string;
+  instanceConnectionId: string;
   expiresAt: Date;
   usedAt: Date | null;
   aiAssistanceAttemptCount: number;
@@ -72,6 +72,16 @@ interface WebSessionView {
   organizerAccountId: string;
 }
 
+interface AccountRepresentationView {
+  account: { accountId: string };
+  representation: { mastodonAccountId: string };
+}
+
+interface TargetPostRepresentationView {
+  targetPost: { targetPostId: string };
+  representation: { mastodonStatusId: string };
+}
+
 export interface CreationFlowRepository {
   findValidCreationLink(
     tokenDigest: string,
@@ -82,6 +92,14 @@ export interface CreationFlowRepository {
   ): Promise<CreationLinkView | null>;
   findTargetPost(targetPostId: string): Promise<TargetPostView | null>;
   findAccount(accountId: string): Promise<AccountView | null>;
+  findAccountRepresentation?(input: {
+    instanceConnectionId: string;
+    mastodonAccountId: string;
+  }): Promise<AccountRepresentationView | null>;
+  findTargetPostRepresentation?(input: {
+    instanceConnectionId: string;
+    mastodonStatusId: string;
+  }): Promise<TargetPostRepresentationView | null>;
   findWebSession(
     sessionDigest: string,
     now: Date,
@@ -93,13 +111,20 @@ export interface CreationFlowRepository {
     expiresAt: Date;
     lastSeenAt: Date;
   }): Promise<unknown>;
-  bindRemoteResolvedIdentity?(input: {
-    accountId: string;
-    targetPostId: string;
-    homeInstanceOrigin: string;
-    homeMastodonAccountId: string;
-    homeMastodonStatusId: string;
-  }): Promise<unknown>;
+  bindResolvedInstanceRepresentations?(input: {
+    instanceConnectionId: string;
+    account: {
+      accountId: string;
+      mastodonAccountId: string;
+      canonicalActorUri?: string | null;
+    };
+    targetPost: {
+      targetPostId: string;
+      mastodonStatusId: string;
+      canonicalStatusUri?: string | null;
+    };
+    observedAt?: Date;
+  }): Promise<{ kind: "resolved" } | { kind: "identity_conflict" }>;
   createEventWithAuthorization(input: {
     creationLinkId: string;
     publicId: string;
@@ -110,6 +135,7 @@ export interface CreationFlowRepository {
     eligibilityRule: "favorite_only";
     scopeSet?: string[] | null;
     encryptedCredential?: string | null;
+    instanceConnectionId: string;
     instanceOrigin?: string | null;
     oauthRegistrationId?: string | null;
     closeTaskIdempotencyKey: string;
@@ -167,6 +193,7 @@ export interface CreationFlowRepository {
 }
 
 export interface MastodonOAuthClient {
+  readonly origin?: string;
   readonly requiredScopes?: readonly string[];
   createAuthorizationUrl(input: {
     state: string;
@@ -185,14 +212,18 @@ export interface MastodonOAuthClient {
   resolveStatus?(
     accessToken: string,
     binding: {
-      canonicalStatusUri: string;
-      canonicalActorUri: string;
-      homeMastodonAccountId: string;
+      canonicalStatusUri?: string | null;
+      statusUrl: string;
+      canonicalActorUri?: string | null;
+      sourceMastodonStatusId?: string | null;
+      sourceMastodonAccountId: string;
       visibility: "public" | "unlisted";
     },
   ): Promise<{
-    homeMastodonStatusId: string;
-    homeMastodonAccountId: string;
+    sourceMastodonStatusId: string;
+    sourceMastodonAccountId: string;
+    canonicalStatusUri?: string | null;
+    canonicalActorUri?: string | null;
   }>;
   readStatus?(
     accessToken: string,
@@ -208,7 +239,7 @@ export interface MastodonOAuthClient {
 }
 
 export interface OAuthAttempt {
-  purpose?: "creation" | "renewal";
+  purpose: "creation" | "renewal";
   state: string;
   codeVerifier: string;
   creationToken: string;
@@ -217,6 +248,12 @@ export interface OAuthAttempt {
   browserNonceDigest: string;
   oauthClient: MastodonOAuthClient;
   origin: string;
+  instanceConnectionId?: string;
+  organizerAccountId?: string;
+  targetPostId?: string;
+  expectedSourceMastodonAccountId?: string | null;
+  expectedSourceMastodonStatusId?: string | null;
+  statusUrl?: string;
   oauthRegistrationId: string | null;
   canonicalActorUri: string | null;
   canonicalStatusUri: string | null;
@@ -241,14 +278,17 @@ export interface OAuthAttemptStore {
 export interface PendingOAuthGrant {
   creationLinkId: string;
   organizerAccountId: string;
+  targetPostId?: string;
+  instanceConnectionId?: string;
   credential: string;
   scopes: readonly string[];
   origin?: string;
   oauthRegistrationId?: string | null;
   canonicalActorUri?: string | null;
   canonicalStatusUri?: string | null;
-  homeMastodonAccountId?: string | null;
-  homeMastodonStatusId?: string | null;
+  statusUrl?: string;
+  sourceMastodonAccountId?: string;
+  sourceMastodonStatusId?: string;
   expiresAt: Date;
 }
 
@@ -375,7 +415,9 @@ export async function loadCreationFlow(input: {
   if (
     !grant ||
     grant.organizerAccountId !== link.organizerAccountId ||
-    grant.creationLinkId !== link.creationLinkId
+    grant.creationLinkId !== link.creationLinkId ||
+    grant.targetPostId !== link.targetPostId ||
+    grant.instanceConnectionId !== link.instanceConnectionId
   ) {
     return { status: "authorization_required", targetPost, organizer };
   }
@@ -519,7 +561,9 @@ export async function requestGiveawayAssistanceWithDependencies(
     session.organizerAccountId !== link.organizerAccountId ||
     !grant ||
     grant.creationLinkId !== link.creationLinkId ||
-    grant.organizerAccountId !== link.organizerAccountId
+    grant.organizerAccountId !== link.organizerAccountId ||
+    grant.targetPostId !== link.targetPostId ||
+    grant.instanceConnectionId !== link.instanceConnectionId
   ) {
     return { kind: "unavailable", code: "unauthorized", requestId, snapshot };
   }
@@ -614,14 +658,14 @@ function readSafeRequestId(value: unknown): number {
 
 export type OAuthFailureCode =
   | "invalid_link"
-  | "remote_organizer"
+  | "instance_incompatible"
   | "invalid_state"
   | "oauth_denied"
   | "oauth_exchange_failed"
   | "insufficient_scope"
   | "author_mismatch"
   | "browser_binding_mismatch"
-  | "remote_origin_blocked"
+  | "instance_origin_blocked"
   | "target_mismatch"
   | "renewal_not_available"
   | "renewal_expired"
@@ -646,6 +690,12 @@ export function beginBoundMastodonOAuthAttempt(input: {
   now: Date;
   oauthClient: MastodonOAuthClient;
   origin: string;
+  instanceConnectionId?: string;
+  organizerAccountId?: string;
+  targetPostId?: string;
+  expectedSourceMastodonAccountId?: string | null;
+  expectedSourceMastodonStatusId?: string | null;
+  statusUrl?: string;
   oauthRegistrationId: string | null;
   canonicalActorUri: string | null;
   canonicalStatusUri?: string | null;
@@ -670,6 +720,14 @@ export function beginBoundMastodonOAuthAttempt(input: {
     browserNonceDigest: digestBrowserNonce(browserNonce),
     oauthClient: input.oauthClient,
     origin: input.origin,
+    instanceConnectionId: input.instanceConnectionId,
+    organizerAccountId: input.organizerAccountId,
+    targetPostId: input.targetPostId,
+    expectedSourceMastodonAccountId:
+      input.expectedSourceMastodonAccountId ?? null,
+    expectedSourceMastodonStatusId:
+      input.expectedSourceMastodonStatusId ?? null,
+    statusUrl: input.statusUrl,
     oauthRegistrationId: input.oauthRegistrationId,
     canonicalActorUri: input.canonicalActorUri,
     canonicalStatusUri: input.canonicalStatusUri ?? null,
@@ -696,13 +754,11 @@ export async function startMastodonOAuth(
   input: { creationToken: string; locale: Locale; now: Date },
   dependencies: {
     repository: CreationFlowRepository;
-    oauthClient: MastodonOAuthClient;
-    resolveOAuthClient?: (input: {
-      origin: string;
-      oauthRegistrationId: string | null;
-    }) => Promise<MastodonOAuthClient>;
+    resolveInstanceOAuthClient?: (
+      instanceConnectionId: string,
+    ) => Promise<MastodonOAuthClient>;
+    oauthClient?: MastodonOAuthClient;
     attempts: OAuthAttemptStore;
-    mastodonOrigin: string;
     blockedMastodonOrigins?: ReadonlySet<string>;
   },
 ): Promise<OAuthStartResult> {
@@ -723,40 +779,56 @@ export async function startMastodonOAuth(
   if (!targetPost || !organizer) {
     return { ok: false, code: "invalid_link", redirectPath };
   }
-  const origin = normalizeOrigin(
-    targetPost.homeInstanceOrigin ?? targetPost.instanceOrigin,
-  );
-  if (!origin) {
-    return { ok: false, code: "remote_organizer", redirectPath };
-  }
-  const isRemote =
-    origin !== normalizeOrigin(dependencies.mastodonOrigin) ||
-    (link.oauthRegistrationId ?? null) !== null;
-  if (
-    isRemote &&
-    dependencies.blockedMastodonOrigins?.has(
-      normalizeRemoteMastodonOrigin(origin),
-    )
-  ) {
-    return { ok: false, code: "remote_origin_blocked", redirectPath };
-  }
-  if (
-    isRemote &&
-    (!targetPost.canonicalStatusUri || !organizer.canonicalActorUri)
-  ) {
-    return { ok: false, code: "remote_organizer", redirectPath };
-  }
   let oauthClient: MastodonOAuthClient;
   try {
-    oauthClient = dependencies.resolveOAuthClient
-      ? await dependencies.resolveOAuthClient({
-          origin,
-          oauthRegistrationId: link.oauthRegistrationId ?? null,
-        })
-      : dependencies.oauthClient;
+    if (dependencies.resolveInstanceOAuthClient) {
+      oauthClient = await dependencies.resolveInstanceOAuthClient(
+        link.instanceConnectionId,
+      );
+    } else if (dependencies.oauthClient) {
+      oauthClient = dependencies.oauthClient;
+    } else {
+      throw new Error("Mastodon instance client is unavailable");
+    }
   } catch {
-    return { ok: false, code: "remote_organizer", redirectPath };
+    return { ok: false, code: "instance_incompatible", redirectPath };
   }
+  const origin = normalizeOrigin(
+    oauthClient.origin ??
+      targetPost.homeInstanceOrigin ??
+      targetPost.instanceOrigin,
+  );
+  if (!origin) {
+    return { ok: false, code: "instance_incompatible", redirectPath };
+  }
+  if (dependencies.blockedMastodonOrigins?.has(origin)) {
+    return { ok: false, code: "instance_origin_blocked", redirectPath };
+  }
+
+  const [organizerRepresentation, targetRepresentation] = await Promise.all([
+    organizer.homeMastodonAccountId &&
+    dependencies.repository.findAccountRepresentation
+      ? dependencies.repository.findAccountRepresentation({
+          instanceConnectionId: link.instanceConnectionId,
+          mastodonAccountId: organizer.homeMastodonAccountId,
+        })
+      : Promise.resolve(null),
+    targetPost.homeMastodonStatusId &&
+    dependencies.repository.findTargetPostRepresentation
+      ? dependencies.repository.findTargetPostRepresentation({
+          instanceConnectionId: link.instanceConnectionId,
+          mastodonStatusId: targetPost.homeMastodonStatusId,
+        })
+      : Promise.resolve(null),
+  ]);
+  const expectedSourceMastodonAccountId =
+    organizerRepresentation?.account.accountId === organizer.accountId
+      ? organizerRepresentation.representation.mastodonAccountId
+      : null;
+  const expectedSourceMastodonStatusId =
+    targetRepresentation?.targetPost.targetPostId === targetPost.targetPostId
+      ? targetRepresentation.representation.mastodonStatusId
+      : null;
 
   return beginBoundMastodonOAuthAttempt({
     purpose: "creation",
@@ -766,11 +838,15 @@ export async function startMastodonOAuth(
     now: input.now,
     oauthClient,
     origin,
+    instanceConnectionId: link.instanceConnectionId,
+    organizerAccountId: organizer.accountId,
+    targetPostId: targetPost.targetPostId,
+    expectedSourceMastodonAccountId,
+    expectedSourceMastodonStatusId,
+    statusUrl: targetPost.url,
     oauthRegistrationId: link.oauthRegistrationId ?? null,
-    canonicalActorUri: isRemote ? (organizer.canonicalActorUri ?? null) : null,
-    canonicalStatusUri: isRemote
-      ? (targetPost.canonicalStatusUri ?? null)
-      : null,
+    canonicalActorUri: organizer.canonicalActorUri ?? null,
+    canonicalStatusUri: targetPost.canonicalStatusUri ?? null,
     attempts: dependencies.attempts,
   });
 }
@@ -799,7 +875,7 @@ export async function completeMastodonOAuth(
   },
   dependencies: {
     repository: CreationFlowRepository;
-    oauthClient: MastodonOAuthClient;
+    oauthClient?: MastodonOAuthClient;
     attempts: OAuthAttemptStore;
     pendingGrants: PendingGrantStore;
     credentialEncryptionKey?: string;
@@ -854,7 +930,13 @@ export async function completeMastodonOAuth(
     input.now,
     dependencies.repository,
   );
-  if (!link || link.creationLinkId !== attempt.creationLinkId) {
+  if (
+    !link ||
+    link.creationLinkId !== attempt.creationLinkId ||
+    link.instanceConnectionId !== attempt.instanceConnectionId ||
+    link.organizerAccountId !== attempt.organizerAccountId ||
+    link.targetPostId !== attempt.targetPostId
+  ) {
     return { ok: false, code: "invalid_link", redirectPath };
   }
 
@@ -892,11 +974,29 @@ export async function completeMastodonOAuth(
   const organizer = await dependencies.repository.findAccount(
     link.organizerAccountId,
   );
+  if (!organizer || !attempt.instanceConnectionId) {
+    await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
+    return { ok: false, code: "author_mismatch", redirectPath };
+  }
+
+  const canonicalIdentityMatches =
+    attempt.canonicalActorUri !== null &&
+    identity.canonicalActorUri != null &&
+    identity.canonicalActorUri === attempt.canonicalActorUri;
+  const canonicalIdentityConflicts =
+    attempt.canonicalActorUri !== null &&
+    identity.canonicalActorUri != null &&
+    identity.canonicalActorUri !== attempt.canonicalActorUri;
+  const sourceRepresentation = canonicalIdentityMatches
+    ? null
+    : await dependencies.repository.findAccountRepresentation?.({
+        instanceConnectionId: attempt.instanceConnectionId,
+        mastodonAccountId: identity.id,
+      });
   if (
-    !organizer ||
-    (attempt.canonicalActorUri
-      ? identity.canonicalActorUri !== attempt.canonicalActorUri
-      : identity.id !== organizer.mastodonAccountId)
+    canonicalIdentityConflicts ||
+    (!canonicalIdentityMatches &&
+      sourceRepresentation?.account.accountId !== organizer.accountId)
   ) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
     return { ok: false, code: "author_mismatch", redirectPath };
@@ -905,46 +1005,56 @@ export async function completeMastodonOAuth(
   const targetPost = await dependencies.repository.findTargetPost(
     link.targetPostId,
   );
-  let resolvedHomeStatusId: string | null =
-    targetPost?.homeMastodonStatusId ?? null;
-  let resolvedHomeAccountId: string | null =
-    organizer.homeMastodonAccountId ?? identity.id;
   if (
-    attempt.canonicalActorUri &&
-    attempt.canonicalStatusUri &&
-    targetPost &&
-    attempt.oauthClient.resolveStatus
+    !targetPost ||
+    targetPost.targetPostId !== attempt.targetPostId ||
+    (targetPost.visibility !== "public" &&
+      targetPost.visibility !== "unlisted") ||
+    !attempt.statusUrl ||
+    !attempt.oauthClient.resolveStatus
   ) {
-    if (
-      targetPost.visibility !== "public" &&
-      targetPost.visibility !== "unlisted"
-    ) {
-      await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-      return { ok: false, code: "target_mismatch", redirectPath };
+    await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
+    return { ok: false, code: "target_mismatch", redirectPath };
+  }
+
+  let resolved: Awaited<
+    ReturnType<NonNullable<MastodonOAuthClient["resolveStatus"]>>
+  >;
+  try {
+    resolved = await attempt.oauthClient.resolveStatus(grant.accessToken, {
+      canonicalStatusUri: attempt.canonicalStatusUri,
+      statusUrl: attempt.statusUrl,
+      canonicalActorUri: attempt.canonicalActorUri,
+      sourceMastodonStatusId: attempt.expectedSourceMastodonStatusId,
+      sourceMastodonAccountId: identity.id,
+      visibility: targetPost.visibility,
+    });
+    if (resolved.sourceMastodonAccountId !== identity.id) {
+      throw new Error("Resolved target author differs from OAuth identity");
     }
-    try {
-      const resolved = await attempt.oauthClient.resolveStatus(
-        grant.accessToken,
-        {
-          canonicalStatusUri: attempt.canonicalStatusUri,
-          canonicalActorUri: attempt.canonicalActorUri,
-          homeMastodonAccountId: identity.id,
-          visibility: targetPost.visibility,
+    const binding =
+      await dependencies.repository.bindResolvedInstanceRepresentations?.({
+        instanceConnectionId: attempt.instanceConnectionId,
+        account: {
+          accountId: organizer.accountId,
+          mastodonAccountId: resolved.sourceMastodonAccountId,
+          canonicalActorUri:
+            resolved.canonicalActorUri ?? identity.canonicalActorUri ?? null,
         },
-      );
-      resolvedHomeStatusId = resolved.homeMastodonStatusId;
-      resolvedHomeAccountId = resolved.homeMastodonAccountId;
-      await dependencies.repository.bindRemoteResolvedIdentity?.({
-        accountId: organizer.accountId,
-        targetPostId: targetPost.targetPostId,
-        homeInstanceOrigin: attempt.origin,
-        homeMastodonAccountId: resolved.homeMastodonAccountId,
-        homeMastodonStatusId: resolved.homeMastodonStatusId,
+        targetPost: {
+          targetPostId: targetPost.targetPostId,
+          mastodonStatusId: resolved.sourceMastodonStatusId,
+          canonicalStatusUri:
+            resolved.canonicalStatusUri ?? attempt.canonicalStatusUri,
+        },
+        observedAt: input.now,
       });
-    } catch {
-      await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-      return { ok: false, code: "target_mismatch", redirectPath };
+    if (!binding || binding.kind !== "resolved") {
+      throw new Error("Resolved identity binding conflicts");
     }
+  } catch {
+    await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
+    return { ok: false, code: "target_mismatch", redirectPath };
   }
 
   const sessionReference =
@@ -961,14 +1071,17 @@ export async function completeMastodonOAuth(
   dependencies.pendingGrants.set(sessionReference, {
     creationLinkId: link.creationLinkId,
     organizerAccountId: organizer.accountId,
+    targetPostId: targetPost.targetPostId,
+    instanceConnectionId: attempt.instanceConnectionId,
     credential: grant.accessToken,
     scopes: [...grant.scopes],
     origin: attempt.origin,
     oauthRegistrationId: attempt.oauthRegistrationId,
     canonicalActorUri: attempt.canonicalActorUri,
     canonicalStatusUri: attempt.canonicalStatusUri,
-    homeMastodonAccountId: resolvedHomeAccountId,
-    homeMastodonStatusId: resolvedHomeStatusId,
+    statusUrl: attempt.statusUrl,
+    sourceMastodonAccountId: resolved.sourceMastodonAccountId,
+    sourceMastodonStatusId: resolved.sourceMastodonStatusId,
     expiresAt: new Date(input.now.getTime() + PENDING_GRANT_TTL_MS),
   });
 
@@ -1023,7 +1136,7 @@ async function completeRenewalOAuth(
     return { ok: false, code: "renewal_expired", redirectPath };
   }
   if (dependencies.blockedMastodonOrigins?.has(attempt.origin)) {
-    return { ok: false, code: "remote_origin_blocked", redirectPath };
+    return { ok: false, code: "instance_origin_blocked", redirectPath };
   }
 
   let grant: Awaited<ReturnType<MastodonOAuthClient["exchangeCode"]>>;
@@ -1178,6 +1291,7 @@ export async function confirmPublicGiveawayWithDependencies(
           eligibilityRule: "favorite_only",
           scopeSet: null,
           encryptedCredential: null,
+          instanceConnectionId: link.instanceConnectionId,
           closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
           eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
           now: input.now,
@@ -1270,7 +1384,9 @@ export async function confirmPublicGiveawayWithDependencies(
   if (
     !grant ||
     grant.organizerAccountId !== link.organizerAccountId ||
-    grant.creationLinkId !== link.creationLinkId
+    grant.creationLinkId !== link.creationLinkId ||
+    grant.targetPostId !== link.targetPostId ||
+    grant.instanceConnectionId !== link.instanceConnectionId
   ) {
     return { status: "error", code: "unauthorized", values };
   }
@@ -1320,6 +1436,7 @@ export async function confirmPublicGiveawayWithDependencies(
         eligibilityRule: "favorite_only",
         scopeSet: grant ? [...grant.scopes] : null,
         encryptedCredential,
+        instanceConnectionId: grant.instanceConnectionId,
         instanceOrigin: grant.origin ?? targetPost.instanceOrigin,
         oauthRegistrationId: grant.oauthRegistrationId ?? null,
         closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,

@@ -1,73 +1,93 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  classifyRemoteOrganizerFeedback,
-  classifyRemoteOrganizerFeedbackMessage,
+  classifyMastodonInstanceFeedback,
+  classifyMastodonInstanceFeedbackMessage,
   getPublicGiveawayUnsupportedFeedback,
   isPublicGiveawayUnsupportedClassification,
+  MASTODON_INSTANCE_RESULT_CODES,
   PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
   PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES,
-  REMOTE_COMPATIBILITY_CODES,
 } from "./index.js";
 
 describe("public giveaway unsupported feedback", () => {
   it.each([
-    ["remote_origin_blocked", "remoteBlocked", "contact_operator", false],
-    ["remote_destination_unsafe", "remoteUnsafe", "contact_operator", false],
-    ["remote_cross_origin_redirect", "remoteUnsafe", "contact_operator", false],
-    ["remote_author_mismatch", "remoteIdentityMismatch", "repost", false],
-    ["remote_status_mismatch", "remoteIdentityMismatch", "repost", false],
-    ["remote_denied", "remoteDenied", "restart", false],
-    ["remote_response_invalid", "remoteMalformed", "contact_operator", false],
-    ["remote_response_too_large", "remoteMalformed", "contact_operator", false],
-    ["remote_timeout", "remoteUnavailable", "retry", true],
-    ["remote_network_error", "remoteUnavailable", "retry", true],
-    ["remote_rate_limited", "remoteUnavailable", "retry", true],
-    ["remote_server_error", "remoteUnavailable", "retry", true],
+    ["instance_origin_blocked", "instanceBlocked", "contact_operator", false],
     [
-      "remote_oauth_metadata_incompatible",
-      "remoteIncompatible",
+      "instance_destination_unsafe",
+      "instanceUnsafe",
       "contact_operator",
       false,
     ],
     [
-      "remote_pkce_unsupported",
-      "remoteIncompatible",
+      "instance_cross_origin_redirect",
+      "instanceUnsafe",
+      "contact_operator",
+      false,
+    ],
+    ["instance_identity_mismatch", "instanceIdentityMismatch", "repost", false],
+    ["instance_target_mismatch", "instanceIdentityMismatch", "repost", false],
+    ["instance_denied", "instanceDenied", "restart", false],
+    [
+      "instance_response_invalid",
+      "instanceMalformed",
       "contact_operator",
       false,
     ],
     [
-      "remote_scope_unsupported",
-      "remoteIncompatible",
+      "instance_response_too_large",
+      "instanceMalformed",
+      "contact_operator",
+      false,
+    ],
+    ["instance_timeout", "instanceUnavailable", "retry", true],
+    ["instance_network_error", "instanceUnavailable", "retry", true],
+    ["instance_rate_limited", "instanceUnavailable", "retry", true],
+    ["instance_server_error", "instanceUnavailable", "retry", true],
+    [
+      "instance_oauth_metadata_incompatible",
+      "instanceIncompatible",
+      "contact_operator",
+      false,
+    ],
+    [
+      "instance_pkce_unsupported",
+      "instanceIncompatible",
+      "contact_operator",
+      false,
+    ],
+    [
+      "instance_scope_unsupported",
+      "instanceIncompatible",
       "contact_operator",
       false,
     ],
   ] as const)(
     "maps %s to content-free feedback and recovery metadata",
     (code, messageKey, recoveryAction, retryable) => {
-      expect(classifyRemoteOrganizerFeedback(code)).toEqual({
+      expect(classifyMastodonInstanceFeedback(code)).toEqual({
         code,
         messageKey,
         recoveryAction,
         retryable,
       });
-      expect(classifyRemoteOrganizerFeedbackMessage(code)).toBe(messageKey);
+      expect(classifyMastodonInstanceFeedbackMessage(code)).toBe(messageKey);
     },
   );
 
-  it("defines recovery metadata for every stable remote code", () => {
+  it("defines recovery metadata for every stable instance code", () => {
     expect(
-      Object.values(REMOTE_COMPATIBILITY_CODES).map((code) =>
-        classifyRemoteOrganizerFeedback(code),
+      Object.values(MASTODON_INSTANCE_RESULT_CODES).map((code) =>
+        classifyMastodonInstanceFeedback(code),
       ),
-    ).toHaveLength(Object.values(REMOTE_COMPATIBILITY_CODES).length);
+    ).toHaveLength(Object.values(MASTODON_INSTANCE_RESULT_CODES).length);
   });
 
   it("keeps unsupported classifications and feedback codes stable", () => {
     expect(PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS).toEqual({
       privateEvent: "private_event",
       directMention: "direct_mention",
-      remoteOrganizer: "remote_organizer",
+      unsupportedInstance: "unsupported_instance",
       boostEligibility: "boost_eligibility",
       editing: "editing",
       cancellation: "cancellation",
@@ -76,7 +96,7 @@ describe("public giveaway unsupported feedback", () => {
     expect(PUBLIC_GIVEAWAY_UNSUPPORTED_FEEDBACK_CODES).toEqual({
       privateEvent: "unsupported_private_event",
       directMention: "unsupported_direct_mention",
-      remoteOrganizer: "unsupported_remote_organizer",
+      unsupportedInstance: "unsupported_instance",
       boostEligibility: "unsupported_boost_eligibility",
       editing: "unsupported_editing",
       cancellation: "unsupported_cancellation",
@@ -91,11 +111,7 @@ describe("public giveaway unsupported feedback", () => {
       "unsupported_direct_mention",
       "unsupportedDirectMention",
     ],
-    [
-      "remote_organizer",
-      "unsupported_remote_organizer",
-      "unsupportedRemoteOrganizer",
-    ],
+    ["unsupported_instance", "unsupported_instance", "unsupportedInstance"],
     [
       "boost_eligibility",
       "unsupported_boost_eligibility",

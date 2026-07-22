@@ -1,8 +1,8 @@
 import {
-  classifyRemoteOrganizerFeedback,
+  classifyMastodonInstanceFeedback,
   getPublicGiveawayUnsupportedFeedback,
+  type MastodonInstanceResultCode,
   type PublicGiveawayUnsupportedClassification,
-  type RemoteCompatibilityCode,
 } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
 import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
@@ -48,11 +48,11 @@ export type PublishUnsupportedFeedbackPayload = {
 } & (
   | {
       readonly classification: PublicGiveawayUnsupportedClassification;
-      readonly remoteCode?: never;
+      readonly instanceCode?: never;
     }
   | {
       readonly classification?: never;
-      readonly remoteCode: RemoteCompatibilityCode;
+      readonly instanceCode: MastodonInstanceResultCode;
     }
 );
 
@@ -69,10 +69,10 @@ export function createPublishUnsupportedFeedbackHandler(
   dependencies: PublishUnsupportedFeedbackDependencies,
 ) {
   return async (payload: PublishUnsupportedFeedbackPayload) => {
-    const feedback = payload.remoteCode
+    const feedback = payload.instanceCode
       ? {
-          code: payload.remoteCode,
-          messageKey: classifyRemoteOrganizerFeedback(payload.remoteCode)
+          code: payload.instanceCode,
+          messageKey: classifyMastodonInstanceFeedback(payload.instanceCode)
             .messageKey,
         }
       : getPublicGiveawayUnsupportedFeedback(payload.classification);

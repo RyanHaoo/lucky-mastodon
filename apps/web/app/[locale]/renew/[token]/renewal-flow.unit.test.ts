@@ -72,7 +72,7 @@ function repository(): RenewalRepository {
 
 describe("renewal flow", () => {
   it.each([
-    ["remote_origin_blocked", "blocked"],
+    ["instance_origin_blocked", "blocked"],
     ["oauth_denied", "denied"],
     ["author_mismatch", "identityMismatch"],
     ["target_mismatch", "identityMismatch"],

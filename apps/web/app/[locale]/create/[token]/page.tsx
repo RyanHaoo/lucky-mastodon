@@ -24,14 +24,14 @@ type CreatePageProps = Readonly<{
 
 const oauthFailureKeys = {
   invalid_link: "invalidLink",
-  remote_organizer: "remoteOrganizer",
+  instance_incompatible: "instanceIncompatible",
   invalid_state: "invalidState",
   oauth_denied: "oauthDenied",
   oauth_exchange_failed: "oauthExchangeFailed",
   insufficient_scope: "insufficientScope",
   author_mismatch: "authorMismatch",
   browser_binding_mismatch: "browserBindingMismatch",
-  remote_origin_blocked: "remoteOriginBlocked",
+  instance_origin_blocked: "instanceOriginBlocked",
   target_mismatch: "targetMismatch",
   renewal_not_available: "invalidLink",
   renewal_expired: "invalidLink",

@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   loadTimeline: vi.fn(),
   oauthClient: { kind: "oauth-client" },
   oauthFactory: vi.fn(),
-  remoteOauthClient: { readStatus: vi.fn(), revoke: vi.fn() },
+  remoteOauthClient: { resolveStatus: vi.fn(), revoke: vi.fn() },
   remoteOauthFactory: vi.fn(),
   openDatabase: vi.fn(),
   pendingGrants: { kind: "pending-grants" },
@@ -67,7 +67,11 @@ describe("public giveaway web runtime", () => {
     mocks.remoteOauthFactory.mockReturnValue(mocks.remoteOauthClient);
     mocks.repository.findRemoteOauthRegistration.mockReset();
     mocks.repository.findMastodonInstanceConnection.mockReset();
-    mocks.remoteOauthClient.readStatus.mockReset();
+    mocks.remoteOauthClient.resolveStatus.mockReset();
+    mocks.remoteOauthClient.resolveStatus.mockResolvedValue({
+      sourceMastodonAccountId: "home-account-1",
+      sourceMastodonStatusId: "home-status-1",
+    });
     mocks.remoteOauthClient.revoke.mockReset();
   });
 
@@ -147,11 +151,12 @@ describe("public giveaway web runtime", () => {
   });
 
   it("resolves, revalidates, and revokes an exact remote registration binding", async () => {
-    mocks.repository.findRemoteOauthRegistration.mockResolvedValue({
-      registrationId: "registration-1",
+    mocks.repository.findMastodonInstanceConnection.mockResolvedValue({
+      instanceConnectionId: "connection-1",
       instanceOrigin: "https://remote.example",
       redirectUri: "https://app.example/api/auth/mastodon/callback",
       status: "active",
+      credentialSource: "dynamic",
       clientId: "remote-client-1",
       encryptedClientSecret: JSON.stringify({ version: 1 }),
     });
@@ -162,14 +167,17 @@ describe("public giveaway web runtime", () => {
     const grant = {
       creationLinkId: "link-1",
       organizerAccountId: "account-1",
+      targetPostId: "post-1",
+      instanceConnectionId: "connection-1",
       credential: "remote-token",
       scopes: ["read:accounts"],
       origin: "https://remote.example",
       oauthRegistrationId: "registration-1",
       canonicalActorUri: "https://remote.example/users/organizer",
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
-      homeMastodonAccountId: "home-account-1",
-      homeMastodonStatusId: "home-status-1",
+      statusUrl: "https://remote.example/@organizer/1",
+      sourceMastodonAccountId: "home-account-1",
+      sourceMastodonStatusId: "home-status-1",
       expiresAt: new Date("2030-01-01T00:00:00.000Z"),
     };
 
@@ -183,13 +191,14 @@ describe("public giveaway web runtime", () => {
         clientSecret: "remote-client-secret",
       }),
     );
-    expect(mocks.remoteOauthClient.readStatus).toHaveBeenCalledWith(
+    expect(mocks.remoteOauthClient.resolveStatus).toHaveBeenCalledWith(
       "remote-token",
       {
         canonicalActorUri: grant.canonicalActorUri,
         canonicalStatusUri: grant.canonicalStatusUri,
-        homeMastodonAccountId: "home-account-1",
-        homeMastodonStatusId: "home-status-1",
+        statusUrl: grant.statusUrl,
+        sourceMastodonAccountId: "home-account-1",
+        sourceMastodonStatusId: "home-status-1",
         visibility: "public",
       },
     );
@@ -247,7 +256,7 @@ describe("public giveaway web runtime", () => {
         origin: "https://remote.example",
         oauthRegistrationId: null,
       }),
-    ).rejects.toThrow("Remote OAuth registration is required");
+    ).rejects.toThrow("OAuth registration binding is invalid");
     await expect(
       runtime.revalidatePendingGrant({
         grant: {
@@ -261,7 +270,7 @@ describe("public giveaway web runtime", () => {
         },
         visibility: "public",
       }),
-    ).rejects.toThrow("Remote pending grant binding is incomplete");
+    ).rejects.toThrow("Pending grant binding is incomplete");
   });
 
   it("rejects an incomplete server environment before opening PostgreSQL", async () => {

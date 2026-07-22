@@ -101,13 +101,15 @@ function createRuntime() {
       process.env.MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ORIGIN?.trim() ||
       undefined,
   });
+  // Transitional renewal resolver. Creation uses only the opaque instance
+  // connection resolver below; Gate 3 removes this legacy registration shape.
   const resolveOAuthClient = async (input: {
     origin: string;
     oauthRegistrationId: string | null;
   }) => {
     if (input.oauthRegistrationId === null) {
       if (new URL(input.origin).origin !== mastodonOrigin) {
-        throw new Error("Remote OAuth registration is required");
+        throw new Error("OAuth registration binding is invalid");
       }
       return localOauthClient;
     }
@@ -121,7 +123,7 @@ function createRuntime() {
       registration.instanceOrigin !== new URL(input.origin).origin ||
       registration.redirectUri !== redirectUri
     ) {
-      throw new Error("Remote OAuth registration binding is invalid");
+      throw new Error("OAuth registration binding is invalid");
     }
     const clientSecret = decryptCredential(
       JSON.parse(registration.encryptedClientSecret) as CredentialEnvelope,
@@ -181,6 +183,7 @@ function createRuntime() {
     repository: readRuntime.repository,
     attempts: createMemoryOAuthAttemptStore(),
     pendingGrants: createMemoryPendingGrantStore(),
+    // Renewal still consumes this configured client until Gate 3.
     oauthClient: localOauthClient,
     resolveOAuthClient,
     resolveInstanceOAuthClient,
@@ -192,40 +195,39 @@ function createRuntime() {
       visibility: "public" | "unlisted";
     }) => {
       if (
-        grant.oauthRegistrationId === null ||
-        grant.oauthRegistrationId === undefined
+        !grant.instanceConnectionId ||
+        !grant.statusUrl ||
+        !grant.sourceMastodonAccountId ||
+        !grant.sourceMastodonStatusId
       ) {
-        return;
+        throw new Error("Pending grant binding is incomplete");
       }
-      if (
-        !grant.origin ||
-        !grant.canonicalActorUri ||
-        !grant.canonicalStatusUri ||
-        !grant.homeMastodonAccountId ||
-        !grant.homeMastodonStatusId
-      ) {
-        throw new Error("Remote pending grant binding is incomplete");
+      const client = await resolveInstanceOAuthClient(
+        grant.instanceConnectionId,
+      );
+      if (!client.resolveStatus) {
+        throw new Error("Status revalidation is unavailable");
       }
-      const client = await resolveOAuthClient({
-        origin: grant.origin,
-        oauthRegistrationId: grant.oauthRegistrationId,
-      });
-      if (!client.readStatus) {
-        throw new Error("Remote status revalidation is unavailable");
-      }
-      await client.readStatus(grant.credential, {
+      const resolved = await client.resolveStatus(grant.credential, {
         canonicalStatusUri: grant.canonicalStatusUri,
+        statusUrl: grant.statusUrl,
         canonicalActorUri: grant.canonicalActorUri,
-        homeMastodonStatusId: grant.homeMastodonStatusId,
-        homeMastodonAccountId: grant.homeMastodonAccountId,
+        sourceMastodonStatusId: grant.sourceMastodonStatusId,
+        sourceMastodonAccountId: grant.sourceMastodonAccountId,
         visibility,
       });
+      if (
+        resolved.sourceMastodonStatusId !== grant.sourceMastodonStatusId ||
+        resolved.sourceMastodonAccountId !== grant.sourceMastodonAccountId
+      ) {
+        throw new Error("Status revalidation changed the bound identity");
+      }
     },
     discardPendingGrant: async (grant: PendingOAuthGrant) => {
-      const client = await resolveOAuthClient({
-        origin: grant.origin ?? mastodonOrigin,
-        oauthRegistrationId: grant.oauthRegistrationId ?? null,
-      });
+      if (!grant.instanceConnectionId) return;
+      const client = await resolveInstanceOAuthClient(
+        grant.instanceConnectionId,
+      );
       await client.revoke?.(grant.credential);
     },
     modelServiceConfiguration,

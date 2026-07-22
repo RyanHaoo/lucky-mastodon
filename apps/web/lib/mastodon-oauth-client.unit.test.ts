@@ -48,6 +48,50 @@ describe("Mastodon OAuth transport", () => {
       "http://mastodon.internal:4000/api/v1/accounts/verify_credentials",
     );
   });
+
+  it("prefers canonical status resolution over a known numeric representation", async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === "/api/v2/search") {
+        return Response.json({
+          statuses: [
+            {
+              id: "status-source",
+              uri: "https://social.example/users/organizer/statuses/1",
+              url: "https://social.example/@organizer/1",
+              visibility: "public",
+              account: {
+                id: "account-source",
+                uri: "https://social.example/users/organizer",
+              },
+            },
+          ],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const client = createMastodonOAuthClient({
+      origin: "https://social.example",
+      clientId: "client-1",
+      clientSecret: "secret-1",
+      redirectUri: "https://app.example/api/auth/mastodon/callback",
+      fetch: request,
+    });
+
+    await expect(
+      client.resolveStatus?.("token-1", {
+        canonicalStatusUri: "https://social.example/users/organizer/statuses/1",
+        statusUrl: "https://social.example/@organizer/1",
+        canonicalActorUri: "https://social.example/users/organizer",
+        sourceMastodonStatusId: "status-source",
+        sourceMastodonAccountId: "account-source",
+        visibility: "public",
+      }),
+    ).resolves.toMatchObject({ sourceMastodonStatusId: "status-source" });
+    expect(
+      request.mock.calls.map(([input]) => new URL(String(input)).pathname),
+    ).toEqual(["/api/v2/search"]);
+  });
 });
 
 describe("remote Mastodon OAuth transport", () => {
@@ -182,13 +226,16 @@ describe("remote Mastodon OAuth transport", () => {
     await expect(
       client.resolveStatus?.("remote-user-token", {
         canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+        statusUrl: "https://remote.example/@organizer/1",
         canonicalActorUri: "https://remote.example/users/organizer",
-        homeMastodonAccountId: "home-account-1",
+        sourceMastodonAccountId: "home-account-1",
         visibility: "public",
       }),
     ).resolves.toEqual({
-      homeMastodonStatusId: "home-status-1",
-      homeMastodonAccountId: "home-account-1",
+      sourceMastodonStatusId: "home-status-1",
+      sourceMastodonAccountId: "home-account-1",
+      canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
+      canonicalActorUri: "https://remote.example/users/organizer",
     });
     await client.revoke?.("remote-user-token");
 

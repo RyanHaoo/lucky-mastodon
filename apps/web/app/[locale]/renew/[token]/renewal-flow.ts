@@ -28,7 +28,7 @@ export function classifyRenewalOAuthFailure(
       return "expired";
     case "renewal_already_used":
       return "alreadyUsed";
-    case "remote_origin_blocked":
+    case "instance_origin_blocked":
       return "blocked";
     case "oauth_denied":
       return "denied";
@@ -119,7 +119,7 @@ export async function startMastodonRenewal(
       ok: false,
       code:
         flow.status === "blocked"
-          ? "remote_origin_blocked"
+          ? "instance_origin_blocked"
           : flow.status === "expired"
             ? "renewal_expired"
             : flow.status === "already_used"

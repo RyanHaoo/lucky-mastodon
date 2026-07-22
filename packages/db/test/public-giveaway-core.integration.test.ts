@@ -56,16 +56,40 @@ async function createOrganizerAndPost(suffix = randomUUID()) {
     authorAccountId: account.accountId,
     contentSnapshot: "Giveaway post",
   });
-  return { account, targetPost };
+  const connection = await repository.createOrGetMastodonInstanceConnection({
+    instanceOrigin: "https://social.test",
+    credentialSource: "configured",
+    registrationKey: "configured-social-v1",
+    redirectUri: "https://app.test/api/auth/mastodon/callback",
+    scopeSet: ["read:accounts", "read:statuses"],
+    registrationVersion: "v1",
+  });
+  const binding = await repository.bindResolvedInstanceRepresentations({
+    instanceConnectionId: connection.instanceConnectionId,
+    account: {
+      accountId: account.accountId,
+      mastodonAccountId: account.mastodonAccountId,
+    },
+    targetPost: {
+      targetPostId: targetPost.targetPostId,
+      mastodonStatusId: targetPost.mastodonStatusId,
+    },
+  });
+  if (binding.kind !== "resolved") {
+    throw new Error("Test creation source did not bind.");
+  }
+  return { account, targetPost, connection };
 }
 
 async function createEvent(suffix = randomUUID()) {
-  const { account, targetPost } = await createOrganizerAndPost(suffix);
+  const { account, targetPost, connection } =
+    await createOrganizerAndPost(suffix);
   const now = new Date("2030-01-01T00:00:00.000Z");
   const deadlineAt = new Date("2030-01-01T01:00:00.000Z");
   const link = await repository.createCreationLink({
     targetPostId: targetPost.targetPostId,
     organizerAccountId: account.accountId,
+    instanceConnectionId: connection.instanceConnectionId,
     tokenDigest: `digest-${suffix}`,
     encryptedToken: "v1.encrypted-link-token",
     expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -73,6 +97,7 @@ async function createEvent(suffix = randomUUID()) {
 
   const { event } = await repository.createEventWithAuthorization({
     creationLinkId: link.creationLinkId,
+    instanceConnectionId: connection.instanceConnectionId,
     publicId: `public-${suffix}`,
     deadlineAt,
     displayTimezone: "Asia/Shanghai",
@@ -84,14 +109,14 @@ async function createEvent(suffix = randomUUID()) {
     eventPublicationTaskIdempotencyKey: `event-publication-${suffix}`,
     now,
   });
-  return { account, targetPost, link, event, now, deadlineAt };
+  return { account, targetPost, connection, link, event, now, deadlineAt };
 }
 
 describe("public giveaway product migration", () => {
   it("uses the baseline and additive persistence migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(5);
+    ).resolves.toBe(6);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -310,6 +335,144 @@ describe("unified Mastodon identity foundation", () => {
         ),
     ).resolves.toHaveLength(1);
   });
+
+  it("atomically binds an exact source, converges duplicates, and enriches canonical URIs", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const sourceOrigin = `https://${suffix}.source.test`;
+    const sourceConnection = await createConnection({ origin: sourceOrigin });
+    const input = {
+      instanceConnectionId: sourceConnection.instanceConnectionId,
+      account: {
+        accountId: account.accountId,
+        mastodonAccountId: `source-account-${suffix}`,
+      },
+      targetPost: {
+        targetPostId: targetPost.targetPostId,
+        mastodonStatusId: `source-status-${suffix}`,
+      },
+    };
+
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      instanceConnectionId: sourceConnection.instanceConnectionId,
+      tokenDigest: `unbound-link-${suffix}`,
+      encryptedToken: "v1.unbound-link",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+    expect(link.instanceConnectionId).toBe(
+      sourceConnection.instanceConnectionId,
+    );
+
+    const [first, second] = await Promise.all([
+      repository.bindResolvedInstanceRepresentations(input),
+      repository.bindResolvedInstanceRepresentations(input),
+    ]);
+    expect(first.kind).toBe("resolved");
+    expect(second.kind).toBe("resolved");
+    const actorUri = `${sourceOrigin}/users/organizer`;
+    const statusUri = `${sourceOrigin}/users/organizer/statuses/1`;
+    const enriched = await repository.bindResolvedInstanceRepresentations({
+      ...input,
+      account: { ...input.account, canonicalActorUri: actorUri },
+      targetPost: { ...input.targetPost, canonicalStatusUri: statusUri },
+    });
+    expect(enriched.kind).toBe("resolved");
+    if (enriched.kind !== "resolved") {
+      throw new Error("Exact source enrichment did not resolve.");
+    }
+    expect(enriched.organizer.account).toMatchObject({
+      accountId: account.accountId,
+      canonicalActorUri: actorUri,
+    });
+    expect(enriched.target.targetPost).toMatchObject({
+      targetPostId: targetPost.targetPostId,
+      canonicalStatusUri: statusUri,
+    });
+
+    const [sourceAccounts, sourceTargets] = await Promise.all([
+      database
+        .select()
+        .from(accountRepresentations)
+        .where(
+          eq(
+            accountRepresentations.instanceConnectionId,
+            sourceConnection.instanceConnectionId,
+          ),
+        ),
+      database
+        .select()
+        .from(targetPostRepresentations)
+        .where(
+          eq(
+            targetPostRepresentations.instanceConnectionId,
+            sourceConnection.instanceConnectionId,
+          ),
+        ),
+    ]);
+    expect(sourceAccounts).toHaveLength(1);
+    expect(sourceTargets).toHaveLength(1);
+  });
+
+  it("refuses exact-source representation, canonical, and author rebinding", async () => {
+    const suffix = randomUUID();
+    const first = await createOrganizerAndPost(`first-${suffix}`);
+    const second = await createOrganizerAndPost(`second-${suffix}`);
+    const sourceOrigin = `https://${suffix}.collision.test`;
+    const sourceConnection = await createConnection({ origin: sourceOrigin });
+    const actorUri = `${sourceOrigin}/users/organizer`;
+    const statusUri = `${sourceOrigin}/users/organizer/statuses/1`;
+    const firstInput = {
+      instanceConnectionId: sourceConnection.instanceConnectionId,
+      account: {
+        accountId: first.account.accountId,
+        mastodonAccountId: `source-account-${suffix}`,
+        canonicalActorUri: actorUri,
+      },
+      targetPost: {
+        targetPostId: first.targetPost.targetPostId,
+        mastodonStatusId: `source-status-${suffix}`,
+        canonicalStatusUri: statusUri,
+      },
+    };
+    await expect(
+      repository.bindResolvedInstanceRepresentations(firstInput),
+    ).resolves.toMatchObject({ kind: "resolved" });
+
+    await expect(
+      repository.bindResolvedInstanceRepresentations({
+        ...firstInput,
+        account: {
+          ...firstInput.account,
+          accountId: second.account.accountId,
+        },
+        targetPost: {
+          ...firstInput.targetPost,
+          targetPostId: second.targetPost.targetPostId,
+        },
+      }),
+    ).resolves.toEqual({
+      kind: "identity_conflict",
+      reason: "canonical_representation_conflict",
+    });
+    await expect(
+      repository.bindResolvedInstanceRepresentations({
+        ...firstInput,
+        account: {
+          accountId: second.account.accountId,
+          mastodonAccountId: `other-account-${suffix}`,
+        },
+        targetPost: {
+          targetPostId: first.targetPost.targetPostId,
+          mastodonStatusId: `other-status-${suffix}`,
+        },
+      }),
+    ).resolves.toEqual({
+      kind: "identity_conflict",
+      reason: "target_author_mismatch",
+    });
+  });
 });
 
 describe("remote organizer persistence foundation", () => {
@@ -430,9 +593,34 @@ describe("remote organizer persistence foundation", () => {
       clientId: `client-${suffix}`,
       encryptedClientSecret: "v1.encrypted-client-secret",
     });
+    const connection = await repository.createOrGetMastodonInstanceConnection({
+      instanceOrigin: remoteOrigin,
+      credentialSource: "dynamic",
+      registrationKey: `instance-connection-${suffix}`,
+      redirectUri: "https://app.test/api/auth/mastodon/callback",
+      scopeSet: ["read:accounts", "read:statuses"],
+      registrationVersion: "v1",
+      clientId: `client-${suffix}`,
+      encryptedClientSecret: "v1.encrypted-client-secret",
+    });
+    const binding = await repository.bindResolvedInstanceRepresentations({
+      instanceConnectionId: connection.instanceConnectionId,
+      account: {
+        accountId: account.accountId,
+        mastodonAccountId: `home-account-${suffix}`,
+        canonicalActorUri: `${remoteOrigin}/users/organizer-${suffix}`,
+      },
+      targetPost: {
+        targetPostId: targetPost.targetPostId,
+        mastodonStatusId: `home-status-${suffix}`,
+        canonicalStatusUri: `${remoteOrigin}/users/organizer-${suffix}/statuses/1`,
+      },
+    });
+    expect(binding.kind).toBe("resolved");
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       oauthRegistrationId: registration.registrationId,
       tokenDigest: `digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
@@ -443,6 +631,7 @@ describe("remote organizer persistence foundation", () => {
 
     const created = await repository.createEventWithAuthorization({
       creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
       publicId: `remote-${suffix}`,
       deadlineAt,
       displayTimezone: "Asia/Shanghai",
@@ -574,10 +763,12 @@ describe("remote organizer persistence foundation", () => {
 describe("event creation transaction", () => {
   it("stores authorization only alongside the unique created event", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -591,6 +782,7 @@ describe("event creation transaction", () => {
 
     const result = await repository.createEventWithAuthorization({
       creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
       publicId: `public-${suffix}`,
       deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
       displayTimezone: "Asia/Shanghai",
@@ -611,10 +803,14 @@ describe("event creation transaction", () => {
       .where(eq(eventAuthorizations.eventId, event.eventId));
     expect(authorizations).toHaveLength(1);
     expect(authorizations[0]?.encryptedCredential).toBe("v1.encrypted");
+    expect(authorizations[0]?.instanceConnectionId).toBe(
+      connection.instanceConnectionId,
+    );
 
     await expect(
       repository.createEventWithAuthorization({
         creationLinkId: link.creationLinkId,
+        instanceConnectionId: connection.instanceConnectionId,
         publicId: `duplicate-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
         displayTimezone: "Asia/Shanghai",
@@ -640,16 +836,19 @@ describe("event creation transaction", () => {
 
   it("serializes concurrent confirmations into one created and one already-created result", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `concurrent-digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
     });
     const createInput = (variant: "first" | "second") => ({
       creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
       publicId: `${variant}-public-${suffix}`,
       title: `${variant} title`,
       deadlineAt: new Date(
@@ -726,10 +925,12 @@ describe("event creation transaction", () => {
 
   it("requires authorization material only for the first creation", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `missing-authorization-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -738,6 +939,7 @@ describe("event creation transaction", () => {
     await expect(
       repository.createEventWithAuthorization({
         creationLinkId: link.creationLinkId,
+        instanceConnectionId: connection.instanceConnectionId,
         publicId: `missing-authorization-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
         displayTimezone: "UTC",
@@ -753,18 +955,66 @@ describe("event creation transaction", () => {
     ).resolves.toMatchObject({ usedAt: null });
   });
 
-  it("returns the committed event on a changed-payload retry without replacing credentials or tasks", async () => {
+  it("refuses confirmation through a connection other than the link binding", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
+    const otherConnection =
+      await repository.createOrGetMastodonInstanceConnection({
+        instanceOrigin: `https://${suffix}.other.test`,
+        credentialSource: "configured",
+        registrationKey: `other-confirmation-${suffix}`,
+        redirectUri: "https://app.test/api/auth/mastodon/callback",
+        scopeSet: ["read:accounts", "read:statuses"],
+        registrationVersion: "v1",
+      });
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
+      tokenDigest: `connection-mismatch-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+
+    await expect(
+      repository.createEventWithAuthorization({
+        creationLinkId: link.creationLinkId,
+        instanceConnectionId: otherConnection.instanceConnectionId,
+        publicId: `connection-mismatch-${suffix}`,
+        deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        displayTimezone: "UTC",
+        winnerCount: 1,
+        eligibilityRule: "favorite_only",
+        scopeSet: ["read:statuses"],
+        encryptedCredential: "must-not-persist",
+        closeTaskIdempotencyKey: `connection-mismatch-close-${suffix}`,
+        eventPublicationTaskIdempotencyKey: `connection-mismatch-publish-${suffix}`,
+        now: new Date("2030-01-01T00:00:00.000Z"),
+      }),
+    ).rejects.toThrow("CREATION_AUTHORIZATION_BINDING_INVALID");
+    await expect(
+      repository.findCreationLink(link.creationLinkId),
+    ).resolves.toMatchObject({
+      usedAt: null,
+    });
+  });
+
+  it("returns the committed event on a changed-payload retry without replacing credentials or tasks", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `retry-digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
     });
     const first = await repository.createEventWithAuthorization({
       creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
       publicId: `original-${suffix}`,
       title: "Original title",
       deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
@@ -779,6 +1029,7 @@ describe("event creation transaction", () => {
     });
     const retry = await repository.createEventWithAuthorization({
       creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
       publicId: `changed-${suffix}`,
       title: "Changed title",
       deadlineAt: new Date("2030-01-01T03:00:00.000Z"),
@@ -814,10 +1065,12 @@ describe("event creation transaction", () => {
 
   it("fails closed when a used creation link has no associated event", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `orphan-digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -830,6 +1083,7 @@ describe("event creation transaction", () => {
     await expect(
       repository.createEventWithAuthorization({
         creationLinkId: link.creationLinkId,
+        instanceConnectionId: connection.instanceConnectionId,
         publicId: `orphan-${suffix}`,
         deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
         displayTimezone: "UTC",
@@ -846,7 +1100,8 @@ describe("event creation transaction", () => {
 
   it("keeps ingestion conflicts idempotent and returns null for missing records", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const lastSeenAt = new Date("2030-01-01T00:10:00.000Z");
 
     const updatedAccount = await repository.upsertAccount({
@@ -902,6 +1157,7 @@ describe("event creation transaction", () => {
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `link-${suffix}`,
       encryptedToken: "v1.first",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -909,6 +1165,7 @@ describe("event creation transaction", () => {
     const duplicateLink = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `duplicate-link-${suffix}`,
       encryptedToken: "v1.must-not-replace",
       expiresAt: new Date("2030-01-03T00:00:00.000Z"),
@@ -957,7 +1214,8 @@ describe("event creation transaction", () => {
 describe("assisted-creation persistence", () => {
   it("defaults legacy snapshots and attempt counts while preserving complete new snapshots", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     expect(targetPost).toMatchObject({
       contentWarningSnapshot: "",
       publishedAt: null,
@@ -984,6 +1242,7 @@ describe("assisted-creation persistence", () => {
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `snapshot-digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -999,11 +1258,13 @@ describe("assisted-creation persistence", () => {
 
   it("enforces a non-negative assistance-attempt count", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     await expect(
       repository.createCreationLink({
         targetPostId: targetPost.targetPostId,
         organizerAccountId: account.accountId,
+        instanceConnectionId: connection.instanceConnectionId,
         tokenDigest: `negative-attempt-digest-${suffix}`,
         encryptedToken: "v1.encrypted-link-token",
         expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -1014,10 +1275,12 @@ describe("assisted-creation persistence", () => {
 
   it("atomically reserves a configured maximum and persists consumed attempts across reloads", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `attempt-digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -1063,10 +1326,12 @@ describe("assisted-creation persistence", () => {
 
   it("classifies missing, expired, and used links without consuming an attempt", async () => {
     const suffix = randomUUID();
-    const { account, targetPost } = await createOrganizerAndPost(suffix);
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
     const link = await repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `invalid-attempt-digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-01T00:00:00.000Z"),

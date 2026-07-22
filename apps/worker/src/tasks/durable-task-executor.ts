@@ -1,8 +1,8 @@
 import {
+  isMastodonInstanceResultCode,
   isPublicGiveawayUnsupportedClassification,
-  isRemoteCompatibilityCode,
+  type MastodonInstanceResultCode,
   type PublicGiveawayUnsupportedClassification,
-  type RemoteCompatibilityCode,
 } from "@lucky-mastodon/domain";
 import { TaskHandlerError } from "./public-giveaway-creation.js";
 import type { PublishUnsupportedFeedbackPayload } from "./public-giveaway-feedback.js";
@@ -237,13 +237,13 @@ function requiredFeedbackClassification(
   payload: Record<string, unknown>,
 ):
   | { classification: PublicGiveawayUnsupportedClassification }
-  | { remoteCode: RemoteCompatibilityCode } {
+  | { instanceCode: MastodonInstanceResultCode } {
   const classification = payload.classification;
   if (isPublicGiveawayUnsupportedClassification(classification)) {
     return { classification };
   }
-  const remoteCode = payload.remoteCode;
-  if (isRemoteCompatibilityCode(remoteCode)) return { remoteCode };
+  const instanceCode = payload.instanceCode;
+  if (isMastodonInstanceResultCode(instanceCode)) return { instanceCode };
   throw new TaskHandlerError("invalid_task_payload");
 }
 

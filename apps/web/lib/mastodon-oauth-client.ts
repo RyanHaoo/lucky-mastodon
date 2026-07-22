@@ -23,6 +23,7 @@ export function createMastodonOAuthClient(
   const apiOrigin = new URL(options.apiOrigin ?? origin).origin;
 
   return {
+    origin,
     requiredScopes: [
       "read:accounts",
       "read:statuses",
@@ -80,11 +81,80 @@ export function createMastodonOAuthClient(
         },
       );
       if (!response.ok) throw new Error("Credential verification failed");
-      const body = (await response.json()) as { id?: unknown };
+      const body = (await response.json()) as { id?: unknown; uri?: unknown };
       if (typeof body.id !== "string" || !body.id) {
         throw new Error("Credential response omitted the account identity");
       }
-      return { id: body.id, canonicalActorUri: null };
+      return {
+        id: body.id,
+        canonicalActorUri: typeof body.uri === "string" ? body.uri : null,
+      };
+    },
+
+    async resolveStatus(accessToken, binding) {
+      const headers = { authorization: `Bearer ${accessToken}` };
+      let value: unknown;
+      if (
+        binding.sourceMastodonStatusId &&
+        !binding.canonicalStatusUri &&
+        !binding.statusUrl
+      ) {
+        const response = await request(
+          new URL(
+            `/api/v1/statuses/${encodeURIComponent(binding.sourceMastodonStatusId)}`,
+            apiOrigin,
+          ),
+          { headers, signal: AbortSignal.timeout(10_000) },
+        );
+        if (!response.ok) throw new Error("Target status revalidation failed");
+        value = await response.json();
+      } else {
+        const url = new URL("/api/v2/search", apiOrigin);
+        url.search = new URLSearchParams({
+          q: binding.canonicalStatusUri ?? binding.statusUrl,
+          type: "statuses",
+          resolve: "true",
+          limit: "1",
+        }).toString();
+        const response = await request(url, {
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) throw new Error("Target status resolution failed");
+        const search = (await response.json()) as { statuses?: unknown };
+        if (!Array.isArray(search.statuses) || search.statuses.length !== 1) {
+          throw new Error("Target status resolution was not exact");
+        }
+        [value] = search.statuses;
+      }
+      const status = value as {
+        id?: unknown;
+        uri?: unknown;
+        url?: unknown;
+        visibility?: unknown;
+        account?: { id?: unknown; uri?: unknown };
+      };
+      const account = status.account;
+      if (
+        typeof status.id !== "string" ||
+        account?.id !== binding.sourceMastodonAccountId ||
+        status.visibility !== binding.visibility ||
+        (binding.canonicalStatusUri &&
+          typeof status.uri === "string" &&
+          status.uri !== binding.canonicalStatusUri) ||
+        (binding.canonicalActorUri &&
+          typeof account.uri === "string" &&
+          account.uri !== binding.canonicalActorUri) ||
+        (!binding.canonicalStatusUri && status.url !== binding.statusUrl)
+      ) {
+        throw new Error("Target status identity mismatch");
+      }
+      return {
+        sourceMastodonStatusId: status.id,
+        sourceMastodonAccountId: binding.sourceMastodonAccountId,
+        canonicalStatusUri: typeof status.uri === "string" ? status.uri : null,
+        canonicalActorUri: typeof account.uri === "string" ? account.uri : null,
+      };
     },
 
     async revoke(accessToken) {
@@ -127,6 +197,7 @@ function remoteOAuthClient(
   options: RemoteMastodonOAuthClientOptions,
 ): MastodonOAuthClient {
   return {
+    origin: new URL(options.origin).origin,
     requiredScopes: REMOTE_MASTODON_REQUIRED_SCOPES,
     createAuthorizationUrl(input) {
       return remote.buildAuthorizationUrl({
@@ -148,28 +219,32 @@ function remoteOAuthClient(
       return { accessToken: token.accessToken, scopes: token.grantedScopes };
     },
     async verifyCredentials(accessToken, canonicalActorUri) {
-      if (!canonicalActorUri) {
-        throw new Error("Remote actor binding is required");
-      }
-      const account = await remote.verifyCredentials(
-        accessToken,
+      const account = await remote.verifyCredentials(accessToken, {
         canonicalActorUri,
-      );
+      });
       return {
         id: account.mastodonAccountId,
         canonicalActorUri: account.canonicalActorUri,
       };
     },
     async resolveStatus(accessToken, binding) {
-      const status = await remote.resolveAuthoritativeStatus(accessToken, {
+      const authoritativeBinding = {
         canonicalStatusUri: binding.canonicalStatusUri,
+        statusUrl: binding.statusUrl,
+        mastodonStatusId: binding.sourceMastodonStatusId,
         canonicalActorUri: binding.canonicalActorUri,
-        homeMastodonAccountId: binding.homeMastodonAccountId,
+        homeMastodonAccountId: binding.sourceMastodonAccountId,
         visibility: binding.visibility,
-      });
+      };
+      const status = await remote.resolveAuthoritativeStatus(
+        accessToken,
+        authoritativeBinding,
+      );
       return {
-        homeMastodonStatusId: status.mastodonStatusId,
-        homeMastodonAccountId: status.author.mastodonAccountId,
+        sourceMastodonStatusId: status.mastodonStatusId,
+        sourceMastodonAccountId: status.author.mastodonAccountId,
+        canonicalStatusUri: status.uri,
+        canonicalActorUri: status.author.canonicalActorUri,
       };
     },
     async readStatus(accessToken, binding) {

@@ -357,6 +357,9 @@ export const creationLinks = pgTable(
     organizerAccountId: uuid("organizer_account_id")
       .notNull()
       .references(() => accounts.accountId),
+    instanceConnectionId: uuid("instance_connection_id")
+      .notNull()
+      .references(() => mastodonInstanceConnections.instanceConnectionId),
     oauthRegistrationId: uuid("oauth_registration_id").references(
       () => remoteOauthRegistrations.registrationId,
     ),
@@ -464,6 +467,9 @@ export const eventAuthorizations = pgTable(
     organizerAccountId: uuid("organizer_account_id")
       .notNull()
       .references(() => accounts.accountId),
+    instanceConnectionId: uuid("instance_connection_id")
+      .notNull()
+      .references(() => mastodonInstanceConnections.instanceConnectionId),
     instanceOrigin: text("instance_origin"),
     oauthRegistrationId: uuid("oauth_registration_id").references(
       () => remoteOauthRegistrations.registrationId,

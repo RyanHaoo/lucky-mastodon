@@ -6,10 +6,10 @@ import {
 } from "@lucky-mastodon/db";
 import {
   getPublicGiveawayUnsupportedFeedback,
-  isRemoteCompatibilityCode,
+  isMastodonInstanceResultCode,
+  MASTODON_INSTANCE_RESULT_CODES,
   PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
   type PublicGiveawayUnsupportedClassification,
-  REMOTE_COMPATIBILITY_CODES,
 } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
 import {
@@ -46,10 +46,20 @@ interface AccountReference {
   readonly acct?: string;
 }
 
+interface AccountIdentityResult {
+  readonly kind: "resolved" | "identity_conflict";
+  readonly account?: AccountReference;
+}
+
 interface TargetPostReference {
   readonly targetPostId: string;
   readonly mastodonStatusId?: string;
   readonly visibility?: MastodonStatusVisibility;
+}
+
+interface TargetPostIdentityResult {
+  readonly kind: "resolved" | "identity_conflict";
+  readonly targetPost?: TargetPostReference;
 }
 
 interface CreationLinkReference {
@@ -75,22 +85,18 @@ interface PublicationReference {
 }
 
 export interface PublicGiveawayCreationRepository {
-  upsertAccount(input: {
-    instanceOrigin: string;
+  upsertAccountIdentity(input: {
+    instanceConnectionId: string;
     mastodonAccountId: string;
     canonicalActorUri?: string | null;
-    homeInstanceOrigin?: string | null;
-    homeMastodonAccountId?: string | null;
     acct: string;
     url: string | null;
-    lastSeenAt: Date;
-  }): Promise<AccountReference>;
-  upsertTargetPost(input: {
-    instanceOrigin: string;
+    observedAt: Date;
+  }): Promise<AccountIdentityResult>;
+  upsertTargetPostIdentity(input: {
+    instanceConnectionId: string;
     mastodonStatusId: string;
     canonicalStatusUri?: string | null;
-    homeInstanceOrigin?: string | null;
-    homeMastodonStatusId?: string | null;
     url: string;
     visibility: SupportedTargetVisibility;
     authorAccountId: string;
@@ -98,7 +104,7 @@ export interface PublicGiveawayCreationRepository {
     contentWarningSnapshot: string;
     publishedAt: Date;
     observedAt: Date;
-  }): Promise<TargetPostReference>;
+  }): Promise<TargetPostIdentityResult>;
   recordInboundNotification(input: {
     notificationId: string;
     notificationType: string;
@@ -110,6 +116,7 @@ export interface PublicGiveawayCreationRepository {
   createCreationLink(input: {
     targetPostId: string;
     organizerAccountId: string;
+    instanceConnectionId: string;
     oauthRegistrationId?: string | null;
     tokenDigest: string;
     encryptedToken: string;
@@ -187,16 +194,15 @@ export function decryptStoredCreationToken(
 interface ProcessMentionNotificationDependencies {
   readonly repository: PublicGiveawayCreationRepository;
   readonly botAccountId: string;
-  readonly instanceOrigin: string;
+  readonly botObservationConnectionId: string;
   readonly loadNotification: (
     notificationId: string,
   ) => Promise<WorkerMastodonNotification | null>;
   readonly createCreationSecret: (createdAt: Date) => CreationSecret;
-  readonly prepareRemoteOrigin?: (input: {
-    origin: string;
-    canonicalActorUri: string;
-    canonicalStatusUri: string;
-  }) => Promise<{ readonly registrationId: string }>;
+  readonly prepareSourceConnection: (input: { origin: string }) => Promise<{
+    readonly instanceConnectionId: string;
+    readonly legacyOauthRegistrationId?: string | null;
+  }>;
   readonly clock?: () => Date;
 }
 
@@ -226,7 +232,6 @@ export function createProcessMentionNotificationHandler(
 
     const classification = classifyPublicGiveawayMention(notification, {
       botAccountId: dependencies.botAccountId,
-      supportedInstanceOrigin: dependencies.instanceOrigin,
     });
     if (!classification.supported) {
       const unsupportedClassification = classifyUnsupportedMentionFeedback(
@@ -235,13 +240,16 @@ export function createProcessMentionNotificationHandler(
       );
       if (unsupportedClassification && notification.status) {
         const status = notification.status;
-        const organizer = await dependencies.repository.upsertAccount({
-          instanceOrigin: status.author.instanceOrigin,
-          mastodonAccountId: status.author.mastodonAccountId,
-          acct: status.author.acct,
-          url: status.author.url,
-          lastSeenAt: receivedAt,
-        });
+        const organizer = await resolveAccountIdentity(
+          dependencies.repository.upsertAccountIdentity({
+            instanceConnectionId: dependencies.botObservationConnectionId,
+            mastodonAccountId: status.author.mastodonAccountId,
+            canonicalActorUri: status.author.canonicalActorUri,
+            acct: status.author.acct,
+            url: status.author.url,
+            observedAt: receivedAt,
+          }),
+        );
         const feedback = getPublicGiveawayUnsupportedFeedback(
           unsupportedClassification,
         );
@@ -283,93 +291,82 @@ export function createProcessMentionNotificationHandler(
     if (!targetUrl) {
       throw new TaskHandlerError("target_status_url_missing");
     }
-    const homeInstanceOrigin =
-      status.author.canonicalActorUri && status.uri
-        ? canonicalMastodonUriOrigin(status.author.canonicalActorUri)
-        : status.author.instanceOrigin;
-    let remotePreparation: { readonly registrationId: string } | undefined;
-    if (classification.organizerClassification === "remote_instance") {
-      try {
-        remotePreparation = await dependencies.prepareRemoteOrigin?.({
-          origin: homeInstanceOrigin,
-          canonicalActorUri: status.author.canonicalActorUri as string,
-          canonicalStatusUri: status.uri as string,
-        });
-      } catch (error) {
-        const preparationError = remotePreparationError(error, receivedAt);
-        if (preparationError.retryable && attemptCount < 3) {
-          throw preparationError;
+    const sourceOrigin = resolveSourceOrigin(status);
+    let sourceConnection:
+      | {
+          readonly instanceConnectionId: string;
+          readonly legacyOauthRegistrationId?: string | null;
         }
-        const organizer = await dependencies.repository.upsertAccount({
-          instanceOrigin: status.author.instanceOrigin,
+      | undefined;
+    try {
+      sourceConnection = await dependencies.prepareSourceConnection({
+        origin: sourceOrigin,
+      });
+    } catch (error) {
+      const preparationError = sourcePreparationError(error, receivedAt);
+      if (preparationError.retryable && attemptCount < 3) {
+        throw preparationError;
+      }
+      const organizer = await resolveAccountIdentity(
+        dependencies.repository.upsertAccountIdentity({
+          instanceConnectionId: dependencies.botObservationConnectionId,
           mastodonAccountId: status.author.mastodonAccountId,
           canonicalActorUri: status.author.canonicalActorUri,
-          homeInstanceOrigin,
-          homeMastodonAccountId: null,
           acct: status.author.acct,
           url: status.author.url,
-          lastSeenAt: receivedAt,
+          observedAt: receivedAt,
+        }),
+      );
+      await dependencies.repository.recordInboundNotification({
+        notificationId,
+        notificationType: notification.notificationType,
+        rawReceivedAt: receivedAt,
+        processingState: "ignored",
+        reasonCode: preparationError.code,
+      });
+      if (isMastodonInstanceResultCode(preparationError.code)) {
+        await dependencies.repository.enqueueTask({
+          taskType: "publish_unsupported_feedback",
+          idempotencyKey: `publish_instance_feedback:${notificationId}`,
+          payload: {
+            instanceCode: preparationError.code,
+            recipientAccountId: organizer.accountId,
+            replyToStatusId: status.mastodonStatusId,
+          },
+          runAt: receivedAt,
         });
-        await dependencies.repository.recordInboundNotification({
-          notificationId,
-          notificationType: notification.notificationType,
-          rawReceivedAt: receivedAt,
-          processingState: "ignored",
-          reasonCode: preparationError.code,
-        });
-        if (isRemoteCompatibilityCode(preparationError.code)) {
-          await dependencies.repository.enqueueTask({
-            taskType: "publish_unsupported_feedback",
-            idempotencyKey: `publish_remote_feedback:${notificationId}`,
-            payload: {
-              remoteCode: preparationError.code,
-              recipientAccountId: organizer.accountId,
-              replyToStatusId: status.mastodonStatusId,
-            },
-            runAt: receivedAt,
-          });
-        }
-        return;
       }
+      return;
     }
-    if (
-      classification.organizerClassification === "remote_instance" &&
-      remotePreparation === undefined
-    ) {
+    if (sourceConnection === undefined) {
       throw new TaskHandlerError(
-        REMOTE_COMPATIBILITY_CODES.metadataIncompatible,
+        MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible,
       );
     }
-    const organizer = await dependencies.repository.upsertAccount({
-      instanceOrigin: status.author.instanceOrigin,
-      mastodonAccountId: status.author.mastodonAccountId,
-      canonicalActorUri: status.author.canonicalActorUri,
-      homeInstanceOrigin,
-      homeMastodonAccountId:
-        classification.organizerClassification === "same_instance"
-          ? status.author.mastodonAccountId
-          : null,
-      acct: status.author.acct,
-      url: status.author.url,
-      lastSeenAt: receivedAt,
-    });
-    const targetPost = await dependencies.repository.upsertTargetPost({
-      instanceOrigin: dependencies.instanceOrigin,
-      mastodonStatusId: status.mastodonStatusId,
-      canonicalStatusUri: status.uri,
-      homeInstanceOrigin,
-      homeMastodonStatusId:
-        classification.organizerClassification === "same_instance"
-          ? status.mastodonStatusId
-          : null,
-      url: targetUrl,
-      visibility: status.visibility,
-      authorAccountId: organizer.accountId,
-      contentSnapshot: status.content,
-      contentWarningSnapshot: status.contentWarning,
-      publishedAt: status.publishedAt,
-      observedAt: receivedAt,
-    });
+    const organizer = await resolveAccountIdentity(
+      dependencies.repository.upsertAccountIdentity({
+        instanceConnectionId: dependencies.botObservationConnectionId,
+        mastodonAccountId: status.author.mastodonAccountId,
+        canonicalActorUri: status.author.canonicalActorUri,
+        acct: status.author.acct,
+        url: status.author.url,
+        observedAt: receivedAt,
+      }),
+    );
+    const targetPost = await resolveTargetPostIdentity(
+      dependencies.repository.upsertTargetPostIdentity({
+        instanceConnectionId: dependencies.botObservationConnectionId,
+        mastodonStatusId: status.mastodonStatusId,
+        canonicalStatusUri: status.uri,
+        url: targetUrl,
+        visibility: status.visibility,
+        authorAccountId: organizer.accountId,
+        contentSnapshot: status.content,
+        contentWarningSnapshot: status.contentWarning,
+        publishedAt: status.publishedAt,
+        observedAt: receivedAt,
+      }),
+    );
     await dependencies.repository.recordInboundNotification({
       notificationId,
       notificationType: notification.notificationType,
@@ -383,7 +380,8 @@ export function createProcessMentionNotificationHandler(
     const creationLink = await dependencies.repository.createCreationLink({
       targetPostId: targetPost.targetPostId,
       organizerAccountId: organizer.accountId,
-      oauthRegistrationId: remotePreparation?.registrationId ?? null,
+      instanceConnectionId: sourceConnection.instanceConnectionId,
+      oauthRegistrationId: sourceConnection.legacyOauthRegistrationId ?? null,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
       expiresAt: secret.expiresAt,
@@ -397,15 +395,54 @@ export function createProcessMentionNotificationHandler(
   };
 }
 
-function remotePreparationError(error: unknown, now: Date): TaskHandlerError {
-  const code =
+async function resolveAccountIdentity(
+  resultPromise: Promise<AccountIdentityResult>,
+): Promise<AccountReference> {
+  const result = await resultPromise;
+  if (result.kind !== "resolved" || !result.account) {
+    throw new TaskHandlerError("identity_conflict");
+  }
+  return result.account;
+}
+
+async function resolveTargetPostIdentity(
+  resultPromise: Promise<TargetPostIdentityResult>,
+): Promise<TargetPostReference> {
+  const result = await resultPromise;
+  if (result.kind !== "resolved" || !result.targetPost) {
+    throw new TaskHandlerError("identity_conflict");
+  }
+  return result.targetPost;
+}
+
+function resolveSourceOrigin(status: {
+  readonly uri: string | null;
+  readonly author: {
+    readonly canonicalActorUri: string | null;
+    readonly instanceOrigin: string;
+  };
+}): string {
+  const actorOrigin = status.author.canonicalActorUri
+    ? canonicalMastodonUriOrigin(status.author.canonicalActorUri)
+    : null;
+  const statusOrigin = status.uri
+    ? canonicalMastodonUriOrigin(status.uri)
+    : null;
+  if (actorOrigin && statusOrigin && actorOrigin !== statusOrigin) {
+    throw new TaskHandlerError("identity_conflict");
+  }
+  return actorOrigin ?? statusOrigin ?? status.author.instanceOrigin;
+}
+
+function sourcePreparationError(error: unknown, now: Date): TaskHandlerError {
+  const adapterCode =
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
-    typeof error.code === "string" &&
-    error.code.startsWith("remote_")
+    typeof error.code === "string"
       ? error.code
-      : REMOTE_COMPATIBILITY_CODES.metadataIncompatible;
+      : null;
+  const code = mapInstanceAdapterCode(adapterCode);
   const retryable =
     typeof error === "object" &&
     error !== null &&
@@ -417,13 +454,29 @@ function remotePreparationError(error: unknown, now: Date): TaskHandlerError {
   });
 }
 
+function mapInstanceAdapterCode(code: string | null): string {
+  if (code === "remote_author_mismatch") {
+    return MASTODON_INSTANCE_RESULT_CODES.identityMismatch;
+  }
+  if (code === "remote_status_mismatch") {
+    return MASTODON_INSTANCE_RESULT_CODES.targetMismatch;
+  }
+  if (code === "remote_status_unavailable") {
+    return MASTODON_INSTANCE_RESULT_CODES.targetUnavailable;
+  }
+  if (code?.startsWith("remote_")) {
+    const instanceCode = `instance_${code.slice("remote_".length)}`;
+    if (isMastodonInstanceResultCode(instanceCode)) {
+      return instanceCode;
+    }
+  }
+  return MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible;
+}
+
 function classifyUnsupportedMentionFeedback(
   mentionCode: string,
   visibility: string | undefined,
 ): PublicGiveawayUnsupportedClassification | null {
-  if (mentionCode === MASTODON_MENTION_CLASSIFICATION_CODES.remoteOrganizer) {
-    return PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.remoteOrganizer;
-  }
   if (
     mentionCode !== MASTODON_MENTION_CLASSIFICATION_CODES.unsupportedVisibility
   ) {
