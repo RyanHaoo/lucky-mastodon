@@ -30,22 +30,28 @@ interface EventReference {
 
 interface TargetPostReference {
   readonly targetPostId: string;
-  readonly mastodonStatusId?: string;
   readonly authorAccountId?: string;
   readonly visibility?: string;
   readonly canonicalStatusUri?: string | null;
-  readonly homeInstanceOrigin?: string | null;
-  readonly homeMastodonStatusId?: string | null;
+  readonly url?: string;
 }
 
 interface AccountReference {
   readonly accountId: string;
-  readonly instanceOrigin?: string;
-  readonly mastodonAccountId?: string;
   readonly acct?: string;
   readonly canonicalActorUri?: string | null;
-  readonly homeInstanceOrigin?: string | null;
-  readonly homeMastodonAccountId?: string | null;
+}
+
+interface AccountRepresentationReference {
+  readonly accountId: string;
+  readonly instanceConnectionId: string;
+  readonly mastodonAccountId: string;
+}
+
+interface TargetPostRepresentationReference {
+  readonly targetPostId: string;
+  readonly instanceConnectionId: string;
+  readonly mastodonStatusId: string;
 }
 
 interface SnapshotReference {
@@ -88,8 +94,21 @@ export interface PublicGiveawayResultRepository {
   findAccount(accountId: string): Promise<AccountReference | null>;
   findEventAuthorization(eventId: string): Promise<{
     encryptedCredential: string | null;
-    instanceOrigin?: string | null;
-    oauthRegistrationId?: string | null;
+    instanceConnectionId: string;
+  } | null>;
+  findAccountRepresentationForConnection(input: {
+    accountId: string;
+    instanceConnectionId: string;
+  }): Promise<{
+    account: AccountReference;
+    representation: AccountRepresentationReference;
+  } | null>;
+  findTargetPostRepresentationForConnection(input: {
+    targetPostId: string;
+    instanceConnectionId: string;
+  }): Promise<{
+    targetPost: TargetPostReference;
+    representation: TargetPostRepresentationReference;
   } | null>;
   findCandidateSnapshot(eventId: string): Promise<SnapshotReference | null>;
   startCandidateFreeze(input: {
@@ -102,8 +121,7 @@ export interface PublicGiveawayResultRepository {
     snapshotId: string;
     expectedCursor: string;
     nextCursor: string;
-    blockedMastodonAccountIds: string[];
-    blockedCanonicalActorUris?: string[];
+    blockedAccountIds: string[];
     candidateAccountIds: string[];
     now: Date;
   }): Promise<{ applied: boolean; observationCount: number }>;
@@ -133,16 +151,17 @@ export interface PublicGiveawayResultRepository {
     now?: Date;
   }): Promise<unknown>;
   failEvent(eventId: string, failureCode: string): Promise<unknown>;
-  upsertAccount(input: {
-    instanceOrigin: string;
+  upsertAccountIdentity(input: {
+    instanceConnectionId: string;
     mastodonAccountId: string;
     acct: string;
-    url: string | null;
+    url?: string | null;
     canonicalActorUri?: string | null;
-    homeInstanceOrigin?: string | null;
-    homeMastodonAccountId?: string | null;
-    lastSeenAt: Date;
-  }): Promise<AccountReference>;
+    observedAt?: Date;
+  }): Promise<
+    | { kind: "resolved"; account: AccountReference }
+    | { kind: "identity_conflict"; reason: string }
+  >;
   findRandomnessRecord(eventId: string): Promise<RandomnessReference | null>;
   lockPublicRandomness(input: {
     eventId: string;
@@ -239,10 +258,11 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
   createReader: (
     accessToken: string,
     context: {
-      instanceOrigin: string | null;
-      oauthRegistrationId: string | null;
+      instanceConnectionId: string;
       targetPost: TargetPostReference;
+      targetRepresentation: TargetPostRepresentationReference;
       organizer: AccountReference;
+      organizerRepresentation: AccountRepresentationReference;
     },
   ) => PublicGiveawayMastodonReader | Promise<PublicGiveawayMastodonReader>;
   clock?: () => Date;
@@ -272,11 +292,30 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       return;
     }
 
-    const [targetPost, organizer] = await Promise.all([
+    const [
+      targetPost,
+      organizer,
+      targetRepresentation,
+      organizerRepresentation,
+    ] = await Promise.all([
       dependencies.repository.findTargetPost(event.targetPostId),
       dependencies.repository.findAccount(event.organizerAccountId),
+      dependencies.repository.findTargetPostRepresentationForConnection({
+        targetPostId: event.targetPostId,
+        instanceConnectionId: authorization.instanceConnectionId,
+      }),
+      dependencies.repository.findAccountRepresentationForConnection({
+        accountId: event.organizerAccountId,
+        instanceConnectionId: authorization.instanceConnectionId,
+      }),
     ]);
-    if (!targetPost?.mastodonStatusId || !organizer?.mastodonAccountId) {
+    if (
+      !targetPost ||
+      !organizer ||
+      !targetRepresentation ||
+      !organizerRepresentation ||
+      targetPost.authorAccountId !== organizer.accountId
+    ) {
       await dependencies.repository.failCandidateFreeze({
         eventId,
         failureCode: "freeze_context_missing",
@@ -285,33 +324,29 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       return;
     }
 
-    const reader = await dependencies.createReader(
-      dependencies.decryptCredential(authorization.encryptedCredential),
-      {
-        instanceOrigin: authorization.instanceOrigin ?? null,
-        oauthRegistrationId: authorization.oauthRegistrationId ?? null,
-        targetPost,
-        organizer,
-      },
-    );
     const cursor = parseCollectionCursor(snapshot.collectionCursor);
     try {
+      const reader = await dependencies.createReader(
+        dependencies.decryptCredential(authorization.encryptedCredential),
+        {
+          instanceConnectionId: authorization.instanceConnectionId,
+          targetPost,
+          targetRepresentation: targetRepresentation.representation,
+          organizer,
+          organizerRepresentation: organizerRepresentation.representation,
+        },
+      );
       if (cursor.phase === "blocks") {
         if (cursor.cursor === null) {
           const status = await reader.readTargetStatus({
-            targetStatusId: targetPost.mastodonStatusId,
+            targetStatusId:
+              targetRepresentation.representation.mastodonStatusId,
           });
-          const expectedStatusId = authorization.oauthRegistrationId
-            ? targetPost.homeMastodonStatusId
-            : targetPost.mastodonStatusId;
-          const expectedOrganizerId = authorization.oauthRegistrationId
-            ? organizer.homeMastodonAccountId
-            : organizer.mastodonAccountId;
           if (
-            !expectedStatusId ||
-            !expectedOrganizerId ||
-            status.mastodonStatusId !== expectedStatusId ||
-            status.author.mastodonAccountId !== expectedOrganizerId
+            status.mastodonStatusId !==
+              targetRepresentation.representation.mastodonStatusId ||
+            status.author.mastodonAccountId !==
+              organizerRepresentation.representation.mastodonAccountId
           ) {
             await dependencies.repository.failCandidateFreeze({
               eventId,
@@ -325,21 +360,31 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           cursor: cursor.cursor,
           limit: MASTODON_DEFAULT_PAGE_LIMIT,
         });
-        const blockedCanonicalActorUris = page.accounts.flatMap((account) =>
-          account.canonicalActorUri ? [account.canonicalActorUri] : [],
+        const accounts = await Promise.all(
+          page.accounts.map((account) =>
+            dependencies.repository.upsertAccountIdentity({
+              instanceConnectionId: authorization.instanceConnectionId,
+              mastodonAccountId: account.mastodonAccountId,
+              canonicalActorUri: account.canonicalActorUri,
+              acct: account.acct,
+              url: account.url,
+              observedAt: now,
+            }),
+          ),
         );
+        const blockedAccountIds = accounts.map((account) => {
+          if (account.kind === "identity_conflict") {
+            throw new Error("Mastodon account identity is inconsistent");
+          }
+          return account.account.accountId;
+        });
         await dependencies.repository.persistFreezePage({
           snapshotId,
           expectedCursor: snapshot.collectionCursor,
           nextCursor: page.nextCursor
             ? encodeCollectionCursor("blocks", page.nextCursor)
             : encodeCollectionCursor("favorites", null),
-          blockedMastodonAccountIds: page.accounts.map(
-            (account) => account.mastodonAccountId,
-          ),
-          ...(blockedCanonicalActorUris.length > 0
-            ? { blockedCanonicalActorUris }
-            : {}),
+          blockedAccountIds,
           candidateAccountIds: [],
           now,
         });
@@ -347,25 +392,19 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       }
 
       const page = await reader.listFavoriteAccounts({
-        targetStatusId: targetPost.mastodonStatusId,
+        targetStatusId: targetRepresentation.representation.mastodonStatusId,
         cursor: cursor.cursor,
         limit: MASTODON_DEFAULT_PAGE_LIMIT,
       });
       const accounts = await Promise.all(
         page.accounts.map((account) =>
-          dependencies.repository.upsertAccount({
-            instanceOrigin: account.instanceOrigin,
+          dependencies.repository.upsertAccountIdentity({
+            instanceConnectionId: authorization.instanceConnectionId,
             mastodonAccountId: account.mastodonAccountId,
-            ...(account.canonicalActorUri
-              ? {
-                  canonicalActorUri: account.canonicalActorUri,
-                  homeInstanceOrigin: account.instanceOrigin,
-                  homeMastodonAccountId: account.mastodonAccountId,
-                }
-              : {}),
+            canonicalActorUri: account.canonicalActorUri,
             acct: account.acct,
             url: account.url,
-            lastSeenAt: now,
+            observedAt: now,
           }),
         ),
       );
@@ -375,8 +414,13 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
         nextCursor: page.nextCursor
           ? encodeCollectionCursor("favorites", page.nextCursor)
           : "ready",
-        blockedMastodonAccountIds: [],
-        candidateAccountIds: accounts.map((account) => account.accountId),
+        blockedAccountIds: [],
+        candidateAccountIds: accounts.map((account) => {
+          if (account.kind === "identity_conflict") {
+            throw new Error("Mastodon account identity is inconsistent");
+          }
+          return account.account.accountId;
+        }),
         now,
       });
       if (persisted.observationCount > MAX_PUBLIC_GIVEAWAY_CANDIDATES) {

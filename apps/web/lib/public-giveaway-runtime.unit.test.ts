@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
   repository: {
     kind: "repository",
     findMastodonInstanceConnection: vi.fn(),
-    findRemoteOauthRegistration: vi.fn(),
   },
 }));
 
@@ -65,7 +64,6 @@ describe("public giveaway web runtime", () => {
     mocks.openDatabase.mockReturnValue(mocks.connection);
     mocks.oauthFactory.mockReturnValue(mocks.oauthClient);
     mocks.remoteOauthFactory.mockReturnValue(mocks.remoteOauthClient);
-    mocks.repository.findRemoteOauthRegistration.mockReset();
     mocks.repository.findMastodonInstanceConnection.mockReset();
     mocks.remoteOauthClient.resolveStatus.mockReset();
     mocks.remoteOauthClient.resolveStatus.mockResolvedValue({
@@ -102,7 +100,6 @@ describe("public giveaway web runtime", () => {
       repository: mocks.repository,
       attempts: mocks.attempts,
       pendingGrants: mocks.pendingGrants,
-      oauthClient: mocks.oauthClient,
     });
     expect(mocks.oauthFactory).toHaveBeenCalledWith({
       origin: "https://social.example",
@@ -150,7 +147,7 @@ describe("public giveaway web runtime", () => {
     expect(mocks.oauthFactory).not.toHaveBeenCalled();
   });
 
-  it("resolves, revalidates, and revokes an exact remote registration binding", async () => {
+  it("resolves, revalidates, and revokes an exact dynamic connection binding", async () => {
     mocks.repository.findMastodonInstanceConnection.mockResolvedValue({
       instanceConnectionId: "connection-1",
       instanceOrigin: "https://remote.example",
@@ -172,7 +169,6 @@ describe("public giveaway web runtime", () => {
       credential: "remote-token",
       scopes: ["read:accounts"],
       origin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
       canonicalActorUri: "https://remote.example/users/organizer",
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
       statusUrl: "https://remote.example/@organizer/1",
@@ -246,31 +242,15 @@ describe("public giveaway web runtime", () => {
     );
   });
 
-  it("rejects unregistered origins and incomplete remote grants", async () => {
+  it("rejects an unavailable instance connection", async () => {
     const { getPublicGiveawayWebRuntime } = await import(
       "./public-giveaway-runtime"
     );
     const runtime = getPublicGiveawayWebRuntime();
+    mocks.repository.findMastodonInstanceConnection.mockResolvedValue(null);
     await expect(
-      runtime.resolveOAuthClient({
-        origin: "https://remote.example",
-        oauthRegistrationId: null,
-      }),
-    ).rejects.toThrow("OAuth registration binding is invalid");
-    await expect(
-      runtime.revalidatePendingGrant({
-        grant: {
-          creationLinkId: "link-1",
-          organizerAccountId: "account-1",
-          credential: "token",
-          scopes: [],
-          origin: "https://remote.example",
-          oauthRegistrationId: "registration-1",
-          expiresAt: new Date("2030-01-01T00:00:00.000Z"),
-        },
-        visibility: "public",
-      }),
-    ).rejects.toThrow("Pending grant binding is incomplete");
+      runtime.resolveInstanceOAuthClient("missing-connection"),
+    ).rejects.toThrow("Mastodon instance connection is unavailable");
   });
 
   it("rejects an incomplete server environment before opening PostgreSQL", async () => {

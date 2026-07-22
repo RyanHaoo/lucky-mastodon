@@ -63,6 +63,8 @@ interface WorkerRuntimeConfig {
   readonly databaseUrl: string;
   readonly mastodonAccessToken: string;
   readonly mastodonApiOrigin: string;
+  readonly mastodonClientId: string;
+  readonly mastodonClientSecret: string;
   readonly mastodonOrigin: string;
   readonly blockedMastodonOrigins: ReadonlySet<string>;
   readonly healthPort: number;
@@ -155,7 +157,6 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       if (origin === config.mastodonOrigin) {
         return {
           instanceConnectionId: configuredConnection.instanceConnectionId,
-          legacyOauthRegistrationId: null,
         };
       }
 
@@ -164,26 +165,16 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         config.blockedMastodonOrigins,
       );
       const registrationKey = registrationKeyFor(allowedOrigin, "dynamic");
-      const [existingConnection, existingLegacyRegistration] =
-        await Promise.all([
-          repository.findMastodonInstanceConnectionByKey(registrationKey),
-          repository.findRemoteOauthRegistrationByKey(registrationKey),
-        ]);
-      if (
-        existingConnection?.status === "active" &&
-        existingLegacyRegistration?.status === "active"
-      ) {
+      const existingConnection =
+        await repository.findMastodonInstanceConnectionByKey(registrationKey);
+      if (existingConnection?.status === "active") {
         return {
           instanceConnectionId: existingConnection.instanceConnectionId,
-          legacyOauthRegistrationId: existingLegacyRegistration.registrationId,
         };
       }
 
-      let clientId =
-        existingConnection?.clientId ?? existingLegacyRegistration?.clientId;
-      let encryptedClientSecret =
-        existingConnection?.encryptedClientSecret ??
-        existingLegacyRegistration?.encryptedClientSecret;
+      let clientId = existingConnection?.clientId;
+      let encryptedClientSecret = existingConnection?.encryptedClientSecret;
       if (!clientId || !encryptedClientSecret) {
         const instance = createMastodonInstanceClient({
           origin: allowedOrigin,
@@ -203,34 +194,61 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         );
       }
 
-      const connection =
-        existingConnection?.status === "active"
-          ? existingConnection
-          : await repository.createOrGetMastodonInstanceConnection({
-              instanceOrigin: allowedOrigin,
-              credentialSource: "dynamic",
-              registrationKey,
-              redirectUri,
-              scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
-              registrationVersion,
-              clientId,
-              encryptedClientSecret,
-            });
-      const legacyRegistration =
-        existingLegacyRegistration?.status === "active"
-          ? existingLegacyRegistration
-          : await repository.createOrGetRemoteOauthRegistration({
-              registrationKey,
-              instanceOrigin: allowedOrigin,
-              redirectUri,
-              scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
-              registrationVersion,
-              clientId,
-              encryptedClientSecret,
-            });
+      const connection = await repository.createOrGetMastodonInstanceConnection(
+        {
+          instanceOrigin: allowedOrigin,
+          credentialSource: "dynamic",
+          registrationKey,
+          redirectUri,
+          scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+          registrationVersion,
+          clientId,
+          encryptedClientSecret,
+        },
+      );
       return {
         instanceConnectionId: connection.instanceConnectionId,
-        legacyOauthRegistrationId: legacyRegistration.registrationId,
+      };
+    };
+
+    const resolveEventConnection = async (instanceConnectionId: string) => {
+      const connection =
+        await repository.findMastodonInstanceConnection(instanceConnectionId);
+      if (!connection || connection.status !== "active") {
+        throw new Error("Mastodon instance connection is unavailable");
+      }
+      if (connection.credentialSource === "configured") {
+        if (
+          connection.instanceOrigin !== config.mastodonOrigin ||
+          connection.clientId !== null ||
+          connection.encryptedClientSecret !== null
+        ) {
+          throw new Error("Configured Mastodon instance connection is invalid");
+        }
+        return {
+          connection,
+          client: createMastodonInstanceClient({
+            origin: connection.instanceOrigin,
+            trustedApiOrigin: config.mastodonApiOrigin,
+          }),
+          clientId: config.mastodonClientId,
+          clientSecret: config.mastodonClientSecret,
+        };
+      }
+      if (!connection.clientId || !connection.encryptedClientSecret) {
+        throw new Error("Dynamic Mastodon instance connection is invalid");
+      }
+      return {
+        connection,
+        client: createMastodonInstanceClient({
+          origin: connection.instanceOrigin,
+          fetch: systemTestRemoteFetch,
+        }),
+        clientId: connection.clientId,
+        clientSecret: decryptCredential(
+          JSON.parse(connection.encryptedClientSecret),
+          config.credentialEncryptionKey,
+        ),
       };
     };
 
@@ -250,6 +268,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       }),
       publish_creation_link: createPublishCreationLinkHandler({
         repository: creationRepository,
+        botObservationConnectionId: configuredConnection.instanceConnectionId,
         publish: (request) => mastodon.publish(request),
         decryptCreationToken: (encryptedToken) =>
           decryptStoredCreationToken(
@@ -261,6 +280,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       }),
       publish_event_notification: createPublishEventNotificationHandler({
         repository: creationRepository,
+        botObservationConnectionId: configuredConnection.instanceConnectionId,
         publish: (request) => mastodon.publish(request),
         publicWebOrigin: config.appOrigin,
         locale: defaultLocale,
@@ -282,48 +302,31 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             config.credentialEncryptionKey,
           ),
         createReader: async (accessToken, context) => {
-          if (!context.oauthRegistrationId) {
-            return mastodon.createEventReader(accessToken);
-          }
-          const registration = await repository.findRemoteOauthRegistration(
-            context.oauthRegistrationId,
+          const resolved = await resolveEventConnection(
+            context.instanceConnectionId,
           );
-          if (
-            !registration ||
-            registration.status !== "active" ||
-            registration.instanceOrigin !== context.instanceOrigin ||
-            context.targetPost.homeInstanceOrigin !== context.instanceOrigin ||
-            context.organizer.homeInstanceOrigin !== context.instanceOrigin ||
-            !context.targetPost.homeMastodonStatusId ||
-            !context.targetPost.canonicalStatusUri ||
-            !context.organizer.homeMastodonAccountId ||
-            !context.organizer.canonicalActorUri
-          ) {
-            throw new Error("Remote event authorization binding is invalid.");
-          }
-          const remote = createMastodonInstanceClient({
-            origin: registration.instanceOrigin,
-            fetch: systemTestRemoteFetch,
-          });
           const binding = {
             canonicalStatusUri: context.targetPost.canonicalStatusUri,
+            statusUrl: context.targetPost.url,
+            mastodonStatusId: context.targetRepresentation.mastodonStatusId,
             canonicalActorUri: context.organizer.canonicalActorUri,
-            homeMastodonAccountId: context.organizer.homeMastodonAccountId,
+            mastodonAccountId:
+              context.organizerRepresentation.mastodonAccountId,
             visibility: context.targetPost.visibility as "public" | "unlisted",
           };
           return {
             readTargetStatus: () =>
-              remote.readAuthoritativeStatus(
+              resolved.client.readAuthoritativeStatus(
                 accessToken,
-                context.targetPost.homeMastodonStatusId as string,
+                context.targetRepresentation.mastodonStatusId,
                 binding,
               ),
             listOrganizerBlocks: ({ cursor }) =>
-              remote.listBlocks(accessToken, cursor),
+              resolved.client.listBlocks(accessToken, cursor),
             listFavoriteAccounts: ({ cursor }) =>
-              remote.listFavorites(
+              resolved.client.listFavorites(
                 accessToken,
-                context.targetPost.homeMastodonStatusId as string,
+                context.targetRepresentation.mastodonStatusId,
                 cursor,
               ),
           };
@@ -352,11 +355,15 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             JSON.parse(encryptedCredential),
             config.credentialEncryptionKey,
           ),
-        revokeRemoteToken: async (input) => {
-          await createMastodonInstanceClient({
-            origin: input.instanceOrigin,
-            fetch: systemTestRemoteFetch,
-          }).revokeToken(input);
+        revokeToken: async (input) => {
+          const resolved = await resolveEventConnection(
+            input.instanceConnectionId,
+          );
+          await resolved.client.revokeToken({
+            accessToken: input.accessToken,
+            clientId: resolved.clientId,
+            clientSecret: resolved.clientSecret,
+          });
         },
       }),
       check_event_authorization: createCheckEventAuthorizationHandler({
@@ -373,25 +380,18 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
           ),
         blockedMastodonOrigins: config.blockedMastodonOrigins,
         checkAuthorization: async (input) => {
-          const registration = await repository.findRemoteOauthRegistration(
-            input.oauthRegistrationId,
+          const resolved = await resolveEventConnection(
+            input.instanceConnectionId,
           );
-          if (
-            !registration ||
-            registration.status !== "active" ||
-            registration.instanceOrigin !== input.instanceOrigin
-          ) {
-            return "invalid";
-          }
           try {
-            const identity = await createMastodonInstanceClient({
-              origin: input.instanceOrigin,
-              fetch: systemTestRemoteFetch,
-            }).verifyCredentials(input.accessToken, {
-              canonicalActorUri: input.canonicalActorUri,
-              mastodonAccountId: input.homeMastodonAccountId,
-            });
-            return identity.mastodonAccountId === input.homeMastodonAccountId
+            const identity = await resolved.client.verifyCredentials(
+              input.accessToken,
+              {
+                canonicalActorUri: input.canonicalActorUri,
+                mastodonAccountId: input.mastodonAccountId,
+              },
+            );
+            return identity.mastodonAccountId === input.mastodonAccountId
               ? "valid"
               : "invalid";
           } catch (error) {
@@ -471,6 +471,8 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
       "MASTODON_API_ORIGIN",
       mastodonOrigin,
     ),
+    mastodonClientId: requiredEnvironment("MASTODON_CLIENT_ID"),
+    mastodonClientSecret: requiredEnvironment("MASTODON_CLIENT_SECRET"),
     mastodonOrigin,
     blockedMastodonOrigins,
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+
 import {
   type CreationFlowRepository,
   completeMastodonOAuth,
@@ -13,24 +14,33 @@ import {
 } from "./renewal-flow";
 
 const now = new Date("2030-01-01T00:00:00.000Z");
+const origins = ["https://bot.example", "https://other.example"] as const;
 
-type RenewalRepository = CreationFlowRepository &
-  Required<
-    Pick<
-      CreationFlowRepository,
-      | "findAuthorizationRenewalContextByTokenDigest"
-      | "replaceEventAuthorizationFromRenewal"
-    >
-  >;
-
-function repository(): RenewalRepository {
+function repository(origin: string = origins[1]): CreationFlowRepository {
   return {
     findValidCreationLink: vi.fn(),
     findCreationLinkByTokenDigest: vi.fn(),
     findTargetPost: vi.fn(),
     findAccount: vi.fn(),
+    findAccountRepresentation: vi
+      .fn()
+      .mockImplementation(async ({ mastodonAccountId }) =>
+        mastodonAccountId === "source-organizer"
+          ? {
+              account: { accountId: "organizer-1" },
+              representation: { mastodonAccountId },
+            }
+          : null,
+      ),
+    findAccountRepresentationForConnection: vi.fn().mockResolvedValue({
+      account: { accountId: "organizer-1" },
+      representation: { mastodonAccountId: "source-organizer" },
+    }),
+    findTargetPostRepresentation: vi.fn(),
+    findTargetPostRepresentationForConnection: vi.fn(),
     findWebSession: vi.fn(),
     createWebSession: vi.fn(),
+    bindResolvedInstanceRepresentations: vi.fn(),
     createEventWithAuthorization: vi.fn(),
     reserveAiAssistanceAttempt: vi.fn(),
     findAuthorizationRenewalContextByTokenDigest: vi.fn().mockResolvedValue({
@@ -38,7 +48,7 @@ function repository(): RenewalRepository {
         renewalLinkId: "renewal-1",
         eventId: "event-1",
         organizerAccountId: "organizer-1",
-        oauthRegistrationId: "registration-1",
+        instanceConnectionId: "connection-1",
         expiresAt: new Date("2030-01-01T01:00:00.000Z"),
         usedAt: null,
       },
@@ -47,27 +57,57 @@ function repository(): RenewalRepository {
         deadlineAt: new Date("2030-01-01T02:00:00.000Z"),
       },
       authorization: {
-        instanceOrigin: "https://remote.example",
-        oauthRegistrationId: "registration-1",
+        instanceConnectionId: "connection-1",
         credentialState: "active",
       },
       organizer: {
         accountId: "organizer-1",
-        instanceOrigin: "https://bot.example",
-        mastodonAccountId: "bot-copy",
-        acct: "organizer@remote.example",
-        canonicalActorUri: "https://remote.example/users/organizer",
-        homeInstanceOrigin: "https://remote.example",
-        homeMastodonAccountId: "home-organizer",
+        acct: `organizer@${new URL(origin).hostname}`,
+        canonicalActorUri: `${origin}/users/organizer`,
       },
-      registration: {
-        registrationId: "registration-1",
-        instanceOrigin: "https://remote.example",
+      connection: {
+        instanceConnectionId: "connection-1",
+        instanceOrigin: origin,
         status: "active",
       },
     }),
     replaceEventAuthorizationFromRenewal: vi.fn(),
   };
+}
+
+function oauthClient(origin: string): MastodonOAuthClient {
+  return {
+    origin,
+    requiredScopes: ["read:accounts", "read:statuses"],
+    createAuthorizationUrl: vi.fn(
+      ({ state }) => `${origin}/oauth/authorize?state=${state}`,
+    ),
+    exchangeCode: vi.fn().mockResolvedValue({
+      accessToken: "replacement-token",
+      scopes: ["read:statuses", "read:accounts"],
+    }),
+    verifyCredentials: vi.fn().mockResolvedValue({
+      id: "source-organizer",
+      canonicalActorUri: `${origin}/users/organizer`,
+    }),
+    resolveStatus: vi.fn(),
+    revoke: vi.fn(),
+  };
+}
+
+async function start(
+  repo: CreationFlowRepository,
+  client: MastodonOAuthClient,
+) {
+  const attempts = createMemoryOAuthAttemptStore();
+  const resolveInstanceOAuthClient = vi.fn().mockResolvedValue(client);
+  const result = await startMastodonRenewal(
+    { renewalToken: "renewal-token", locale: "zh-CN", now },
+    { repository: repo, resolveInstanceOAuthClient, attempts },
+  );
+  if (!result.ok) throw new Error(`Expected OAuth start: ${result.code}`);
+  expect(resolveInstanceOAuthClient).toHaveBeenCalledWith("connection-1");
+  return { attempts, result };
 }
 
 describe("renewal flow", () => {
@@ -82,152 +122,143 @@ describe("renewal flow", () => {
     ["invalid_state", "restart"],
     ["browser_binding_mismatch", "restart"],
     ["renewal_failed", "failed"],
-  ] as const)("maps %s to accessible recovery copy %s", (code, messageKey) => {
+  ] as const)("maps %s to recovery copy %s", (code, messageKey) => {
     expect(classifyRenewalOAuthFailure(code)).toBe(messageKey);
   });
 
-  it("loads an exact active event binding and starts a browser-bound renewal attempt", async () => {
+  it.each(origins)(
+    "runs the same one-time renewal contract for %s",
+    async (origin) => {
+      const repo = repository(origin);
+      vi.mocked(repo.replaceEventAuthorizationFromRenewal).mockResolvedValue(
+        true,
+      );
+      const client = oauthClient(origin);
+      await expect(
+        loadRenewalFlow({ token: "renewal-token", now, repository: repo }),
+      ).resolves.toEqual({
+        status: "available",
+        organizerAcct: `organizer@${new URL(origin).hostname}`,
+      });
+      const { attempts, result: started } = await start(repo, client);
+
+      const completed = await completeMastodonOAuth(
+        {
+          state: started.state,
+          code: "authorization-code",
+          browserNonce: started.browserNonce,
+          now,
+        },
+        {
+          repository: repo,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+          credentialEncryptionKey:
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        },
+      );
+
+      expect(completed).toEqual({
+        ok: true,
+        redirectPath: "/zh-CN/renew/renewal-token?renewalSuccess=1",
+        expiresAt: now,
+      });
+      expect(repo.replaceEventAuthorizationFromRenewal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizerAccountId: "organizer-1",
+          instanceConnectionId: "connection-1",
+          scopeSet: ["read:accounts", "read:statuses"],
+          encryptedCredential: expect.not.stringContaining("replacement-token"),
+        }),
+      );
+      expect(repo.createWebSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps renewal purpose and event binding isolated from creation attempts", async () => {
     const repo = repository();
-    const oauthClient: MastodonOAuthClient = {
-      requiredScopes: ["read:accounts"],
-      createAuthorizationUrl: vi.fn(
-        ({ state }) => `https://remote.example/oauth/authorize?state=${state}`,
-      ),
-      exchangeCode: vi.fn(),
-      verifyCredentials: vi.fn(),
-    };
-    const attempts = createMemoryOAuthAttemptStore();
-    await expect(
-      loadRenewalFlow({ token: "renewal-token", now, repository: repo }),
-    ).resolves.toEqual({
-      status: "available",
-      organizerAcct: "organizer@remote.example",
-    });
-    const result = await startMastodonRenewal(
-      { renewalToken: "renewal-token", locale: "zh-CN", now },
-      {
-        repository: repo,
-        resolveOAuthClient: vi.fn().mockResolvedValue(oauthClient),
-        attempts,
-      },
-    );
-    expect(result).toMatchObject({ ok: true });
-    if (!result.ok) throw new Error("Expected OAuth start");
-    expect(
-      attempts.consume(result.state, result.browserNonce, now),
-    ).toMatchObject({
+    const client = oauthClient(origins[1]);
+    const { attempts, result: started } = await start(repo, client);
+
+    const consumed = attempts.consume(started.state, started.browserNonce, now);
+    expect(consumed).toMatchObject({
       kind: "ok",
       attempt: {
         purpose: "renewal",
         renewalLinkId: "renewal-1",
         eventId: "event-1",
-        expectedHomeMastodonAccountId: "home-organizer",
+        instanceConnectionId: "connection-1",
+        organizerAccountId: "organizer-1",
       },
     });
+    if (consumed.kind !== "ok") throw new Error("Expected bound attempt");
+    expect(consumed.attempt).not.toHaveProperty("creationLinkId");
+    expect(consumed.attempt).not.toHaveProperty("targetPostId");
   });
 
-  it("atomically replaces a valid renewal credential without creating a web session", async () => {
+  it("falls back to the exact connection representation when actor URI is unavailable", async () => {
     const repo = repository();
+    const context =
+      await repo.findAuthorizationRenewalContextByTokenDigest("ignored");
+    if (!context) throw new Error("Expected renewal context");
+    vi.mocked(
+      repo.findAuthorizationRenewalContextByTokenDigest,
+    ).mockResolvedValue({
+      ...context,
+      organizer: { ...context.organizer, canonicalActorUri: null },
+    });
     vi.mocked(repo.replaceEventAuthorizationFromRenewal).mockResolvedValue(
       true,
     );
-    const oauthClient: MastodonOAuthClient = {
-      requiredScopes: ["read:accounts", "read:statuses"],
-      createAuthorizationUrl: vi.fn(
-        ({ state }) => `https://remote.example/oauth/authorize?state=${state}`,
-      ),
-      exchangeCode: vi.fn().mockResolvedValue({
-        accessToken: "new-remote-token",
-        scopes: ["read:statuses", "read:accounts"],
-      }),
-      verifyCredentials: vi.fn().mockResolvedValue({
-        id: "home-organizer",
-        canonicalActorUri: "https://remote.example/users/organizer",
-      }),
-      revoke: vi.fn(),
-    };
-    const attempts = createMemoryOAuthAttemptStore();
-    const start = await startMastodonRenewal(
-      { renewalToken: "renewal-token", locale: "zh-CN", now },
-      {
-        repository: repo,
-        resolveOAuthClient: vi.fn().mockResolvedValue(oauthClient),
-        attempts,
-      },
-    );
-    if (!start.ok) throw new Error("Expected OAuth start");
-
-    const result = await completeMastodonOAuth(
-      {
-        state: start.state,
-        code: "code-1",
-        browserNonce: start.browserNonce,
-        now,
-      },
-      {
-        repository: repo,
-        oauthClient,
-        attempts,
-        pendingGrants: createMemoryPendingGrantStore(),
-        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-      },
-    );
-
-    expect(result).toEqual({
-      ok: true,
-      redirectPath: "/zh-CN/renew/renewal-token?renewalSuccess=1",
-      expiresAt: now,
+    const client = oauthClient(origins[1]);
+    vi.mocked(client.verifyCredentials).mockResolvedValue({
+      id: "source-organizer",
+      canonicalActorUri: null,
     });
-    expect(repo.replaceEventAuthorizationFromRenewal).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organizerAccountId: "organizer-1",
-        oauthRegistrationId: "registration-1",
-        scopeSet: ["read:accounts", "read:statuses"],
-        encryptedCredential: expect.not.stringContaining("new-remote-token"),
-      }),
-    );
-    expect(repo.createWebSession).not.toHaveBeenCalled();
-  });
-
-  it("revokes a wrong-account grant and leaves authorization unchanged", async () => {
-    const repo = repository();
-    const oauthClient: MastodonOAuthClient = {
-      requiredScopes: ["read:accounts"],
-      createAuthorizationUrl: vi.fn(
-        ({ state }) => `https://remote.example/oauth/authorize?state=${state}`,
-      ),
-      exchangeCode: vi.fn().mockResolvedValue({
-        accessToken: "wrong-account-token",
-        scopes: ["read:accounts"],
-      }),
-      verifyCredentials: vi.fn().mockResolvedValue({
-        id: "another-home-account",
-        canonicalActorUri: "https://remote.example/users/someone-else",
-      }),
-      revoke: vi.fn(),
-    };
-    const attempts = createMemoryOAuthAttemptStore();
-    const start = await startMastodonRenewal(
-      { renewalToken: "renewal-token", locale: "zh-CN", now },
-      {
-        repository: repo,
-        resolveOAuthClient: vi.fn().mockResolvedValue(oauthClient),
-        attempts,
-      },
-    );
-    if (!start.ok) throw new Error("Expected OAuth start");
+    const { attempts, result: started } = await start(repo, client);
 
     await expect(
       completeMastodonOAuth(
         {
-          state: start.state,
-          code: "wrong-account-code",
-          browserNonce: start.browserNonce,
+          state: started.state,
+          code: "authorization-code",
+          browserNonce: started.browserNonce,
           now,
         },
         {
           repository: repo,
-          oauthClient,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+          credentialEncryptionKey:
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        },
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    expect(repo.findAccountRepresentationForConnection).toHaveBeenCalledWith({
+      accountId: "organizer-1",
+      instanceConnectionId: "connection-1",
+    });
+  });
+
+  it("revokes a wrong-account grant without replacing authorization", async () => {
+    const repo = repository();
+    const client = oauthClient(origins[1]);
+    vi.mocked(client.verifyCredentials).mockResolvedValue({
+      id: "another-account",
+      canonicalActorUri: `${origins[1]}/users/someone-else`,
+    });
+    const { attempts, result: started } = await start(repo, client);
+
+    await expect(
+      completeMastodonOAuth(
+        {
+          state: started.state,
+          code: "wrong-account-code",
+          browserNonce: started.browserNonce,
+          now,
+        },
+        {
+          repository: repo,
           attempts,
           pendingGrants: createMemoryPendingGrantStore(),
           credentialEncryptionKey:
@@ -239,32 +270,14 @@ describe("renewal flow", () => {
       code: "author_mismatch",
       redirectPath: "/zh-CN/renew/renewal-token",
     });
-    expect(oauthClient.revoke).toHaveBeenCalledWith("wrong-account-token");
+    expect(client.revoke).toHaveBeenCalledWith("replacement-token");
     expect(repo.replaceEventAuthorizationFromRenewal).not.toHaveBeenCalled();
-    expect(repo.createWebSession).not.toHaveBeenCalled();
   });
 
-  it("refuses a callback after the event origin binding changes", async () => {
+  it("refuses a swapped connection callback before token exchange", async () => {
     const repo = repository();
-    const oauthClient: MastodonOAuthClient = {
-      requiredScopes: ["read:accounts"],
-      createAuthorizationUrl: vi.fn(
-        ({ state }) => `https://remote.example/oauth/authorize?state=${state}`,
-      ),
-      exchangeCode: vi.fn(),
-      verifyCredentials: vi.fn(),
-      revoke: vi.fn(),
-    };
-    const attempts = createMemoryOAuthAttemptStore();
-    const start = await startMastodonRenewal(
-      { renewalToken: "renewal-token", locale: "zh-CN", now },
-      {
-        repository: repo,
-        resolveOAuthClient: vi.fn().mockResolvedValue(oauthClient),
-        attempts,
-      },
-    );
-    if (!start.ok) throw new Error("Expected OAuth start");
+    const client = oauthClient(origins[1]);
+    const { attempts, result: started } = await start(repo, client);
     const context =
       await repo.findAuthorizationRenewalContextByTokenDigest("ignored");
     if (!context) throw new Error("Expected renewal context");
@@ -274,65 +287,126 @@ describe("renewal flow", () => {
       ...context,
       authorization: {
         ...context.authorization,
-        instanceOrigin: "https://changed.example",
+        instanceConnectionId: "connection-swapped",
       },
     });
 
     await expect(
       completeMastodonOAuth(
         {
-          state: start.state,
-          code: "code-after-origin-change",
-          browserNonce: start.browserNonce,
+          state: started.state,
+          code: "authorization-code",
+          browserNonce: started.browserNonce,
           now,
         },
         {
           repository: repo,
-          oauthClient,
           attempts,
           pendingGrants: createMemoryPendingGrantStore(),
           credentialEncryptionKey:
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         },
       ),
+    ).resolves.toMatchObject({ ok: false, code: "renewal_not_available" });
+    expect(client.exchangeCode).not.toHaveBeenCalled();
+  });
+
+  it("consumes state once and rejects a replay", async () => {
+    const repo = repository();
+    vi.mocked(repo.replaceEventAuthorizationFromRenewal).mockResolvedValue(
+      true,
+    );
+    const client = oauthClient(origins[1]);
+    const { attempts, result: started } = await start(repo, client);
+    const callback = {
+      state: started.state,
+      code: "authorization-code",
+      browserNonce: started.browserNonce,
+      now,
+    };
+    const dependencies = {
+      repository: repo,
+      attempts,
+      pendingGrants: createMemoryPendingGrantStore(),
+      credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    };
+
+    await expect(
+      completeMastodonOAuth(callback, dependencies),
+    ).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(
+      completeMastodonOAuth(callback, dependencies),
     ).resolves.toEqual({
       ok: false,
-      code: "renewal_not_available",
-      redirectPath: "/zh-CN/renew/renewal-token",
+      code: "invalid_state",
+      redirectPath: "/zh-CN/create/invalid",
     });
-    expect(oauthClient.exchangeCode).not.toHaveBeenCalled();
-    expect(repo.replaceEventAuthorizationFromRenewal).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["wrong browser", "wrong-browser", now, "browser_binding_mismatch"],
+    [
+      "expired attempt",
+      undefined,
+      new Date(now.getTime() + 11 * 60 * 1_000),
+      "invalid_state",
+    ],
+  ] as const)(
+    "rejects a %s callback",
+    async (_case, nonce, callbackNow, code) => {
+      const repo = repository();
+      const client = oauthClient(origins[1]);
+      const { attempts, result: started } = await start(repo, client);
+
+      await expect(
+        completeMastodonOAuth(
+          {
+            state: started.state,
+            code: "authorization-code",
+            browserNonce: nonce ?? started.browserNonce,
+            now: callbackNow,
+          },
+          {
+            repository: repo,
+            attempts,
+            pendingGrants: createMemoryPendingGrantStore(),
+            credentialEncryptionKey:
+              "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          },
+        ),
+      ).resolves.toMatchObject({ ok: false, code });
+      expect(client.exchangeCode).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["already_used", { usedAt: now }],
     ["expired", { expiresAt: now }],
-  ] as const)(
-    "returns %s for an unavailable one-time link",
-    async (status, link) => {
-      const repo = repository();
-      const context =
-        await repo.findAuthorizationRenewalContextByTokenDigest("ignored");
-      if (!context) throw new Error("Expected renewal context");
-      vi.mocked(
-        repo.findAuthorizationRenewalContextByTokenDigest,
-      ).mockResolvedValue({
-        ...context,
-        link: { ...context.link, ...link },
-      });
-      await expect(
-        loadRenewalFlow({ token: "token", now, repository: repo }),
-      ).resolves.toEqual({ status });
-    },
-  );
+  ] as const)("returns %s for an unavailable link", async (status, link) => {
+    const repo = repository();
+    const context =
+      await repo.findAuthorizationRenewalContextByTokenDigest("ignored");
+    if (!context) throw new Error("Expected renewal context");
+    vi.mocked(
+      repo.findAuthorizationRenewalContextByTokenDigest,
+    ).mockResolvedValue({
+      ...context,
+      link: { ...context.link, ...link },
+    });
+    await expect(
+      loadRenewalFlow({ token: "token", now, repository: repo }),
+    ).resolves.toEqual({ status });
+  });
 
-  it("stops at a prospective operator block", async () => {
+  it("stops renewal when the bound origin is newly blocked", async () => {
     await expect(
       loadRenewalFlow({
         token: "token",
         now,
         repository: repository(),
-        blockedMastodonOrigins: new Set(["https://remote.example"]),
+        blockedMastodonOrigins: new Set([origins[1]]),
       }),
     ).resolves.toEqual({ status: "blocked" });
   });

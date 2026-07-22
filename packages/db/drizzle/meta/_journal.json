@@ -5,43 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1784353528329,
-      "tag": "0000_public_giveaway_core",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1784358198297,
-      "tag": "0001_block_4_persistence_plumbing",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1784465906590,
-      "tag": "0002_assisted_giveaway_creation",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1784640798249,
-      "tag": "0003_remote_organizers",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1784687647000,
-      "tag": "0004_unified_instance_foundation",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1784688582261,
-      "tag": "0005_unified_creation_binding",
+      "when": 1784690742522,
+      "tag": "0000_public_giveaway_baseline",
       "breakpoints": true
     }
   ]

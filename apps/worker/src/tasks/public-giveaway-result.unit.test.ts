@@ -16,6 +16,8 @@ function createRepository(): PublicGiveawayResultRepository {
     findTargetPost: vi.fn(),
     findAccount: vi.fn(),
     findEventAuthorization: vi.fn(),
+    findAccountRepresentationForConnection: vi.fn(),
+    findTargetPostRepresentationForConnection: vi.fn(),
     findCandidateSnapshot: vi.fn(),
     startCandidateFreeze: vi.fn(),
     persistFreezePage: vi.fn(),
@@ -23,7 +25,7 @@ function createRepository(): PublicGiveawayResultRepository {
     completeCandidateSnapshot: vi.fn(),
     failCandidateFreeze: vi.fn(),
     failEvent: vi.fn(),
-    upsertAccount: vi.fn(),
+    upsertAccountIdentity: vi.fn(),
     findRandomnessRecord: vi.fn(),
     lockPublicRandomness: vi.fn(),
     listCandidates: vi.fn(),
@@ -57,16 +59,42 @@ function arrangeCollectingFreeze(
   });
   vi.mocked(repository.findEventAuthorization).mockResolvedValue({
     encryptedCredential: "encrypted-token",
+    instanceConnectionId: "connection-1",
   });
   vi.mocked(repository.findTargetPost).mockResolvedValue({
     targetPostId: "target-1",
-    mastodonStatusId: "status-1",
     authorAccountId: "organizer-1",
     visibility: "public",
+    canonicalStatusUri: "https://social.test/users/organizer/statuses/1",
+    url: "https://social.test/@organizer/1",
   });
   vi.mocked(repository.findAccount).mockResolvedValue({
     accountId: "organizer-1",
-    mastodonAccountId: "organizer-external",
+    canonicalActorUri: "https://social.test/users/organizer",
+  });
+  vi.mocked(
+    repository.findTargetPostRepresentationForConnection,
+  ).mockResolvedValue({
+    targetPost: {
+      targetPostId: "target-1",
+      authorAccountId: "organizer-1",
+      visibility: "public",
+    },
+    representation: {
+      targetPostId: "target-1",
+      instanceConnectionId: "connection-1",
+      mastodonStatusId: "status-1",
+    },
+  });
+  vi.mocked(
+    repository.findAccountRepresentationForConnection,
+  ).mockResolvedValue({
+    account: { accountId: "organizer-1" },
+    representation: {
+      accountId: "organizer-1",
+      instanceConnectionId: "connection-1",
+      mastodonAccountId: "organizer-external",
+    },
   });
 }
 
@@ -127,7 +155,6 @@ function arrangePublication(
   });
   vi.mocked(repository.findTargetPost).mockResolvedValue({
     targetPostId: "target-1",
-    mastodonStatusId: "status-1",
     visibility: "public",
   });
   vi.mocked(repository.findPublication).mockResolvedValue({
@@ -213,16 +240,39 @@ describe("freeze_favorite_candidates", () => {
     });
     vi.mocked(repository.findEventAuthorization).mockResolvedValue({
       encryptedCredential: "encrypted-token",
+      instanceConnectionId: "connection-1",
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       authorAccountId: "organizer-1",
       visibility: "public",
     });
     vi.mocked(repository.findAccount).mockResolvedValue({
       accountId: "organizer-1",
-      mastodonAccountId: "organizer-external",
+    });
+    vi.mocked(
+      repository.findTargetPostRepresentationForConnection,
+    ).mockResolvedValue({
+      targetPost: { targetPostId: "target-1" },
+      representation: {
+        targetPostId: "target-1",
+        instanceConnectionId: "connection-1",
+        mastodonStatusId: "status-1",
+      },
+    });
+    vi.mocked(
+      repository.findAccountRepresentationForConnection,
+    ).mockResolvedValue({
+      account: { accountId: "organizer-1" },
+      representation: {
+        accountId: "organizer-1",
+        instanceConnectionId: "connection-1",
+        mastodonAccountId: "organizer-external",
+      },
+    });
+    vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
+      kind: "resolved",
+      account: { accountId: "blocked-account-1" },
     });
     vi.mocked(repository.persistFreezePage).mockResolvedValue({
       applied: true,
@@ -266,116 +316,117 @@ describe("freeze_favorite_candidates", () => {
       snapshotId: "snapshot-1",
       expectedCursor: "blocks:",
       nextCursor: "favorites:",
-      blockedMastodonAccountIds: ["blocked-1"],
+      blockedAccountIds: ["blocked-account-1"],
       candidateAccountIds: [],
       now,
     });
   });
 
-  it("validates and excludes remote identities by home IDs and actor URI", async () => {
-    const repository = createRepository();
-    arrangeCollectingFreeze(repository, "blocks:");
-    vi.mocked(repository.findEventAuthorization).mockResolvedValue({
-      encryptedCredential: "encrypted-token",
-      instanceOrigin: "https://remote.test",
-      oauthRegistrationId: "registration-1",
-    });
-    const targetPost = {
-      targetPostId: "target-1",
-      mastodonStatusId: "bot-copy-status",
-      canonicalStatusUri:
-        "https://remote.test/users/organizer/statuses/home-status",
-      homeInstanceOrigin: "https://remote.test",
-      homeMastodonStatusId: "home-status",
-      authorAccountId: "organizer-1",
-      visibility: "public",
-    } as const;
-    const organizer = {
-      accountId: "organizer-1",
-      mastodonAccountId: "bot-copy-organizer",
-      canonicalActorUri: "https://remote.test/users/organizer",
-      homeInstanceOrigin: "https://remote.test",
-      homeMastodonAccountId: "home-organizer",
-    } as const;
-    vi.mocked(repository.findTargetPost).mockResolvedValue(targetPost);
-    vi.mocked(repository.findAccount).mockResolvedValue(organizer);
-    vi.mocked(repository.persistFreezePage).mockResolvedValue({
-      applied: true,
-      observationCount: 0,
-    });
-    const createReader = vi.fn().mockReturnValue({
-      readTargetStatus: vi.fn().mockResolvedValue({
-        mastodonStatusId: "home-status",
+  it.each([
+    ["configured", "connection-configured", "https://bot.test"],
+    ["dynamic", "connection-dynamic", "https://another.test"],
+  ] as const)(
+    "validates and excludes global identities through a %s connection",
+    async (_kind, instanceConnectionId, instanceOrigin) => {
+      const repository = createRepository();
+      arrangeCollectingFreeze(repository, "blocks:");
+      vi.mocked(repository.findEventAuthorization).mockResolvedValue({
+        encryptedCredential: "encrypted-token",
+        instanceConnectionId,
+      });
+      const targetPost = {
+        targetPostId: "target-1",
+        canonicalStatusUri: `${instanceOrigin}/users/organizer/statuses/status-1`,
+        url: `${instanceOrigin}/@organizer/status-1`,
+        authorAccountId: "organizer-1",
         visibility: "public",
-        author: { mastodonAccountId: "home-organizer" },
-      }),
-      listOrganizerBlocks: vi.fn().mockResolvedValue({
-        accounts: [
-          {
-            mastodonAccountId: "home-blocked",
-            canonicalActorUri: "https://remote.test/users/blocked",
-            instanceOrigin: "https://remote.test",
-            acct: "blocked@remote.test",
-            username: "blocked",
-            displayName: "Blocked",
-            url: "https://remote.test/@blocked",
-          },
-        ],
-        nextCursor: null,
-      }),
-      listFavoriteAccounts: vi.fn(),
-    });
-    const handler = createFreezeFavoriteCandidatesHandler({
-      repository,
-      decryptCredential: vi.fn().mockReturnValue("remote-token"),
-      createReader,
-      clock: () => now,
-    });
+      } as const;
+      const organizer = {
+        accountId: "organizer-1",
+        canonicalActorUri: `${instanceOrigin}/users/organizer`,
+      } as const;
+      const targetRepresentation = {
+        targetPostId: "target-1",
+        instanceConnectionId,
+        mastodonStatusId: "status-1",
+      };
+      const organizerRepresentation = {
+        accountId: "organizer-1",
+        instanceConnectionId,
+        mastodonAccountId: "organizer-instance-id",
+      };
+      vi.mocked(repository.findTargetPost).mockResolvedValue(targetPost);
+      vi.mocked(repository.findAccount).mockResolvedValue(organizer);
+      vi.mocked(
+        repository.findTargetPostRepresentationForConnection,
+      ).mockResolvedValue({ targetPost, representation: targetRepresentation });
+      vi.mocked(
+        repository.findAccountRepresentationForConnection,
+      ).mockResolvedValue({
+        account: organizer,
+        representation: organizerRepresentation,
+      });
+      vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
+        kind: "resolved",
+        account: { accountId: "blocked-account-1" },
+      });
+      vi.mocked(repository.persistFreezePage).mockResolvedValue({
+        applied: true,
+        observationCount: 0,
+      });
+      const createReader = vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn().mockResolvedValue({
+          mastodonStatusId: "status-1",
+          visibility: "public",
+          author: { mastodonAccountId: "organizer-instance-id" },
+        }),
+        listOrganizerBlocks: vi.fn().mockResolvedValue({
+          accounts: [
+            {
+              mastodonAccountId: "blocked-instance-id",
+              canonicalActorUri: `${instanceOrigin}/users/blocked`,
+              instanceOrigin,
+              acct: `blocked@${new URL(instanceOrigin).hostname}`,
+              username: "blocked",
+              displayName: "Blocked",
+              url: `${instanceOrigin}/@blocked`,
+            },
+          ],
+          nextCursor: null,
+        }),
+        listFavoriteAccounts: vi.fn(),
+      });
+      const handler = createFreezeFavoriteCandidatesHandler({
+        repository,
+        decryptCredential: vi.fn().mockReturnValue("event-token"),
+        createReader,
+        clock: () => now,
+      });
 
-    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+      await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
 
-    expect(createReader).toHaveBeenCalledWith("remote-token", {
-      instanceOrigin: "https://remote.test",
-      oauthRegistrationId: "registration-1",
-      targetPost,
-      organizer,
-    });
-    expect(repository.persistFreezePage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        blockedMastodonAccountIds: ["home-blocked"],
-        blockedCanonicalActorUris: ["https://remote.test/users/blocked"],
-      }),
-    );
-  });
+      expect(createReader).toHaveBeenCalledWith("event-token", {
+        instanceConnectionId,
+        targetPost,
+        targetRepresentation,
+        organizer,
+        organizerRepresentation,
+      });
+      expect(repository.upsertAccountIdentity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          instanceConnectionId,
+          mastodonAccountId: "blocked-instance-id",
+        }),
+      );
+      expect(repository.persistFreezePage).toHaveBeenCalledWith(
+        expect.objectContaining({ blockedAccountIds: ["blocked-account-1"] }),
+      );
+    },
+  );
 
   it("fails gracefully when a required external collection call fails", async () => {
     const repository = createRepository();
-    vi.mocked(repository.findEvent).mockResolvedValue({
-      eventId: "event-1",
-      state: "freezing",
-      winnerCount: 1,
-      targetPostId: "target-1",
-      organizerAccountId: "organizer-1",
-    });
-    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue({
-      snapshotId: "snapshot-1",
-      status: "collecting",
-      collectionCursor: "favorites:",
-      drawRuleVersion: "0.1.0",
-    });
-    vi.mocked(repository.findEventAuthorization).mockResolvedValue({
-      encryptedCredential: "encrypted-token",
-    });
-    vi.mocked(repository.findTargetPost).mockResolvedValue({
-      targetPostId: "target-1",
-      mastodonStatusId: "status-1",
-      authorAccountId: "organizer-1",
-      visibility: "public",
-    });
-    vi.mocked(repository.findAccount).mockResolvedValue({
-      accountId: "organizer-1",
-      mastodonAccountId: "organizer-external",
-    });
+    arrangeCollectingFreeze(repository, "favorites:");
     const handler = createFreezeFavoriteCandidatesHandler({
       repository,
       decryptCredential: vi.fn().mockReturnValue("organizer-token"),
@@ -534,8 +585,9 @@ describe("freeze_favorite_candidates", () => {
   it("persists favorite identities and blocks oversized snapshots", async () => {
     const repository = createRepository();
     arrangeCollectingFreeze(repository, "favorites:favorite-cursor");
-    vi.mocked(repository.upsertAccount).mockResolvedValue({
-      accountId: "candidate-1",
+    vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
+      kind: "resolved",
+      account: { accountId: "candidate-1" },
     });
     vi.mocked(repository.persistFreezePage).mockResolvedValue({
       applied: true,
@@ -566,12 +618,13 @@ describe("freeze_favorite_candidates", () => {
 
     await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
 
-    expect(repository.upsertAccount).toHaveBeenCalledWith({
-      instanceOrigin: "https://remote.test",
+    expect(repository.upsertAccountIdentity).toHaveBeenCalledWith({
+      instanceConnectionId: "connection-1",
       mastodonAccountId: "candidate-external-1",
+      canonicalActorUri: undefined,
       acct: "candidate@remote.test",
       url: "https://remote.test/@candidate",
-      lastSeenAt: now,
+      observedAt: now,
     });
     expect(repository.persistFreezePage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -935,7 +988,6 @@ describe("publish_result_notification", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       authorAccountId: "organizer-1",
       visibility: "unlisted",
     });
@@ -1004,7 +1056,6 @@ describe("publish_result_notification", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       authorAccountId: "organizer-1",
       visibility: "public",
     });

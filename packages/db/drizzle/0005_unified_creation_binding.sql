@@ -1,4 +1,0 @@
-ALTER TABLE "creation_links" ADD COLUMN "instance_connection_id" uuid NOT NULL;--> statement-breakpoint
-ALTER TABLE "event_authorizations" ADD COLUMN "instance_connection_id" uuid NOT NULL;--> statement-breakpoint
-ALTER TABLE "creation_links" ADD CONSTRAINT "creation_links_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk" FOREIGN KEY ("instance_connection_id") REFERENCES "public"."mastodon_instance_connections"("instance_connection_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "event_authorizations" ADD CONSTRAINT "event_authorizations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk" FOREIGN KEY ("instance_connection_id") REFERENCES "public"."mastodon_instance_connections"("instance_connection_id") ON DELETE no action ON UPDATE no action;

@@ -19,6 +19,9 @@ function createRepository(): PublicGiveawayCreationRepository {
     createCreationLink: vi.fn(),
     findCreationLink: vi.fn(),
     findTargetPost: vi.fn(),
+    findTargetPostRepresentationForConnection: vi.fn().mockResolvedValue({
+      representation: { mastodonStatusId: "status-1" },
+    }),
     findAccount: vi.fn(),
     findEvent: vi.fn(),
     createPublication: vi.fn(),
@@ -39,8 +42,6 @@ function prepareSourceConnection(origin = "https://mastodon.example") {
       origin === "https://mastodon.example"
         ? botObservationConnectionId
         : "connection-source",
-    legacyOauthRegistrationId:
-      origin === "https://mastodon.example" ? null : "registration-1",
   });
 }
 
@@ -93,16 +94,11 @@ function createSupportedNotification(sourceOrigin: string) {
 
 describe("process_mention_notification", () => {
   it.each([
-    ["configured origin", "https://mastodon.example", "connection-bot", null],
-    [
-      "other origin",
-      "https://remote.example",
-      "connection-source",
-      "registration-1",
-    ],
+    ["configured origin", "https://mastodon.example", "connection-bot"],
+    ["other origin", "https://remote.example", "connection-source"],
   ] as const)(
     "runs the same accepted creation contract for %s",
-    async (_placement, sourceOrigin, instanceConnectionId, registrationId) => {
+    async (_placement, sourceOrigin, instanceConnectionId) => {
       const repository = createRepository();
       vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
         kind: "resolved",
@@ -140,7 +136,6 @@ describe("process_mention_notification", () => {
           targetPostId: "target-1",
           organizerAccountId: "organizer-1",
           instanceConnectionId,
-          oauthRegistrationId: registrationId,
         }),
       );
       expect(repository.enqueueTask).toHaveBeenCalledWith(
@@ -233,7 +228,6 @@ describe("process_mention_notification", () => {
       targetPostId: "target-1",
       organizerAccountId: "organizer-1",
       instanceConnectionId: botObservationConnectionId,
-      oauthRegistrationId: null,
       tokenDigest: "token-digest",
       encryptedToken: "encrypted-token-envelope",
       expiresAt: new Date("2026-07-19T04:00:00.000Z"),
@@ -347,7 +341,6 @@ describe("process_mention_notification", () => {
     expect(repository.createCreationLink).toHaveBeenCalledWith(
       expect.objectContaining({
         instanceConnectionId: "connection-source",
-        oauthRegistrationId: "registration-1",
       }),
     );
   });
@@ -619,7 +612,6 @@ describe("publish_creation_link", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       visibility: "public",
     });
     vi.mocked(repository.findAccount).mockResolvedValue({
@@ -638,6 +630,7 @@ describe("publish_creation_link", () => {
 
     const handler = createPublishCreationLinkHandler({
       repository,
+      botObservationConnectionId,
       publish,
       decryptCreationToken,
       publicWebOrigin: "https://giveaway.example/",
@@ -684,7 +677,6 @@ describe("publish_creation_link", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       visibility: "public",
     });
     vi.mocked(repository.findAccount).mockResolvedValue({
@@ -700,6 +692,7 @@ describe("publish_creation_link", () => {
 
     const handler = createPublishCreationLinkHandler({
       repository,
+      botObservationConnectionId,
       publish,
       decryptCreationToken,
       publicWebOrigin: "https://giveaway.example",
@@ -731,7 +724,6 @@ describe("publish_event_notification", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       visibility: "unlisted",
     });
     vi.mocked(repository.createPublication).mockResolvedValue({
@@ -745,6 +737,7 @@ describe("publish_event_notification", () => {
 
     const handler = createPublishEventNotificationHandler({
       repository,
+      botObservationConnectionId,
       publish,
       publicWebOrigin: "https://giveaway.example",
       locale: "zh-CN",
@@ -788,7 +781,6 @@ describe("publish_event_notification", () => {
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
-      mastodonStatusId: "status-1",
       visibility: "public",
     });
     vi.mocked(repository.createPublication).mockResolvedValue({
@@ -799,6 +791,7 @@ describe("publish_event_notification", () => {
 
     const handler = createPublishEventNotificationHandler({
       repository,
+      botObservationConnectionId,
       publish,
       publicWebOrigin: "https://giveaway.example",
       locale: "zh-CN",

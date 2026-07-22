@@ -95,8 +95,18 @@ const PlatformTextEncoder = (
   }
 ).TextEncoder;
 
+const platformFetch = (globalThis as unknown as { readonly fetch: Fetch })
+  .fetch;
+
 type FetchInit = NonNullable<Parameters<Fetch>[1]>;
 type FetchResponse = Awaited<ReturnType<Fetch>>;
+const PlatformAbortSignal = (
+  globalThis as unknown as {
+    readonly AbortSignal: {
+      timeout(milliseconds: number): NonNullable<FetchInit["signal"]>;
+    };
+  }
+).AbortSignal;
 
 export interface RemoteMastodonOAuthMetadata {
   readonly issuer: string;
@@ -121,7 +131,7 @@ export interface AuthoritativeStatusBinding {
   readonly statusUrl?: string | null;
   readonly mastodonStatusId?: string | null;
   readonly canonicalActorUri?: string | null;
-  readonly homeMastodonAccountId: string;
+  readonly mastodonAccountId: string;
   readonly visibility: SupportedPublicGiveawayVisibility;
 }
 
@@ -133,6 +143,11 @@ export interface MastodonAccountIdentityBinding {
 export interface RemoteMastodonClientOptions {
   readonly origin: string;
   readonly fetch?: Fetch;
+  /**
+   * Hoster-controlled REST transport override for the configured connection.
+   * Dynamic connections must omit this so guarded origin policy stays active.
+   */
+  readonly trustedApiOrigin?: string;
 }
 
 export interface RemoteMastodonClient {
@@ -166,12 +181,12 @@ export interface RemoteMastodonClient {
   ): Promise<NormalizedMastodonStatus>;
   readAuthoritativeStatus(
     accessToken: string,
-    homeMastodonStatusId: string,
+    mastodonStatusId: string,
     binding: AuthoritativeStatusBinding,
   ): Promise<NormalizedMastodonStatus>;
   listFavorites(
     accessToken: string,
-    homeMastodonStatusId: string,
+    mastodonStatusId: string,
     cursor?: string | null,
   ): Promise<NormalizedMastodonAccountPage>;
   listBlocks(
@@ -195,30 +210,47 @@ const JSON_LIMITS = {
 export function createRemoteMastodonClient(
   options: RemoteMastodonClientOptions,
 ): RemoteMastodonClient {
-  const origin = normalizeRemoteMastodonOrigin(options.origin);
-  const fetch = createSafeRemoteMastodonFetch({
-    fetch: options.fetch,
-    responseMaxSize: JSON_LIMITS.accounts,
-    timeout: 10_000,
-  });
+  const origin = options.trustedApiOrigin
+    ? new PlatformUrl(options.origin).origin
+    : normalizeRemoteMastodonOrigin(options.origin);
+  const requestOrigin = options.trustedApiOrigin
+    ? new PlatformUrl(options.trustedApiOrigin).origin
+    : origin;
+  const fetch = options.trustedApiOrigin
+    ? (options.fetch ?? platformFetch)
+    : createSafeRemoteMastodonFetch({
+        fetch: options.fetch,
+        responseMaxSize: JSON_LIMITS.accounts,
+        timeout: 10_000,
+      });
   let instanceDomainPromise: Promise<string> | undefined;
 
   async function request(
     pathOrUrl: string,
     init: FetchInit,
-    options: { readonly followGetRedirects?: boolean } = {},
+    requestOptions: { readonly followGetRedirects?: boolean } = {},
   ): Promise<FetchResponse> {
-    let url = new PlatformUrl(pathOrUrl, origin).href;
-    if (new PlatformUrl(url).origin !== origin) {
+    const requested = new PlatformUrl(pathOrUrl, origin);
+    if (requested.origin !== origin) {
       throw new RemoteMastodonError(
         REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
       );
     }
+    let url = new PlatformUrl(
+      new PlatformUrl(requested.href).href.slice(origin.length),
+      requestOrigin,
+    ).href;
 
     for (let redirectCount = 0; redirectCount <= 3; redirectCount += 1) {
       let response: FetchResponse;
       try {
-        response = await fetch(url, { ...init, redirect: "manual" });
+        response = await fetch(url, {
+          ...init,
+          ...(options.trustedApiOrigin && init.signal === undefined
+            ? { signal: PlatformAbortSignal.timeout(10_000) }
+            : {}),
+          redirect: "manual",
+        });
       } catch (error) {
         if (error instanceof RemoteMastodonError) {
           throw error;
@@ -240,7 +272,7 @@ export function createRemoteMastodonClient(
       }
       const location = response.headers.get("location");
       if (
-        options.followGetRedirects !== true ||
+        requestOptions.followGetRedirects !== true ||
         init.method !== "GET" ||
         location === null ||
         redirectCount === 3
@@ -250,7 +282,9 @@ export function createRemoteMastodonClient(
         );
       }
       try {
-        url = assertSameOriginRemoteRedirect(url, location, origin).href;
+        url = options.trustedApiOrigin
+          ? requireSameOriginRedirect(url, location, requestOrigin)
+          : assertSameOriginRemoteRedirect(url, location, origin).href;
       } catch {
         throw new RemoteMastodonError(
           REMOTE_MASTODON_ERROR_CODES.crossOriginRedirect,
@@ -545,19 +579,19 @@ export function createRemoteMastodonClient(
       );
     },
 
-    async readAuthoritativeStatus(accessToken, homeMastodonStatusId, binding) {
+    async readAuthoritativeStatus(accessToken, mastodonStatusId, binding) {
       const instanceDomain = await loadInstanceDomain();
       const { value } = await requestJson(
-        `/api/v1/statuses/${encodeURIComponent(homeMastodonStatusId)}`,
+        `/api/v1/statuses/${encodeURIComponent(mastodonStatusId)}`,
         authorizedGet(accessToken),
         JSON_LIMITS.identity,
       );
       return validateStatusBinding(value, origin, binding, instanceDomain);
     },
 
-    async listFavorites(accessToken, homeMastodonStatusId, cursor = null) {
+    async listFavorites(accessToken, mastodonStatusId, cursor = null) {
       return readAccountPage(
-        `/api/v1/statuses/${encodeURIComponent(homeMastodonStatusId)}/favourited_by`,
+        `/api/v1/statuses/${encodeURIComponent(mastodonStatusId)}/favourited_by`,
         accessToken,
         cursor,
       );
@@ -609,7 +643,10 @@ export function createRemoteMastodonClient(
     return normalizeMastodonAccountPage(
       {
         accounts: value.map(requireAccountDto),
-        nextCursor: parseNextCursor(response.headers.get("link"), origin),
+        nextCursor: parseNextCursor(
+          response.headers.get("link"),
+          requestOrigin,
+        ),
       },
       origin,
       instanceDomain,
@@ -662,7 +699,7 @@ function validateStatusBinding(
       status.mastodonStatusId !== binding.mastodonStatusId) ||
     (expectedActor !== null &&
       status.author.canonicalActorUri !== expectedActor) ||
-    status.author.mastodonAccountId !== binding.homeMastodonAccountId ||
+    status.author.mastodonAccountId !== binding.mastodonAccountId ||
     status.visibility !== binding.visibility
   ) {
     throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.statusMismatch);
@@ -705,6 +742,18 @@ function sameOriginUrl(value: string, origin: string): string {
     );
   }
   return url.href;
+}
+
+function requireSameOriginRedirect(
+  currentUrl: string,
+  location: string,
+  expectedOrigin: string,
+): string {
+  const redirected = new PlatformUrl(location, currentUrl);
+  if (redirected.origin !== expectedOrigin) {
+    throw new Error("Cross-origin redirect");
+  }
+  return redirected.href;
 }
 
 function requireObject(value: unknown): Readonly<Record<string, unknown>> {

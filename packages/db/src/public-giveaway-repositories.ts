@@ -28,8 +28,6 @@ export type WinnerResultRecord = typeof schema.winnerResults.$inferSelect;
 export type WinnerRecord = typeof schema.winners.$inferSelect;
 export type EventAuthorizationRecord =
   typeof schema.eventAuthorizations.$inferSelect;
-export type RemoteOauthRegistrationRecord =
-  typeof schema.remoteOauthRegistrations.$inferSelect;
 export type MastodonInstanceConnectionRecord =
   typeof schema.mastodonInstanceConnections.$inferSelect;
 export type AccountRepresentationRecord =
@@ -368,8 +366,6 @@ export class PublicGiveawayRepository {
         const [created] = await transaction
           .insert(schema.accounts)
           .values({
-            instanceOrigin: connection.instanceOrigin,
-            mastodonAccountId: input.mastodonAccountId,
             canonicalActorUri: input.canonicalActorUri ?? null,
             fallbackIdentityKey,
             acct: input.acct,
@@ -577,8 +573,6 @@ export class PublicGiveawayRepository {
         const [created] = await transaction
           .insert(schema.targetPosts)
           .values({
-            instanceOrigin: connection.instanceOrigin,
-            mastodonStatusId: input.mastodonStatusId,
             canonicalStatusUri: input.canonicalStatusUri ?? null,
             fallbackIdentityKey,
             url: input.url,
@@ -1048,6 +1042,33 @@ export class PublicGiveawayRepository {
     return row ?? null;
   }
 
+  async findAccountRepresentationForConnection(input: {
+    readonly accountId: string;
+    readonly instanceConnectionId: string;
+  }): Promise<AccountIdentity | null> {
+    const [row] = await this.database
+      .select({
+        account: schema.accounts,
+        representation: schema.accountRepresentations,
+      })
+      .from(schema.accountRepresentations)
+      .innerJoin(
+        schema.accounts,
+        eq(schema.accountRepresentations.accountId, schema.accounts.accountId),
+      )
+      .where(
+        and(
+          eq(schema.accountRepresentations.accountId, input.accountId),
+          eq(
+            schema.accountRepresentations.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
   async findTargetPostRepresentation(input: {
     readonly instanceConnectionId: string;
     readonly mastodonStatusId: string;
@@ -1081,71 +1102,34 @@ export class PublicGiveawayRepository {
     return row ?? null;
   }
 
-  async upsertAccount(
-    input: typeof schema.accounts.$inferInsert,
-  ): Promise<AccountRecord> {
-    if (input.canonicalActorUri) {
-      const [canonicalAccount] = await this.database
-        .select()
-        .from(schema.accounts)
-        .where(eq(schema.accounts.canonicalActorUri, input.canonicalActorUri))
-        .limit(1);
-      if (canonicalAccount) {
-        const [updated] = await this.database
-          .update(schema.accounts)
-          .set({
-            acct: input.acct,
-            homeInstanceOrigin: sql`COALESCE(${schema.accounts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
-            homeMastodonAccountId: sql`COALESCE(${schema.accounts.homeMastodonAccountId}, ${input.homeMastodonAccountId ?? null})`,
-            lastSeenAt: input.lastSeenAt ?? new Date(),
-            url: input.url,
-          })
-          .where(eq(schema.accounts.accountId, canonicalAccount.accountId))
-          .returning();
-        if (!updated) {
-          throw new Error("Canonical account update returned no row.");
-        }
-        return updated;
-      }
-    }
-    const [account] = await this.database
-      .insert(schema.accounts)
-      .values(input)
-      .onConflictDoUpdate({
-        target: [
-          schema.accounts.instanceOrigin,
-          schema.accounts.mastodonAccountId,
-        ],
-        set: {
-          acct: input.acct,
-          canonicalActorUri: sql`COALESCE(${schema.accounts.canonicalActorUri}, ${input.canonicalActorUri ?? null})`,
-          homeInstanceOrigin: sql`COALESCE(${schema.accounts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
-          homeMastodonAccountId: sql`COALESCE(${schema.accounts.homeMastodonAccountId}, ${input.homeMastodonAccountId ?? null})`,
-          lastSeenAt: input.lastSeenAt ?? new Date(),
-          url: input.url,
-        },
+  async findTargetPostRepresentationForConnection(input: {
+    readonly targetPostId: string;
+    readonly instanceConnectionId: string;
+  }): Promise<TargetPostIdentity | null> {
+    const [row] = await this.database
+      .select({
+        targetPost: schema.targetPosts,
+        representation: schema.targetPostRepresentations,
       })
-      .returning();
-
-    if (!account) {
-      throw new Error("Account upsert returned no row.");
-    }
-
-    if (
-      (input.canonicalActorUri !== undefined &&
-        input.canonicalActorUri !== null &&
-        account.canonicalActorUri !== input.canonicalActorUri) ||
-      (input.homeInstanceOrigin !== undefined &&
-        input.homeInstanceOrigin !== null &&
-        account.homeInstanceOrigin !== input.homeInstanceOrigin) ||
-      (input.homeMastodonAccountId !== undefined &&
-        input.homeMastodonAccountId !== null &&
-        account.homeMastodonAccountId !== input.homeMastodonAccountId)
-    ) {
-      throw new Error("Account canonical identity cannot be rebound.");
-    }
-
-    return account;
+      .from(schema.targetPostRepresentations)
+      .innerJoin(
+        schema.targetPosts,
+        eq(
+          schema.targetPostRepresentations.targetPostId,
+          schema.targetPosts.targetPostId,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.targetPostRepresentations.targetPostId, input.targetPostId),
+          eq(
+            schema.targetPostRepresentations.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
   }
 
   async findAccount(accountId: string): Promise<AccountRecord | null> {
@@ -1157,80 +1141,6 @@ export class PublicGiveawayRepository {
     return account ?? null;
   }
 
-  async upsertTargetPost(
-    input: typeof schema.targetPosts.$inferInsert,
-  ): Promise<TargetPostRecord> {
-    if (input.canonicalStatusUri) {
-      const [canonicalTarget] = await this.database
-        .select()
-        .from(schema.targetPosts)
-        .where(
-          eq(schema.targetPosts.canonicalStatusUri, input.canonicalStatusUri),
-        )
-        .limit(1);
-      if (canonicalTarget) {
-        if (canonicalTarget.authorAccountId !== input.authorAccountId) {
-          throw new Error("Target post canonical author cannot be rebound.");
-        }
-        const [updated] = await this.database
-          .update(schema.targetPosts)
-          .set({
-            homeInstanceOrigin: sql`COALESCE(${schema.targetPosts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
-            homeMastodonStatusId: sql`COALESCE(${schema.targetPosts.homeMastodonStatusId}, ${input.homeMastodonStatusId ?? null})`,
-            observedAt: input.observedAt ?? new Date(),
-          })
-          .where(
-            eq(schema.targetPosts.targetPostId, canonicalTarget.targetPostId),
-          )
-          .returning();
-        if (!updated) {
-          throw new Error("Canonical target update returned no row.");
-        }
-        return updated;
-      }
-    }
-    const [targetPost] = await this.database
-      .insert(schema.targetPosts)
-      .values(input)
-      .onConflictDoUpdate({
-        target: [
-          schema.targetPosts.instanceOrigin,
-          schema.targetPosts.mastodonStatusId,
-        ],
-        set: {
-          canonicalStatusUri: sql`COALESCE(${schema.targetPosts.canonicalStatusUri}, ${input.canonicalStatusUri ?? null})`,
-          contentSnapshot: input.contentSnapshot,
-          contentWarningSnapshot: input.contentWarningSnapshot,
-          homeInstanceOrigin: sql`COALESCE(${schema.targetPosts.homeInstanceOrigin}, ${input.homeInstanceOrigin ?? null})`,
-          homeMastodonStatusId: sql`COALESCE(${schema.targetPosts.homeMastodonStatusId}, ${input.homeMastodonStatusId ?? null})`,
-          publishedAt: input.publishedAt,
-          url: input.url,
-          visibility: input.visibility,
-        },
-      })
-      .returning();
-
-    if (!targetPost) {
-      throw new Error("Target post upsert returned no row.");
-    }
-
-    if (
-      (input.canonicalStatusUri !== undefined &&
-        input.canonicalStatusUri !== null &&
-        targetPost.canonicalStatusUri !== input.canonicalStatusUri) ||
-      (input.homeInstanceOrigin !== undefined &&
-        input.homeInstanceOrigin !== null &&
-        targetPost.homeInstanceOrigin !== input.homeInstanceOrigin) ||
-      (input.homeMastodonStatusId !== undefined &&
-        input.homeMastodonStatusId !== null &&
-        targetPost.homeMastodonStatusId !== input.homeMastodonStatusId)
-    ) {
-      throw new Error("Target post canonical identity cannot be rebound.");
-    }
-
-    return targetPost;
-  }
-
   async findTargetPost(targetPostId: string): Promise<TargetPostRecord | null> {
     const [targetPost] = await this.database
       .select()
@@ -1238,133 +1148,6 @@ export class PublicGiveawayRepository {
       .where(eq(schema.targetPosts.targetPostId, targetPostId))
       .limit(1);
     return targetPost ?? null;
-  }
-
-  async bindRemoteResolvedIdentity(input: {
-    accountId: string;
-    targetPostId: string;
-    homeInstanceOrigin: string;
-    homeMastodonAccountId: string;
-    homeMastodonStatusId: string;
-  }): Promise<boolean> {
-    return this.database.transaction(async (transaction) => {
-      const [account] = await transaction
-        .update(schema.accounts)
-        .set({
-          homeInstanceOrigin: input.homeInstanceOrigin,
-          homeMastodonAccountId: input.homeMastodonAccountId,
-        })
-        .where(
-          and(
-            eq(schema.accounts.accountId, input.accountId),
-            or(
-              isNull(schema.accounts.homeMastodonAccountId),
-              eq(
-                schema.accounts.homeMastodonAccountId,
-                input.homeMastodonAccountId,
-              ),
-            ),
-          ),
-        )
-        .returning({ accountId: schema.accounts.accountId });
-      const [target] = await transaction
-        .update(schema.targetPosts)
-        .set({
-          homeInstanceOrigin: input.homeInstanceOrigin,
-          homeMastodonStatusId: input.homeMastodonStatusId,
-        })
-        .where(
-          and(
-            eq(schema.targetPosts.targetPostId, input.targetPostId),
-            eq(schema.targetPosts.authorAccountId, input.accountId),
-            or(
-              isNull(schema.targetPosts.homeMastodonStatusId),
-              eq(
-                schema.targetPosts.homeMastodonStatusId,
-                input.homeMastodonStatusId,
-              ),
-            ),
-          ),
-        )
-        .returning({ targetPostId: schema.targetPosts.targetPostId });
-      if (!account || !target) {
-        throw new Error("Remote identity cannot be rebound.");
-      }
-      return true;
-    });
-  }
-
-  async createOrGetRemoteOauthRegistration(
-    input: typeof schema.remoteOauthRegistrations.$inferInsert,
-  ): Promise<RemoteOauthRegistrationRecord> {
-    const [created] = await this.database
-      .insert(schema.remoteOauthRegistrations)
-      .values(input)
-      .onConflictDoNothing({
-        target: schema.remoteOauthRegistrations.registrationKey,
-      })
-      .returning();
-    if (created) {
-      return created;
-    }
-    const [existing] = await this.database
-      .select()
-      .from(schema.remoteOauthRegistrations)
-      .where(
-        eq(
-          schema.remoteOauthRegistrations.registrationKey,
-          input.registrationKey,
-        ),
-      )
-      .limit(1);
-    if (!existing) {
-      throw new Error("Remote registration conflict returned no row.");
-    }
-    return existing;
-  }
-
-  async findRemoteOauthRegistration(
-    registrationId: string,
-  ): Promise<RemoteOauthRegistrationRecord | null> {
-    const [registration] = await this.database
-      .select()
-      .from(schema.remoteOauthRegistrations)
-      .where(eq(schema.remoteOauthRegistrations.registrationId, registrationId))
-      .limit(1);
-    return registration ?? null;
-  }
-
-  async findRemoteOauthRegistrationByKey(
-    registrationKey: string,
-  ): Promise<RemoteOauthRegistrationRecord | null> {
-    const [registration] = await this.database
-      .select()
-      .from(schema.remoteOauthRegistrations)
-      .where(
-        eq(schema.remoteOauthRegistrations.registrationKey, registrationKey),
-      )
-      .limit(1);
-    return registration ?? null;
-  }
-
-  async invalidateRemoteOauthRegistration(input: {
-    registrationId: string;
-    failureCode: string;
-    invalidatedAt: Date;
-  }): Promise<void> {
-    await this.database
-      .update(schema.remoteOauthRegistrations)
-      .set({
-        status: "invalid",
-        invalidatedAt: input.invalidatedAt,
-        lastFailureCode: input.failureCode,
-      })
-      .where(
-        eq(
-          schema.remoteOauthRegistrations.registrationId,
-          input.registrationId,
-        ),
-      );
   }
 
   async recordInboundNotification(
@@ -1584,10 +1367,8 @@ export class PublicGiveawayRepository {
     displayTimezone: string;
     winnerCount: number;
     eligibilityRule: "favorite_only";
-    scopeSet?: string[] | null;
-    encryptedCredential?: string | null;
-    instanceOrigin?: string | null;
-    oauthRegistrationId?: string | null;
+    scopeSet: string[];
+    encryptedCredential: string;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
@@ -1619,11 +1400,7 @@ export class PublicGiveawayRepository {
       if (link.expiresAt.getTime() <= input.now.getTime()) {
         throw new Error("CREATION_LINK_INVALID");
       }
-      if (
-        !input.encryptedCredential ||
-        !input.scopeSet ||
-        input.scopeSet.length === 0
-      ) {
+      if (!input.encryptedCredential || input.scopeSet.length === 0) {
         throw new Error("CREATION_AUTHORIZATION_REQUIRED");
       }
 
@@ -1696,34 +1473,7 @@ export class PublicGiveawayRepository {
             )
             .limit(1),
         ]);
-      const authorizationOrigin = connection.instanceOrigin;
-      if (
-        !organizerRepresentation ||
-        !targetRepresentation ||
-        (input.instanceOrigin && input.instanceOrigin !== authorizationOrigin)
-      ) {
-        throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
-      }
-      if (link.oauthRegistrationId) {
-        const [registration] = await transaction
-          .select()
-          .from(schema.remoteOauthRegistrations)
-          .where(
-            eq(
-              schema.remoteOauthRegistrations.registrationId,
-              link.oauthRegistrationId,
-            ),
-          )
-          .limit(1);
-        if (
-          input.oauthRegistrationId !== link.oauthRegistrationId ||
-          !registration ||
-          registration.status !== "active" ||
-          registration.instanceOrigin !== authorizationOrigin
-        ) {
-          throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
-        }
-      } else if (input.oauthRegistrationId) {
+      if (!organizerRepresentation || !targetRepresentation) {
         throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
       }
 
@@ -1749,8 +1499,6 @@ export class PublicGiveawayRepository {
         eventId: event.eventId,
         organizerAccountId: event.organizerAccountId,
         instanceConnectionId: connection.instanceConnectionId,
-        instanceOrigin: authorizationOrigin,
-        oauthRegistrationId: input.oauthRegistrationId ?? null,
         scopeSet: input.scopeSet,
         encryptedCredential: input.encryptedCredential,
       });
@@ -1768,8 +1516,8 @@ export class PublicGiveawayRepository {
       });
 
       if (
-        link.oauthRegistrationId &&
-        input.deadlineAt.getTime() - input.now.getTime() >= 24 * 60 * 60 * 1_000
+        input.deadlineAt.getTime() - input.now.getTime() >=
+        24 * 60 * 60 * 1_000
       ) {
         await transaction.insert(schema.durableTasks).values({
           taskType: "check_event_authorization",
@@ -1929,6 +1677,20 @@ export class PublicGiveawayRepository {
   ): Promise<AuthorizationRenewalLinkRecord> {
     return this.database.transaction(async (transaction) => {
       const { publicationTaskRunAt: _publicationTaskRunAt, ...values } = input;
+      const [authorization] = await transaction
+        .select()
+        .from(schema.eventAuthorizations)
+        .where(eq(schema.eventAuthorizations.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      if (
+        !authorization ||
+        authorization.organizerAccountId !== input.organizerAccountId ||
+        authorization.instanceConnectionId !== input.instanceConnectionId ||
+        authorization.credentialState !== "active"
+      ) {
+        throw new Error("AUTHORIZATION_RENEWAL_BINDING_INVALID");
+      }
       const [created] = await transaction
         .insert(schema.authorizationRenewalLinks)
         .values(values)
@@ -1947,6 +1709,12 @@ export class PublicGiveawayRepository {
         )[0];
       if (!link) {
         throw new Error("Renewal-link conflict returned no row.");
+      }
+      if (
+        link.organizerAccountId !== input.organizerAccountId ||
+        link.instanceConnectionId !== input.instanceConnectionId
+      ) {
+        throw new Error("AUTHORIZATION_RENEWAL_BINDING_INVALID");
       }
       if (created && input.publicationTaskRunAt) {
         await transaction.insert(schema.durableTasks).values({
@@ -1997,16 +1765,22 @@ export class PublicGiveawayRepository {
     const link =
       await this.findAuthorizationRenewalLinkByTokenDigest(tokenDigest);
     if (!link) return null;
-    const [event, authorization, organizer, registration] = await Promise.all([
+    const [event, authorization, organizer, connection] = await Promise.all([
       this.findEvent(link.eventId),
       this.findEventAuthorization(link.eventId),
       this.findAccount(link.organizerAccountId),
-      link.oauthRegistrationId
-        ? this.findRemoteOauthRegistration(link.oauthRegistrationId)
-        : Promise.resolve(null),
+      this.findMastodonInstanceConnection(link.instanceConnectionId),
     ]);
-    if (!event || !authorization || !organizer) return null;
-    return { link, event, authorization, organizer, registration };
+    if (
+      !event ||
+      !authorization ||
+      !organizer ||
+      !connection ||
+      authorization.instanceConnectionId !== link.instanceConnectionId
+    ) {
+      return null;
+    }
+    return { link, event, authorization, organizer, connection };
   }
 
   async markAuthorizationRenewalLinkDelivered(
@@ -2022,7 +1796,7 @@ export class PublicGiveawayRepository {
   async replaceEventAuthorizationFromRenewal(input: {
     tokenDigest: string;
     organizerAccountId: string;
-    oauthRegistrationId: string | null;
+    instanceConnectionId: string;
     encryptedCredential: string;
     scopeSet: string[];
     now: Date;
@@ -2041,7 +1815,7 @@ export class PublicGiveawayRepository {
         link.usedAt !== null ||
         link.expiresAt.getTime() <= input.now.getTime() ||
         link.organizerAccountId !== input.organizerAccountId ||
-        link.oauthRegistrationId !== input.oauthRegistrationId
+        link.instanceConnectionId !== input.instanceConnectionId
       ) {
         return false;
       }
@@ -2073,12 +1847,10 @@ export class PublicGiveawayRepository {
               schema.eventAuthorizations.organizerAccountId,
               input.organizerAccountId,
             ),
-            input.oauthRegistrationId === null
-              ? isNull(schema.eventAuthorizations.oauthRegistrationId)
-              : eq(
-                  schema.eventAuthorizations.oauthRegistrationId,
-                  input.oauthRegistrationId,
-                ),
+            eq(
+              schema.eventAuthorizations.instanceConnectionId,
+              input.instanceConnectionId,
+            ),
             eq(schema.eventAuthorizations.credentialState, "active"),
           ),
         )
@@ -2175,8 +1947,7 @@ export class PublicGiveawayRepository {
     snapshotId: string;
     expectedCursor: string;
     nextCursor: string;
-    blockedMastodonAccountIds: string[];
-    blockedCanonicalActorUris?: string[];
+    blockedAccountIds: string[];
     candidateAccountIds: string[];
     now: Date;
   }): Promise<{ applied: boolean; observationCount: number }> {
@@ -2201,29 +1972,14 @@ export class PublicGiveawayRepository {
         };
       }
 
-      const exclusions = new Map<
-        string,
-        { mastodonAccountId: string; canonicalActorUri: string | null }
-      >();
-      for (const mastodonAccountId of input.blockedMastodonAccountIds) {
-        exclusions.set(`local:${mastodonAccountId}`, {
-          mastodonAccountId,
-          canonicalActorUri: null,
-        });
-      }
-      for (const canonicalActorUri of input.blockedCanonicalActorUris ?? []) {
-        exclusions.set(`actor:${canonicalActorUri}`, {
-          mastodonAccountId: canonicalActorUri,
-          canonicalActorUri,
-        });
-      }
-      if (exclusions.size > 0) {
+      const blockedAccountIds = [...new Set(input.blockedAccountIds)];
+      if (blockedAccountIds.length > 0) {
         await transaction
           .insert(schema.candidateExclusions)
           .values(
-            [...exclusions.values()].map((exclusion) => ({
+            blockedAccountIds.map((accountId) => ({
               snapshotId: input.snapshotId,
-              ...exclusion,
+              accountId,
               observedAt: input.now,
             })),
           )
@@ -2287,14 +2043,48 @@ export class PublicGiveawayRepository {
       .select({
         accountId: schema.accounts.accountId,
         displayAcct: schema.accounts.acct,
-        instanceOrigin: schema.accounts.instanceOrigin,
-        mastodonAccountId: schema.accounts.mastodonAccountId,
         canonicalActorUri: schema.accounts.canonicalActorUri,
+        instanceOrigin: schema.mastodonInstanceConnections.instanceOrigin,
+        mastodonAccountId: schema.accountRepresentations.mastodonAccountId,
       })
       .from(schema.candidateObservations)
       .innerJoin(
         schema.accounts,
         eq(schema.candidateObservations.accountId, schema.accounts.accountId),
+      )
+      .innerJoin(
+        schema.candidateSnapshots,
+        eq(
+          schema.candidateObservations.snapshotId,
+          schema.candidateSnapshots.snapshotId,
+        ),
+      )
+      .innerJoin(
+        schema.eventAuthorizations,
+        eq(
+          schema.candidateSnapshots.eventId,
+          schema.eventAuthorizations.eventId,
+        ),
+      )
+      .innerJoin(
+        schema.accountRepresentations,
+        and(
+          eq(
+            schema.accountRepresentations.accountId,
+            schema.accounts.accountId,
+          ),
+          eq(
+            schema.accountRepresentations.instanceConnectionId,
+            schema.eventAuthorizations.instanceConnectionId,
+          ),
+        ),
+      )
+      .innerJoin(
+        schema.mastodonInstanceConnections,
+        eq(
+          schema.eventAuthorizations.instanceConnectionId,
+          schema.mastodonInstanceConnections.instanceConnectionId,
+        ),
       )
       .leftJoin(
         schema.candidateExclusions,
@@ -2303,22 +2093,7 @@ export class PublicGiveawayRepository {
             schema.candidateExclusions.snapshotId,
             schema.candidateObservations.snapshotId,
           ),
-          or(
-            and(
-              eq(
-                schema.candidateExclusions.canonicalActorUri,
-                schema.accounts.canonicalActorUri,
-              ),
-              sql`${schema.accounts.canonicalActorUri} IS NOT NULL`,
-            ),
-            and(
-              isNull(schema.candidateExclusions.canonicalActorUri),
-              eq(
-                schema.candidateExclusions.mastodonAccountId,
-                schema.accounts.mastodonAccountId,
-              ),
-            ),
-          ),
+          eq(schema.candidateExclusions.accountId, schema.accounts.accountId),
         ),
       )
       .where(
@@ -2328,14 +2103,14 @@ export class PublicGiveawayRepository {
         ),
       )
       .orderBy(
-        asc(schema.accounts.instanceOrigin),
-        asc(schema.accounts.mastodonAccountId),
+        asc(schema.mastodonInstanceConnections.instanceOrigin),
+        asc(schema.accountRepresentations.mastodonAccountId),
       );
     return rows.map((row) => ({
       accountId: row.accountId,
       canonicalMaterial:
         row.canonicalActorUri ??
-        `${row.instanceOrigin}\n${row.mastodonAccountId}`,
+        `mastodon-account:${row.instanceOrigin}:${row.mastodonAccountId}`,
       displayAcct: row.displayAcct,
     }));
   }

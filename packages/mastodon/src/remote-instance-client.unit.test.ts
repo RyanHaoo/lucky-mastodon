@@ -32,6 +32,21 @@ const actorUri = `${origin}/users/organizer`;
 const statusUri = `${origin}/users/organizer/statuses/1`;
 
 describe("remote Mastodon client", () => {
+  it("uses a hoster-controlled API transport for the configured connection", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ domain: "social.example" }));
+    const client = createRemoteMastodonClient({
+      origin: "https://social.example",
+      trustedApiOrigin: "http://mastodon.internal:4000",
+      fetch,
+    });
+
+    await expect(client.loadInstanceDomain()).resolves.toBe("social.example");
+    expect(fetch).toHaveBeenCalledWith(
+      "http://mastodon.internal:4000/api/v2/instance",
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
+    );
+  });
+
   it("validates same-origin OAuth metadata, S256, and required scopes", async () => {
     const fetch = vi.fn().mockResolvedValue(
       json({
@@ -163,7 +178,7 @@ describe("remote Mastodon client", () => {
       client.resolveAuthoritativeStatus("token-1", {
         canonicalStatusUri: statusUri,
         canonicalActorUri: actorUri,
-        homeMastodonAccountId: "account-1",
+        mastodonAccountId: "account-1",
         visibility: "public",
       }),
     ).resolves.toMatchObject({ mastodonStatusId: "status-1", uri: statusUri });
@@ -205,7 +220,7 @@ describe("remote Mastodon client", () => {
       client.resolveAuthoritativeStatus("token-1", {
         statusUrl,
         mastodonStatusId: "status-1",
-        homeMastodonAccountId: "account-1",
+        mastodonAccountId: "account-1",
         visibility: "public",
       }),
     ).resolves.toMatchObject({
@@ -219,6 +234,62 @@ describe("remote Mastodon client", () => {
       ),
     });
   });
+
+  it.each([
+    ["status URI", { uri: `${origin}/users/organizer/statuses/other` }],
+    ["status URL", { url: `${origin}/@organizer/other` }],
+    ["status ID", { id: "other-status" }],
+    ["actor URI", { account: { uri: `${origin}/users/other` } }],
+    ["account ID", { account: { id: "other-account" } }],
+    ["visibility", { visibility: "private" }],
+  ] as const)(
+    "fails closed on an authoritative %s mismatch",
+    async (_field, override) => {
+      const mismatch = override as {
+        account?: { id?: string; uri?: string };
+        id?: string;
+        uri?: string;
+        url?: string;
+        visibility?: string;
+      };
+      const account = {
+        id: "account-1",
+        uri: actorUri,
+        username: "organizer",
+        acct: "organizer",
+        url: `${origin}/@organizer`,
+        ...(mismatch.account ?? {}),
+      };
+      const statusUrl = `${origin}/@organizer/1`;
+      const status = {
+        id: "status-1",
+        uri: statusUri,
+        url: statusUrl,
+        created_at: "2026-07-21T00:00:00.000Z",
+        visibility: "public",
+        spoiler_text: "",
+        content: "giveaway",
+        ...mismatch,
+        account,
+      };
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(json({ domain: "identity.example" }))
+        .mockResolvedValueOnce(json(status));
+      const client = createRemoteMastodonClient({ origin, fetch });
+
+      await expect(
+        client.readAuthoritativeStatus("token-1", "status-1", {
+          canonicalStatusUri: statusUri,
+          statusUrl,
+          mastodonStatusId: "status-1",
+          canonicalActorUri: actorUri,
+          mastodonAccountId: "account-1",
+          visibility: "public",
+        }),
+      ).rejects.toBeInstanceOf(RemoteMastodonError);
+    },
+  );
 
   it("accepts only a same-origin max_id pagination cursor", async () => {
     const fetch = vi

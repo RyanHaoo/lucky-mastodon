@@ -7,6 +7,8 @@ import {
 } from "./create-flow";
 
 const NOW = new Date("2026-07-18T02:00:00.000Z");
+const acceptPendingGrant = async () => undefined;
+const discardPendingGrant = async () => undefined;
 
 describe("unsupported confirmation options", () => {
   it.each(["llmPrompt", "boostEligibility", "editEvent", "cancelEvent"])(
@@ -29,6 +31,8 @@ describe("unsupported confirmation options", () => {
             pendingGrants: createMemoryPendingGrantStore(),
             credentialEncryptionKey:
               "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            revalidatePendingGrant: acceptPendingGrant,
+            discardPendingGrant,
           },
         ),
       ).resolves.toMatchObject({
@@ -56,6 +60,8 @@ describe("unsupported confirmation options", () => {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
       },
     );
 
@@ -88,17 +94,25 @@ function createRepository(): CreationFlowRepository {
       creationLinkId: "creation-link",
       targetPostId: "target-post",
       organizerAccountId: "organizer-account",
+      instanceConnectionId: "connection-1",
       expiresAt: new Date("2026-07-18T03:00:00.000Z"),
       usedAt: null,
       aiAssistanceAttemptCount: 0,
     }),
     findTargetPost: vi.fn(),
     findAccount: vi.fn(),
+    findAccountRepresentation: vi.fn(),
+    findAccountRepresentationForConnection: vi.fn(),
+    findTargetPostRepresentation: vi.fn(),
+    findTargetPostRepresentationForConnection: vi.fn(),
     findWebSession: vi.fn().mockResolvedValue({
       organizerAccountId: "organizer-account",
     }),
     createWebSession: vi.fn(),
+    bindResolvedInstanceRepresentations: vi.fn(),
     createEventWithAuthorization: vi.fn(),
     reserveAiAssistanceAttempt: vi.fn(),
+    findAuthorizationRenewalContextByTokenDigest: vi.fn(),
+    replaceEventAuthorizationFromRenewal: vi.fn(),
   };
 }

@@ -122,6 +122,24 @@ export interface CandidateInput {
   readonly canonicalMaterial: string;
 }
 
+export interface MastodonAccountDrawIdentity {
+  readonly canonicalActorUri?: string | null;
+  readonly instanceOrigin: string;
+  readonly mastodonAccountId: string;
+}
+
+export function createMastodonAccountDrawMaterial(
+  identity: MastodonAccountDrawIdentity,
+): string {
+  if (identity.canonicalActorUri) {
+    return identity.canonicalActorUri;
+  }
+  if (!identity.instanceOrigin || !identity.mastodonAccountId) {
+    throw new TypeError("Fallback Mastodon account identity must be complete");
+  }
+  return `mastodon-account:${identity.instanceOrigin}:${identity.mastodonAccountId}`;
+}
+
 export interface CanonicalCandidate extends CandidateInput {
   readonly canonicalPosition: number;
 }

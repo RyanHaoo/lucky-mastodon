@@ -2,13 +2,7 @@ export interface EventAuthorizationCleanupRepository {
   findEventAuthorization(eventId: string): Promise<{
     encryptedCredential: string | null;
     credentialState: string;
-    instanceOrigin: string | null;
-    oauthRegistrationId: string | null;
-  } | null>;
-  findRemoteOauthRegistration(registrationId: string): Promise<{
-    instanceOrigin: string;
-    clientId: string;
-    encryptedClientSecret: string;
+    instanceConnectionId: string;
   } | null>;
   deleteEventAuthorizationCredential(input: {
     eventId: string;
@@ -20,11 +14,9 @@ export interface EventAuthorizationCleanupRepository {
 export function createCleanupEventAuthorizationHandler(dependencies: {
   repository: EventAuthorizationCleanupRepository;
   decryptCredential: (encryptedCredential: string) => string;
-  revokeRemoteToken: (input: {
-    instanceOrigin: string;
+  revokeToken: (input: {
+    instanceConnectionId: string;
     accessToken: string;
-    clientId: string;
-    clientSecret: string;
   }) => Promise<void>;
   clock?: () => Date;
 }) {
@@ -42,33 +34,16 @@ export function createCleanupEventAuthorizationHandler(dependencies: {
     }
 
     const attemptedAt = dependencies.clock?.() ?? new Date();
-    let outcomeCode = "authorization_deleted";
+    let outcomeCode = "instance_revoked";
     try {
-      if (authorization.oauthRegistrationId && authorization.instanceOrigin) {
-        const registration =
-          await dependencies.repository.findRemoteOauthRegistration(
-            authorization.oauthRegistrationId,
-          );
-        if (
-          !registration ||
-          registration.instanceOrigin !== authorization.instanceOrigin
-        ) {
-          throw new Error("Remote authorization registration is unavailable.");
-        }
-        await dependencies.revokeRemoteToken({
-          instanceOrigin: authorization.instanceOrigin,
-          accessToken: dependencies.decryptCredential(
-            authorization.encryptedCredential,
-          ),
-          clientId: registration.clientId,
-          clientSecret: dependencies.decryptCredential(
-            registration.encryptedClientSecret,
-          ),
-        });
-        outcomeCode = "remote_revoked";
-      }
+      await dependencies.revokeToken({
+        instanceConnectionId: authorization.instanceConnectionId,
+        accessToken: dependencies.decryptCredential(
+          authorization.encryptedCredential,
+        ),
+      });
     } catch {
-      outcomeCode = "remote_revocation_unconfirmed";
+      outcomeCode = "instance_revocation_unconfirmed";
     } finally {
       await dependencies.repository.deleteEventAuthorizationCredential({
         eventId,
@@ -89,18 +64,24 @@ interface AuthorizationHealthRepository {
   findEventAuthorization(eventId: string): Promise<{
     encryptedCredential: string | null;
     credentialState: string;
-    instanceOrigin: string | null;
-    oauthRegistrationId: string | null;
+    instanceConnectionId: string;
   } | null>;
   findAccount(accountId: string): Promise<{
     canonicalActorUri: string | null;
-    homeMastodonAccountId: string | null;
+  } | null>;
+  findAccountRepresentationForConnection(input: {
+    accountId: string;
+    instanceConnectionId: string;
+  }): Promise<{ representation: { mastodonAccountId: string } } | null>;
+  findMastodonInstanceConnection(instanceConnectionId: string): Promise<{
+    instanceOrigin: string;
+    status: string;
   } | null>;
   findAuthorizationRenewalLinkByEventId(eventId: string): Promise<unknown>;
   createOrGetAuthorizationRenewalLink(input: {
     eventId: string;
     organizerAccountId: string;
-    oauthRegistrationId: string | null;
+    instanceConnectionId: string;
     tokenDigest: string;
     encryptedToken: string;
     expiresAt: Date;
@@ -117,11 +98,10 @@ export function createCheckEventAuthorizationHandler(dependencies: {
     expiresAt: Date;
   };
   checkAuthorization: (input: {
-    instanceOrigin: string;
-    oauthRegistrationId: string;
+    instanceConnectionId: string;
     accessToken: string;
-    canonicalActorUri: string;
-    homeMastodonAccountId: string;
+    canonicalActorUri: string | null;
+    mastodonAccountId: string;
   }) => Promise<"valid" | "invalid">;
   blockedMastodonOrigins?: ReadonlySet<string>;
   clock?: () => Date;
@@ -141,28 +121,32 @@ export function createCheckEventAuthorizationHandler(dependencies: {
       !authorization ||
       authorization.credentialState !== "active" ||
       !authorization.encryptedCredential ||
-      !authorization.instanceOrigin ||
-      !authorization.oauthRegistrationId ||
       existingRenewal
     ) {
       return;
     }
-    const organizer = await dependencies.repository.findAccount(
-      event.organizerAccountId,
-    );
-    if (!organizer?.canonicalActorUri || !organizer.homeMastodonAccountId) {
+    const [organizer, representation, connection] = await Promise.all([
+      dependencies.repository.findAccount(event.organizerAccountId),
+      dependencies.repository.findAccountRepresentationForConnection({
+        accountId: event.organizerAccountId,
+        instanceConnectionId: authorization.instanceConnectionId,
+      }),
+      dependencies.repository.findMastodonInstanceConnection(
+        authorization.instanceConnectionId,
+      ),
+    ]);
+    if (!organizer || !representation || connection?.status !== "active") {
       return;
     }
     let health: "valid" | "invalid";
     try {
       health = await dependencies.checkAuthorization({
-        instanceOrigin: authorization.instanceOrigin,
-        oauthRegistrationId: authorization.oauthRegistrationId,
+        instanceConnectionId: authorization.instanceConnectionId,
         accessToken: dependencies.decryptCredential(
           authorization.encryptedCredential,
         ),
         canonicalActorUri: organizer.canonicalActorUri,
-        homeMastodonAccountId: organizer.homeMastodonAccountId,
+        mastodonAccountId: representation.representation.mastodonAccountId,
       });
     } catch {
       const retryCutoff = new Date(event.deadlineAt.getTime() - 1_000);
@@ -178,7 +162,7 @@ export function createCheckEventAuthorizationHandler(dependencies: {
     }
     if (
       health === "valid" ||
-      dependencies.blockedMastodonOrigins?.has(authorization.instanceOrigin)
+      dependencies.blockedMastodonOrigins?.has(connection.instanceOrigin)
     ) {
       return;
     }
@@ -186,7 +170,7 @@ export function createCheckEventAuthorizationHandler(dependencies: {
     await dependencies.repository.createOrGetAuthorizationRenewalLink({
       eventId,
       organizerAccountId: event.organizerAccountId,
-      oauthRegistrationId: authorization.oauthRegistrationId,
+      instanceConnectionId: authorization.instanceConnectionId,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
       expiresAt:

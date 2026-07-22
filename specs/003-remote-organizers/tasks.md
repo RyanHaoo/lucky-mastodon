@@ -101,18 +101,18 @@ contract cases.
 
 #### Tests first
 
-- [ ] T037 [P] [US2] Add failing parameterized freeze tests for organizer/target verification, favorites, blocks, fallback identities, candidate limits, and immutable snapshots in `apps/worker/src/tasks/public-giveaway-result.unit.test.ts`
-- [ ] T038 [P] [US2] Add failing authorization-cleanup tests for configured and dynamic providers, idempotent revoke, unconfirmed revoke, and mandatory ciphertext deletion in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
-- [ ] T039 [P] [US2] Add failing PostgreSQL tests for account-based exclusions, representation deduplication, canonical-or-fallback draw material, and transactional cleanup in `packages/db/test/public-giveaway-result.integration.test.ts`
-- [ ] T040 [P] [US2] Add failing domain tests for stable fallback draw material and unchanged reproducibility semantics in `packages/domain/src/public-giveaway-result.unit.test.ts`
+- [X] T037 [P] [US2] Add failing parameterized freeze tests for organizer/target verification, favorites, blocks, fallback identities, candidate limits, and immutable snapshots in `apps/worker/src/tasks/public-giveaway-result.unit.test.ts`
+- [X] T038 [P] [US2] Add failing authorization-cleanup tests for configured and dynamic providers, idempotent revoke, unconfirmed revoke, and mandatory ciphertext deletion in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
+- [X] T039 [P] [US2] Add failing PostgreSQL tests for account-based exclusions, representation deduplication, canonical-or-fallback draw material, and transactional cleanup in `packages/db/test/public-giveaway-result.integration.test.ts`
+- [X] T040 [P] [US2] Add failing domain tests for stable fallback draw material and unchanged reproducibility semantics in `packages/domain/src/public-giveaway-result.unit.test.ts`
 
 #### Implementation
 
-- [ ] T041 [US2] Resolve organizer, target, favorites, and blocks exclusively through the event connection in `apps/worker/src/tasks/public-giveaway-result.ts`
-- [ ] T042 [US2] Upsert candidate accounts and representations, exclude by internal account ID, and freeze canonical-or-fallback material in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T043 [US2] Preserve public reproducibility while exposing only global account identity in `packages/db/src/public-giveaway-read-model.ts` and `packages/domain/src/public-giveaway-core.ts`
-- [ ] T044 [US2] Revoke every event token through the connection resolver and delete ciphertext in a finally-style transaction in `apps/worker/src/tasks/public-giveaway-authorization.ts`
-- [ ] T045 [US2] Wire connection-bound freeze and cleanup handlers while retaining Bot-only Masto.js publication in `apps/worker/src/index.ts`
+- [X] T041 [US2] Resolve organizer, target, favorites, and blocks exclusively through the event connection in `apps/worker/src/tasks/public-giveaway-result.ts`
+- [X] T042 [US2] Upsert candidate accounts and representations, exclude by internal account ID, and freeze canonical-or-fallback material in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T043 [US2] Preserve public reproducibility while exposing only global account identity in `packages/db/src/public-giveaway-read-model.ts` and `packages/domain/src/public-giveaway-core.ts`
+- [X] T044 [US2] Revoke every event token through the connection resolver and delete ciphertext in a finally-style transaction in `apps/worker/src/tasks/public-giveaway-authorization.ts`
+- [X] T045 [US2] Wire connection-bound freeze and cleanup handlers while retaining Bot-only Masto.js publication in `apps/worker/src/index.ts`
 
 ### User Story 3 — Validate and Renew Authorization (P3)
 
@@ -122,25 +122,25 @@ wrong account and replay never replace the credential.
 
 #### Tests first
 
-- [ ] T046 [P] [US3] Add failing health tests for valid, invalid, transient, blocked-after-confirmation, and exact T-24 behavior through one provider contract in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
-- [ ] T047 [P] [US3] Add failing renewal tests for connection/organizer binding, canonical fallback, wrong account, expiry, replay, and atomic replacement in `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts`
-- [ ] T048 [P] [US3] Add failing route tests for renewal purpose isolation and connection-bound callback state in `apps/web/app/api/auth/mastodon/renew/route.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
-- [ ] T049 [P] [US3] Add failing PostgreSQL tests for universal T-24 scheduling, idempotent renewal-link creation, replacement races, and credential preservation on refusal in `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T046 [P] [US3] Add failing health tests for valid, invalid, transient, blocked-after-confirmation, and exact T-24 behavior through one provider contract in `apps/worker/src/tasks/public-giveaway-authorization.unit.test.ts`
+- [X] T047 [P] [US3] Add failing renewal tests for connection/organizer binding, canonical fallback, wrong account, expiry, replay, and atomic replacement in `apps/web/app/[locale]/renew/[token]/renewal-flow.unit.test.ts`
+- [X] T048 [P] [US3] Add failing route tests for renewal purpose isolation and connection-bound callback state in `apps/web/app/api/auth/mastodon/renew/route.unit.test.ts` and `apps/web/app/api/auth/mastodon/callback/route.unit.test.ts`
+- [X] T049 [P] [US3] Add failing PostgreSQL tests for universal T-24 scheduling, idempotent renewal-link creation, replacement races, and credential preservation on refusal in `packages/db/test/public-giveaway-core.integration.test.ts`
 
 #### Implementation
 
-- [ ] T050 [US3] Require non-null connection bindings and schedule health for every qualifying event in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T051 [US3] Validate every event authorization through the connection provider and create at most one renewal warning in `apps/worker/src/tasks/public-giveaway-authorization.ts`
-- [ ] T052 [US3] Remove configured/dynamic mode branches from renewal entry, start, callback, and credential replacement in `apps/web/app/[locale]/renew/[token]/renewal-flow.ts`
-- [ ] T053 [US3] Resolve renewal clients by connection ID and apply setup block policy without interrupting existing-token freeze in `apps/web/lib/public-giveaway-runtime.ts`
-- [ ] T054 [US3] Generalize renewal and freeze-failure copy without exposing connection details in `packages/i18n/messages/zh-CN/web.json` and `packages/i18n/messages/zh-CN/worker.json`
+- [X] T050 [US3] Require non-null connection bindings and schedule health for every qualifying event in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T051 [US3] Validate every event authorization through the connection provider and create at most one renewal warning in `apps/worker/src/tasks/public-giveaway-authorization.ts`
+- [X] T052 [US3] Remove configured/dynamic mode branches from renewal entry, start, callback, and credential replacement in `apps/web/app/[locale]/renew/[token]/renewal-flow.ts`
+- [X] T053 [US3] Resolve renewal clients by connection ID and apply setup block policy without interrupting existing-token freeze in `apps/web/lib/public-giveaway-runtime.ts`
+- [X] T054 [US3] Generalize renewal and freeze-failure copy without exposing connection details in `packages/i18n/messages/zh-CN/web.json` and `packages/i18n/messages/zh-CN/worker.json`
 
 ### Baseline and Gate
 
-- [ ] T055 Add a migration snapshot test for the final unified schema before replacing history in `packages/db/src/index.unit.test.ts`
-- [ ] T056 Replace `packages/db/drizzle/0000_public_giveaway_core.sql` through `packages/db/drizzle/0003_remote_organizers.sql` and `packages/db/drizzle/meta/` with one generated fresh baseline; add no conversion or backfill
-- [ ] T057 Remove transitional nullable registration fields, legacy repository projections, and obsolete local/remote symbols from `packages/db/src/schema.ts`, `packages/db/src/public-giveaway-repositories.ts`, `apps/web/app/[locale]/create/[token]/create-flow.ts`, and `apps/worker/src/tasks/public-giveaway-result.ts`
-- [ ] T058 Run `npm test`, `npm run test:integration`, `npm run precommit`, and `npm run db:migrations:check`; inspect the baseline for complete constraints and no secrets
+- [X] T055 Add a migration snapshot test for the final unified schema before replacing history in `packages/db/src/index.unit.test.ts`
+- [X] T056 Replace `packages/db/drizzle/0000_public_giveaway_core.sql` through `packages/db/drizzle/0003_remote_organizers.sql` and `packages/db/drizzle/meta/` with one generated fresh baseline; add no conversion or backfill
+- [X] T057 Remove transitional nullable registration fields, legacy repository projections, and obsolete local/remote symbols from `packages/db/src/schema.ts`, `packages/db/src/public-giveaway-repositories.ts`, `apps/web/app/[locale]/create/[token]/create-flow.ts`, and `apps/worker/src/tasks/public-giveaway-result.ts`
+- [X] T058 Run `npm test`, `npm run test:integration`, `npm run precommit`, and `npm run db:migrations:check`; inspect the baseline for complete constraints and no secrets
 
 **Commit checkpoint**: `refactor(lifecycle): unify authorization renewal and giveaway execution`
 

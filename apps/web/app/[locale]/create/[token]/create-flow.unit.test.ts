@@ -17,6 +17,9 @@ const NOW = new Date("2026-07-18T02:00:00.000Z");
 const TOKEN = "creation-token";
 const SESSION_REFERENCE = "session-reference";
 
+const acceptPendingGrant = async () => undefined;
+const discardPendingGrant = async () => undefined;
+
 function createRepository(): CreationFlowRepository {
   return {
     findValidCreationLink: vi.fn().mockResolvedValue({
@@ -39,12 +42,8 @@ function createRepository(): CreationFlowRepository {
     }),
     findTargetPost: vi.fn().mockResolvedValue({
       targetPostId: "post-1",
-      instanceOrigin: "https://social.example",
-      mastodonStatusId: "status-1",
       canonicalStatusUri:
         "https://social.example/users/organizer/statuses/status-1",
-      homeInstanceOrigin: "https://social.example",
-      homeMastodonStatusId: "status-1",
       url: "https://social.example/@organizer/1",
       authorAccountId: "account-1",
       contentSnapshot: "Giveaway post",
@@ -54,11 +53,7 @@ function createRepository(): CreationFlowRepository {
     }),
     findAccount: vi.fn().mockResolvedValue({
       accountId: "account-1",
-      instanceOrigin: "https://social.example",
-      mastodonAccountId: "mastodon-account-1",
       canonicalActorUri: "https://social.example/users/organizer",
-      homeInstanceOrigin: "https://social.example",
-      homeMastodonAccountId: "mastodon-account-1",
       acct: "organizer",
     }),
     findAccountRepresentation: vi
@@ -75,6 +70,14 @@ function createRepository(): CreationFlowRepository {
       targetPost: { targetPostId: "post-1" },
       representation: { mastodonStatusId: "status-1" },
     }),
+    findAccountRepresentationForConnection: vi.fn().mockResolvedValue({
+      account: { accountId: "account-1" },
+      representation: { mastodonAccountId: "mastodon-account-1" },
+    }),
+    findTargetPostRepresentationForConnection: vi.fn().mockResolvedValue({
+      targetPost: { targetPostId: "post-1" },
+      representation: { mastodonStatusId: "status-1" },
+    }),
     findWebSession: vi.fn().mockResolvedValue(null),
     createWebSession: vi.fn().mockResolvedValue({ sessionId: "session-1" }),
     bindResolvedInstanceRepresentations: vi
@@ -88,12 +91,20 @@ function createRepository(): CreationFlowRepository {
       },
     }),
     reserveAiAssistanceAttempt: vi.fn(),
+    findAuthorizationRenewalContextByTokenDigest: vi.fn(),
+    replaceEventAuthorizationFromRenewal: vi.fn(),
   };
 }
 
 function createOAuthClient(): MastodonOAuthClient {
   return {
     origin: "https://social.example",
+    requiredScopes: [
+      "read:accounts",
+      "read:statuses",
+      "read:favourites",
+      "read:blocks",
+    ],
     resolveStatus: vi.fn().mockResolvedValue({
       sourceMastodonStatusId: "status-1",
       sourceMastodonAccountId: "mastodon-account-1",
@@ -113,6 +124,7 @@ function createOAuthClient(): MastodonOAuthClient {
     verifyCredentials: vi.fn().mockResolvedValue({
       id: "mastodon-account-1",
     }),
+    revoke: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -165,7 +177,7 @@ describe("configured-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient,
+        resolveInstanceOAuthClient: async () => oauthClient,
         attempts,
       },
     );
@@ -190,7 +202,7 @@ describe("configured-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient,
+        resolveInstanceOAuthClient: async () => oauthClient,
         attempts,
       },
     );
@@ -244,7 +256,7 @@ describe("configured-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient,
+        resolveInstanceOAuthClient: async () => oauthClient,
         attempts,
       },
     );
@@ -280,7 +292,7 @@ describe("configured-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient,
+        resolveInstanceOAuthClient: async () => oauthClient,
         attempts,
       },
     );
@@ -311,7 +323,7 @@ describe("configured-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient,
+        resolveInstanceOAuthClient: async () => oauthClient,
         attempts,
       },
     );
@@ -344,7 +356,11 @@ describe("configured-origin OAuth", () => {
     const attempts = createMemoryOAuthAttemptStore();
     const started = await startMastodonOAuth(
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
-      { repository, oauthClient, attempts },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
     );
     if (!started.ok) throw new Error("Expected OAuth start to succeed");
     const callback = {
@@ -376,7 +392,11 @@ describe("configured-origin OAuth", () => {
     const attempts = createMemoryOAuthAttemptStore();
     const expired = await startMastodonOAuth(
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
-      { repository, oauthClient, attempts },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
     );
     if (!expired.ok) throw new Error("Expected OAuth start to succeed");
     await expect(
@@ -398,7 +418,11 @@ describe("configured-origin OAuth", () => {
 
     const swapped = await startMastodonOAuth(
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
-      { repository, oauthClient, attempts },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
     );
     if (!swapped.ok) throw new Error("Expected OAuth start to succeed");
     vi.mocked(repository.findValidCreationLink).mockResolvedValue({
@@ -438,7 +462,11 @@ describe("configured-origin OAuth", () => {
     const attempts = createMemoryOAuthAttemptStore();
     const limited = await startMastodonOAuth(
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
-      { repository, oauthClient, attempts },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
     );
     if (!limited.ok) throw new Error("Expected OAuth start to succeed");
     await expect(
@@ -466,7 +494,11 @@ describe("configured-origin OAuth", () => {
     );
     const unresolved = await startMastodonOAuth(
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
-      { repository, oauthClient, attempts },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
     );
     if (!unresolved.ok) throw new Error("Expected OAuth start to succeed");
     await expect(
@@ -496,7 +528,6 @@ describe("other-origin OAuth", () => {
       targetPostId: "post-remote",
       organizerAccountId: "account-remote",
       instanceConnectionId: "connection-remote",
-      oauthRegistrationId: "registration-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
       aiAssistanceAttemptCount: 0,
@@ -506,18 +537,13 @@ describe("other-origin OAuth", () => {
       targetPostId: "post-remote",
       organizerAccountId: "account-remote",
       instanceConnectionId: "connection-remote",
-      oauthRegistrationId: "registration-1",
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
       usedAt: null,
       aiAssistanceAttemptCount: 0,
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "post-remote",
-      instanceOrigin: "https://bot.example",
-      mastodonStatusId: "bot-local-status-1",
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
-      homeInstanceOrigin: "https://remote.example",
-      homeMastodonStatusId: null,
       url: "https://remote.example/@organizer/1",
       authorAccountId: "account-remote",
       contentSnapshot: "Giveaway",
@@ -527,11 +553,7 @@ describe("other-origin OAuth", () => {
     });
     vi.mocked(repository.findAccount).mockResolvedValue({
       accountId: "account-remote",
-      instanceOrigin: "https://remote.example",
-      mastodonAccountId: "bot-local-account-1",
       canonicalActorUri: "https://remote.example/users/organizer",
-      homeInstanceOrigin: "https://remote.example",
-      homeMastodonAccountId: null,
       acct: "organizer@remote.example",
     });
     const remoteClient: MastodonOAuthClient = {
@@ -574,7 +596,6 @@ describe("other-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient: createOAuthClient(),
         resolveInstanceOAuthClient,
         attempts,
       },
@@ -635,7 +656,6 @@ describe("other-origin OAuth", () => {
     expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toMatchObject({
       credential: "remote-token",
       origin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
       canonicalActorUri: "https://remote.example/users/organizer",
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
       sourceMastodonAccountId: "home-account-1",
@@ -656,7 +676,7 @@ describe("other-origin OAuth", () => {
       { creationToken: TOKEN, locale: "zh-CN", now: NOW },
       {
         repository,
-        oauthClient,
+        resolveInstanceOAuthClient: async () => oauthClient,
         attempts,
       },
     );
@@ -712,8 +732,6 @@ describe("AI assistance action", () => {
       const repository = authorizedAssistanceRepository();
       vi.mocked(repository.findTargetPost).mockResolvedValue({
         targetPostId: "post-1",
-        instanceOrigin: "https://social.example",
-        mastodonStatusId: "status-1",
         url: "https://social.example/@organizer/1",
         authorAccountId: "account-1",
         contentSnapshot: "<p>抽 <strong>奖</strong>  正文</p>",
@@ -978,6 +996,8 @@ describe("confirmation action", () => {
       statusUrl: "https://social.example/@organizer/1",
       sourceMastodonAccountId: "mastodon-account-1",
       sourceMastodonStatusId: "status-1",
+      canonicalActorUri: null,
+      canonicalStatusUri: null,
       credential: "organizer-access-token",
       scopes: [
         "read:accounts",
@@ -999,6 +1019,8 @@ describe("confirmation action", () => {
         repository,
         pendingGrants,
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
         createPublicId: () => "public-1",
         createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
       },
@@ -1038,7 +1060,6 @@ describe("confirmation action", () => {
       credential: "remote-access-token",
       scopes: ["read:accounts", "read:statuses"],
       origin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
       canonicalActorUri: "https://remote.example/users/organizer",
       canonicalStatusUri:
         "https://remote.example/users/organizer/statuses/status-1",
@@ -1117,6 +1138,8 @@ describe("confirmation action", () => {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
         createPublicId: () => "retry-public-id",
         createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
       },
@@ -1130,8 +1153,8 @@ describe("confirmation action", () => {
     });
     expect(repository.createEventWithAuthorization).toHaveBeenCalledWith(
       expect.objectContaining({
-        encryptedCredential: null,
-        scopeSet: null,
+        encryptedCredential: "",
+        scopeSet: [],
       }),
     );
   });
@@ -1170,6 +1193,8 @@ describe("confirmation action", () => {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
         createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
       },
     );
@@ -1181,8 +1206,8 @@ describe("confirmation action", () => {
     });
     expect(repository.createEventWithAuthorization).toHaveBeenCalledWith(
       expect.objectContaining({
-        encryptedCredential: null,
-        scopeSet: null,
+        encryptedCredential: "",
+        scopeSet: [],
       }),
     );
   });
@@ -1216,6 +1241,8 @@ describe("confirmation action", () => {
         repository,
         pendingGrants: createMemoryPendingGrantStore(),
         credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
         createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
       },
     );
@@ -1252,6 +1279,8 @@ async function confirm(formData: FormData) {
     statusUrl: "https://social.example/@organizer/1",
     sourceMastodonAccountId: "mastodon-account-1",
     sourceMastodonStatusId: "status-1",
+    canonicalActorUri: null,
+    canonicalStatusUri: null,
     credential: "organizer-access-token",
     scopes: [
       "read:accounts",
@@ -1273,6 +1302,8 @@ async function confirm(formData: FormData) {
       repository,
       pendingGrants,
       credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      revalidatePendingGrant: acceptPendingGrant,
+      discardPendingGrant,
       createPublicId: () => "public-1",
       createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
     },
@@ -1305,6 +1336,8 @@ function authorizedPendingGrants() {
     statusUrl: "https://social.example/@organizer/1",
     sourceMastodonAccountId: "mastodon-account-1",
     sourceMastodonStatusId: "status-1",
+    canonicalActorUri: null,
+    canonicalStatusUri: null,
     credential: "organizer-access-token",
     scopes: [
       "read:accounts",

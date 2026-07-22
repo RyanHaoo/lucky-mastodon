@@ -53,7 +53,6 @@ interface AccountIdentityResult {
 
 interface TargetPostReference {
   readonly targetPostId: string;
-  readonly mastodonStatusId?: string;
   readonly visibility?: MastodonStatusVisibility;
 }
 
@@ -117,7 +116,6 @@ export interface PublicGiveawayCreationRepository {
     targetPostId: string;
     organizerAccountId: string;
     instanceConnectionId: string;
-    oauthRegistrationId?: string | null;
     tokenDigest: string;
     encryptedToken: string;
     expiresAt: Date;
@@ -126,6 +124,12 @@ export interface PublicGiveawayCreationRepository {
     creationLinkId: string,
   ): Promise<CreationLinkReference | null>;
   findTargetPost(targetPostId: string): Promise<TargetPostReference | null>;
+  findTargetPostRepresentationForConnection(input: {
+    targetPostId: string;
+    instanceConnectionId: string;
+  }): Promise<{
+    representation: { mastodonStatusId: string };
+  } | null>;
   findAccount(accountId: string): Promise<AccountReference | null>;
   findEvent(eventId: string): Promise<EventReference | null>;
   createPublication(input: {
@@ -201,7 +205,6 @@ interface ProcessMentionNotificationDependencies {
   readonly createCreationSecret: (createdAt: Date) => CreationSecret;
   readonly prepareSourceConnection: (input: { origin: string }) => Promise<{
     readonly instanceConnectionId: string;
-    readonly legacyOauthRegistrationId?: string | null;
   }>;
   readonly clock?: () => Date;
 }
@@ -295,7 +298,6 @@ export function createProcessMentionNotificationHandler(
     let sourceConnection:
       | {
           readonly instanceConnectionId: string;
-          readonly legacyOauthRegistrationId?: string | null;
         }
       | undefined;
     try {
@@ -381,7 +383,6 @@ export function createProcessMentionNotificationHandler(
       targetPostId: targetPost.targetPostId,
       organizerAccountId: organizer.accountId,
       instanceConnectionId: sourceConnection.instanceConnectionId,
-      oauthRegistrationId: sourceConnection.legacyOauthRegistrationId ?? null,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
       expiresAt: secret.expiresAt,
@@ -493,6 +494,7 @@ function classifyUnsupportedMentionFeedback(
 
 interface PublicationDependencies {
   readonly repository: PublicGiveawayCreationRepository;
+  readonly botObservationConnectionId: string;
   readonly publish: (
     request: MastodonPublicationRequest,
   ) => Promise<MastodonPublicationResult>;
@@ -518,23 +520,28 @@ export function createPublishCreationLinkHandler(
       throw new TaskHandlerError("creation_link_not_found");
     }
 
-    const [targetPost, organizer] = await Promise.all([
+    const [targetPost, targetRepresentation, organizer] = await Promise.all([
       dependencies.repository.findTargetPost(creationLink.targetPostId),
+      dependencies.repository.findTargetPostRepresentationForConnection({
+        targetPostId: creationLink.targetPostId,
+        instanceConnectionId: dependencies.botObservationConnectionId,
+      }),
       dependencies.repository.findAccount(creationLink.organizerAccountId),
     ]);
-    if (!targetPost?.mastodonStatusId || !organizer?.acct) {
+    if (!targetPost || !targetRepresentation || !organizer?.acct) {
       throw new TaskHandlerError("creation_link_context_not_found");
     }
+    const targetStatusId = targetRepresentation.representation.mastodonStatusId;
 
     const idempotencyKey = buildPublicationIdempotencyKey(
       "creation_link",
-      targetPost.mastodonStatusId,
+      targetStatusId,
     );
     const publication = await dependencies.repository.createPublication({
       kind: "creation_link",
       visibility: "direct",
       recipientAccountId: creationLink.organizerAccountId,
-      replyToStatusId: targetPost.mastodonStatusId,
+      replyToStatusId: targetStatusId,
       messageKey: "PublicGiveaway.creationLink",
       idempotencyKey,
     });
@@ -556,7 +563,7 @@ export function createPublishCreationLinkHandler(
         token,
       ]);
       const request = buildCreationLinkPublicationRequest({
-        targetStatusId: targetPost.mastodonStatusId,
+        targetStatusId,
         organizerAcct: organizer.acct,
         message: formatPublicGiveawayWorkerMessage(
           dependencies.locale,
@@ -596,16 +603,22 @@ export function createPublishEventNotificationHandler(
       return;
     }
 
-    const targetPost = await dependencies.repository.findTargetPost(
-      event.targetPostId,
-    );
+    const [targetPost, targetRepresentation] = await Promise.all([
+      dependencies.repository.findTargetPost(event.targetPostId),
+      dependencies.repository.findTargetPostRepresentationForConnection({
+        targetPostId: event.targetPostId,
+        instanceConnectionId: dependencies.botObservationConnectionId,
+      }),
+    ]);
     if (
-      !targetPost?.mastodonStatusId ||
+      !targetPost ||
+      !targetRepresentation ||
       (targetPost.visibility !== "public" &&
         targetPost.visibility !== "unlisted")
     ) {
       throw new TaskHandlerError("event_target_not_found");
     }
+    const targetStatusId = targetRepresentation.representation.mastodonStatusId;
 
     const idempotencyKey = buildPublicationIdempotencyKey(
       "event_notification",
@@ -615,7 +628,7 @@ export function createPublishEventNotificationHandler(
       eventId,
       kind: "event_notification",
       visibility: targetPost.visibility,
-      replyToStatusId: targetPost.mastodonStatusId,
+      replyToStatusId: targetStatusId,
       messageKey: "PublicGiveaway.eventNotification",
       idempotencyKey,
     });
@@ -643,7 +656,7 @@ export function createPublishEventNotificationHandler(
       }).format(event.deadlineAt);
       const request = buildEventPublicationRequest({
         eventId,
-        targetStatusId: targetPost.mastodonStatusId,
+        targetStatusId,
         targetVisibility: targetPost.visibility,
         message: formatPublicGiveawayWorkerMessage(
           dependencies.locale,

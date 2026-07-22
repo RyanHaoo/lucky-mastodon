@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  createMastodonAccountDrawMaterial,
   createPublicGiveawayCandidateSnapshot,
   determinePublicGiveawayResult,
   MAX_PUBLIC_GIVEAWAY_CANDIDATES,
@@ -10,6 +11,30 @@ import {
 const hash = (material: string) => `digest:${material}`;
 
 describe("public giveaway candidate freezing", () => {
+  it("uses canonical actor identity when available and a stable instance fallback otherwise", () => {
+    expect(
+      createMastodonAccountDrawMaterial({
+        canonicalActorUri: "https://social.test/users/alice",
+        instanceOrigin: "https://social.test",
+        mastodonAccountId: "42",
+      }),
+    ).toBe("https://social.test/users/alice");
+    expect(
+      createMastodonAccountDrawMaterial({
+        canonicalActorUri: null,
+        instanceOrigin: "https://social.test",
+        mastodonAccountId: "42",
+      }),
+    ).toBe("mastodon-account:https://social.test:42");
+    expect(
+      createMastodonAccountDrawMaterial({
+        canonicalActorUri: null,
+        instanceOrigin: "https://social.test",
+        mastodonAccountId: "42",
+      }),
+    ).toBe("mastodon-account:https://social.test:42");
+  });
+
   it("deduplicates favorites, excludes blocked accounts, and freezes canonical output", () => {
     const result = createPublicGiveawayCandidateSnapshot({
       favoriteCandidates: [

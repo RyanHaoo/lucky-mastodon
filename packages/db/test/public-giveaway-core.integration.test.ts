@@ -4,7 +4,11 @@ import { eq, sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { migrateDatabase } from "../src/migrate.js";
-import { loadPublicGiveawayTimeline } from "../src/public-giveaway-read-model.js";
+import {
+  loadGlobalAccountIdentity,
+  loadGlobalTargetPostIdentity,
+  loadPublicGiveawayTimeline,
+} from "../src/public-giveaway-read-model.js";
 import {
   createPublicGiveawayDatabase,
   PublicGiveawayRepository,
@@ -20,7 +24,6 @@ import {
   mastodonInstanceConnections,
   publicGiveaways,
   randomnessRecords,
-  remoteOauthRegistrations,
   targetPostRepresentations,
   targetPosts,
   winnerResults,
@@ -42,43 +45,108 @@ afterAll(async () => {
 });
 
 async function createOrganizerAndPost(suffix = randomUUID()) {
-  const account = await repository.upsertAccount({
-    instanceOrigin: "https://social.test",
+  const connection = await getTestConnection("https://social.test");
+  const accountIdentity = await repository.upsertAccountIdentity({
+    instanceConnectionId: connection.instanceConnectionId,
     mastodonAccountId: `account-${suffix}`,
     acct: `organizer-${suffix}@social.test`,
     url: `https://social.test/@organizer-${suffix}`,
   });
-  const targetPost = await repository.upsertTargetPost({
-    instanceOrigin: "https://social.test",
+  if (accountIdentity.kind !== "resolved") throw new Error("account conflict");
+  const account = {
+    ...accountIdentity.account,
+    instanceOrigin: connection.instanceOrigin,
+    mastodonAccountId: accountIdentity.representation.mastodonAccountId,
+  };
+  const targetIdentity = await repository.upsertTargetPostIdentity({
+    instanceConnectionId: connection.instanceConnectionId,
     mastodonStatusId: `status-${suffix}`,
     url: `https://social.test/@organizer/${suffix}`,
     visibility: "public",
     authorAccountId: account.accountId,
     contentSnapshot: "Giveaway post",
   });
-  const connection = await repository.createOrGetMastodonInstanceConnection({
-    instanceOrigin: "https://social.test",
+  if (targetIdentity.kind !== "resolved") throw new Error("target conflict");
+  const targetPost = {
+    ...targetIdentity.targetPost,
+    instanceOrigin: connection.instanceOrigin,
+    mastodonStatusId: targetIdentity.representation.mastodonStatusId,
+  };
+  return { account, targetPost, connection };
+}
+
+async function getTestConnection(instanceOrigin: string) {
+  const active =
+    await repository.findActiveMastodonInstanceConnectionByOrigin(
+      instanceOrigin,
+    );
+  if (active) return active;
+  return repository.createOrGetMastodonInstanceConnection({
+    instanceOrigin,
     credentialSource: "configured",
-    registrationKey: "configured-social-v1",
+    registrationKey: `configured:${instanceOrigin}:${randomUUID()}`,
     redirectUri: "https://app.test/api/auth/mastodon/callback",
     scopeSet: ["read:accounts", "read:statuses"],
     registrationVersion: "v1",
   });
-  const binding = await repository.bindResolvedInstanceRepresentations({
+}
+
+async function upsertTestAccount(input: {
+  instanceOrigin: string;
+  mastodonAccountId: string;
+  canonicalActorUri?: string;
+  acct: string;
+  url?: string;
+  lastSeenAt?: Date;
+}) {
+  const connection = await getTestConnection(input.instanceOrigin);
+  const result = await repository.upsertAccountIdentity({
     instanceConnectionId: connection.instanceConnectionId,
-    account: {
-      accountId: account.accountId,
-      mastodonAccountId: account.mastodonAccountId,
-    },
-    targetPost: {
-      targetPostId: targetPost.targetPostId,
-      mastodonStatusId: targetPost.mastodonStatusId,
-    },
+    mastodonAccountId: input.mastodonAccountId,
+    canonicalActorUri: input.canonicalActorUri,
+    acct: input.acct,
+    url: input.url,
+    observedAt: input.lastSeenAt,
   });
-  if (binding.kind !== "resolved") {
-    throw new Error("Test creation source did not bind.");
-  }
-  return { account, targetPost, connection };
+  if (result.kind !== "resolved") throw new Error("account conflict");
+  return {
+    ...result.account,
+    instanceOrigin: connection.instanceOrigin,
+    mastodonAccountId: result.representation.mastodonAccountId,
+  };
+}
+
+async function upsertTestTargetPost(input: {
+  instanceOrigin: string;
+  mastodonStatusId: string;
+  canonicalStatusUri?: string;
+  url: string;
+  visibility: "public" | "unlisted" | "private" | "direct";
+  authorAccountId: string;
+  contentSnapshot: string;
+  contentWarningSnapshot?: string;
+  publishedAt?: Date | null;
+  observedAt?: Date;
+}) {
+  const connection = await getTestConnection(input.instanceOrigin);
+  const result = await repository.upsertTargetPostIdentity({
+    instanceConnectionId: connection.instanceConnectionId,
+    mastodonStatusId: input.mastodonStatusId,
+    canonicalStatusUri: input.canonicalStatusUri,
+    url: input.url,
+    visibility: input.visibility,
+    authorAccountId: input.authorAccountId,
+    contentSnapshot: input.contentSnapshot,
+    contentWarningSnapshot: input.contentWarningSnapshot,
+    publishedAt: input.publishedAt,
+    observedAt: input.observedAt,
+  });
+  if (result.kind !== "resolved") throw new Error("target conflict");
+  return {
+    ...result.targetPost,
+    instanceOrigin: connection.instanceOrigin,
+    mastodonStatusId: result.representation.mastodonStatusId,
+  };
 }
 
 async function createEvent(suffix = randomUUID()) {
@@ -116,7 +184,7 @@ describe("public giveaway product migration", () => {
   it("uses the baseline and additive persistence migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(6);
+    ).resolves.toBe(1);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -140,7 +208,6 @@ describe("public giveaway product migration", () => {
         "mastodon_instance_connections",
         "public_giveaways",
         "randomness_records",
-        "remote_oauth_registrations",
         "target_posts",
         "target_post_representations",
         "web_sessions",
@@ -152,6 +219,35 @@ describe("public giveaway product migration", () => {
 });
 
 describe("unified Mastodon identity foundation", () => {
+  it("projects global identities with instance-scoped representations", async () => {
+    const { account, targetPost, connection } = await createOrganizerAndPost();
+
+    await expect(
+      loadGlobalAccountIdentity(database, account.accountId),
+    ).resolves.toMatchObject({
+      accountId: account.accountId,
+      fallbackIdentityKey: `mastodon-account:https://social.test:${account.mastodonAccountId}`,
+      representations: [
+        {
+          instanceConnectionId: connection.instanceConnectionId,
+          mastodonAccountId: account.mastodonAccountId,
+        },
+      ],
+    });
+    await expect(
+      loadGlobalTargetPostIdentity(database, targetPost.targetPostId),
+    ).resolves.toMatchObject({
+      targetPostId: targetPost.targetPostId,
+      fallbackIdentityKey: `mastodon-status:https://social.test:${targetPost.mastodonStatusId}`,
+      representations: [
+        {
+          instanceConnectionId: connection.instanceConnectionId,
+          mastodonStatusId: targetPost.mastodonStatusId,
+        },
+      ],
+    });
+  });
+
   async function createConnection(input: {
     origin: string;
     key?: string;
@@ -475,19 +571,15 @@ describe("unified Mastodon identity foundation", () => {
   });
 });
 
-describe("remote organizer persistence foundation", () => {
-  it("keeps legacy rows readable without inventing canonical URIs", async () => {
+describe("connection-bound organizer persistence", () => {
+  it("does not invent canonical URIs", async () => {
     const { account, targetPost } = await createOrganizerAndPost();
 
     expect(account).toMatchObject({
       canonicalActorUri: null,
-      homeInstanceOrigin: null,
-      homeMastodonAccountId: null,
     });
     expect(targetPost).toMatchObject({
       canonicalStatusUri: null,
-      homeInstanceOrigin: null,
-      homeMastodonStatusId: null,
     });
   });
 
@@ -495,39 +587,35 @@ describe("remote organizer persistence foundation", () => {
     const suffix = randomUUID();
     const actorUri = `https://organizer.test/users/${suffix}`;
     const statusUri = `${actorUri}/statuses/1`;
-    const firstAccount = await repository.upsertAccount({
+    const firstAccount = await upsertTestAccount({
       instanceOrigin: "https://bot.test",
       mastodonAccountId: `bot-copy-${suffix}`,
       canonicalActorUri: actorUri,
-      homeInstanceOrigin: "https://organizer.test",
       acct: `organizer@organizer.test`,
       url: `https://organizer.test/@organizer`,
     });
-    const alternateAccount = await repository.upsertAccount({
+    const alternateAccount = await upsertTestAccount({
       instanceOrigin: "https://other.test",
       mastodonAccountId: `other-copy-${suffix}`,
       canonicalActorUri: actorUri,
-      homeInstanceOrigin: "https://organizer.test",
       acct: `organizer@organizer.test`,
       url: `https://organizer.test/@organizer`,
     });
     expect(alternateAccount.accountId).toBe(firstAccount.accountId);
 
-    const firstTarget = await repository.upsertTargetPost({
+    const firstTarget = await upsertTestTargetPost({
       instanceOrigin: "https://bot.test",
       mastodonStatusId: `bot-status-${suffix}`,
       canonicalStatusUri: statusUri,
-      homeInstanceOrigin: "https://organizer.test",
       url: `https://organizer.test/@organizer/1`,
       visibility: "public",
       authorAccountId: firstAccount.accountId,
       contentSnapshot: "Giveaway",
     });
-    const alternateTarget = await repository.upsertTargetPost({
+    const alternateTarget = await upsertTestTargetPost({
       instanceOrigin: "https://other.test",
       mastodonStatusId: `other-status-${suffix}`,
       canonicalStatusUri: statusUri,
-      homeInstanceOrigin: "https://organizer.test",
       url: `https://organizer.test/@organizer/1`,
       visibility: "public",
       authorAccountId: firstAccount.accountId,
@@ -536,7 +624,7 @@ describe("remote organizer persistence foundation", () => {
     expect(alternateTarget.targetPostId).toBe(firstTarget.targetPostId);
   });
 
-  it("reuses one encrypted remote registration under concurrent insertion", async () => {
+  it("reuses one encrypted instance connection under concurrent insertion", async () => {
     const suffix = randomUUID();
     const input = {
       registrationKey: `registration-${suffix}`,
@@ -549,49 +637,42 @@ describe("remote organizer persistence foundation", () => {
     };
 
     const [first, second] = await Promise.all([
-      repository.createOrGetRemoteOauthRegistration(input),
-      repository.createOrGetRemoteOauthRegistration(input),
+      repository.createOrGetMastodonInstanceConnection({
+        ...input,
+        credentialSource: "dynamic",
+      }),
+      repository.createOrGetMastodonInstanceConnection({
+        ...input,
+        credentialSource: "dynamic",
+      }),
     ]);
-    expect(second.registrationId).toBe(first.registrationId);
+    expect(second.instanceConnectionId).toBe(first.instanceConnectionId);
     const rows = await database
       .select()
-      .from(remoteOauthRegistrations)
+      .from(mastodonInstanceConnections)
       .where(
-        eq(remoteOauthRegistrations.registrationKey, input.registrationKey),
+        eq(mastodonInstanceConnections.registrationKey, input.registrationKey),
       );
     expect(rows).toHaveLength(1);
   });
 
-  it("atomically binds a remote event and schedules its T-24 health check", async () => {
+  it("atomically binds a dynamic-connection event and schedules its T-24 health check", async () => {
     const suffix = randomUUID();
     const remoteOrigin = "https://organizer.test";
-    const account = await repository.upsertAccount({
+    const account = await upsertTestAccount({
       instanceOrigin: "https://bot.test",
       mastodonAccountId: `bot-copy-${suffix}`,
       canonicalActorUri: `${remoteOrigin}/users/organizer-${suffix}`,
-      homeInstanceOrigin: remoteOrigin,
-      homeMastodonAccountId: `home-account-${suffix}`,
       acct: `organizer-${suffix}@organizer.test`,
     });
-    const targetPost = await repository.upsertTargetPost({
+    const targetPost = await upsertTestTargetPost({
       instanceOrigin: "https://bot.test",
       mastodonStatusId: `bot-status-${suffix}`,
       canonicalStatusUri: `${remoteOrigin}/users/organizer-${suffix}/statuses/1`,
-      homeInstanceOrigin: remoteOrigin,
-      homeMastodonStatusId: `home-status-${suffix}`,
       url: `${remoteOrigin}/@organizer-${suffix}/1`,
       visibility: "public",
       authorAccountId: account.accountId,
       contentSnapshot: "Remote giveaway",
-    });
-    const registration = await repository.createOrGetRemoteOauthRegistration({
-      registrationKey: `registration-${suffix}`,
-      instanceOrigin: remoteOrigin,
-      redirectUri: "https://app.test/api/auth/mastodon/callback",
-      scopeSet: ["read:accounts", "read:statuses"],
-      registrationVersion: "v1",
-      clientId: `client-${suffix}`,
-      encryptedClientSecret: "v1.encrypted-client-secret",
     });
     const connection = await repository.createOrGetMastodonInstanceConnection({
       instanceOrigin: remoteOrigin,
@@ -621,7 +702,6 @@ describe("remote organizer persistence foundation", () => {
       targetPostId: targetPost.targetPostId,
       organizerAccountId: account.accountId,
       instanceConnectionId: connection.instanceConnectionId,
-      oauthRegistrationId: registration.registrationId,
       tokenDigest: `digest-${suffix}`,
       encryptedToken: "v1.encrypted-link-token",
       expiresAt: new Date("2030-01-03T00:00:00.000Z"),
@@ -639,8 +719,6 @@ describe("remote organizer persistence foundation", () => {
       eligibilityRule: "favorite_only",
       scopeSet: ["read:accounts", "read:statuses"],
       encryptedCredential: "v1.remote-token",
-      instanceOrigin: remoteOrigin,
-      oauthRegistrationId: registration.registrationId,
       closeTaskIdempotencyKey: `close-${suffix}`,
       eventPublicationTaskIdempotencyKey: `publish-${suffix}`,
       now,
@@ -649,8 +727,7 @@ describe("remote organizer persistence foundation", () => {
     expect(
       await repository.findEventAuthorization(created.event.eventId),
     ).toMatchObject({
-      instanceOrigin: remoteOrigin,
-      oauthRegistrationId: registration.registrationId,
+      instanceConnectionId: connection.instanceConnectionId,
       encryptedCredential: "v1.remote-token",
     });
     const tasks = await database
@@ -665,6 +742,52 @@ describe("remote organizer persistence foundation", () => {
         }),
       ]),
     );
+  });
+
+  it("schedules the exact T-24 health boundary for a configured connection", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
+    const now = new Date("2030-01-01T00:00:00.000Z");
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
+      tokenDigest: `configured-boundary-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:01:00.000Z"),
+    });
+    const created = await repository.createEventWithAuthorization({
+      creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
+      publicId: `configured-boundary-${suffix}`,
+      deadlineAt: new Date("2030-01-02T00:00:00.000Z"),
+      displayTimezone: "UTC",
+      winnerCount: 1,
+      eligibilityRule: "favorite_only",
+      scopeSet: ["read:accounts", "read:statuses"],
+      encryptedCredential: "v1.configured-token",
+      closeTaskIdempotencyKey: `configured-close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `configured-publish-${suffix}`,
+      now,
+    });
+
+    await expect(
+      database
+        .select()
+        .from(durableTasks)
+        .where(
+          eq(
+            durableTasks.idempotencyKey,
+            `check_event_authorization:${created.event.eventId}`,
+          ),
+        ),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        runAt: now,
+        taskType: "check_event_authorization",
+      }),
+    ]);
   });
 
   it("enforces credential state and deletes ciphertext idempotently", async () => {
@@ -682,14 +805,14 @@ describe("remote organizer persistence foundation", () => {
     await expect(
       repository.deleteEventAuthorizationCredential({
         eventId: event.eventId,
-        outcomeCode: "remote_revocation_unconfirmed",
+        outcomeCode: "revocation_unconfirmed",
         attemptedAt: new Date("2030-01-01T02:00:00.000Z"),
       }),
     ).resolves.toBe(true);
     await expect(
       repository.deleteEventAuthorizationCredential({
         eventId: event.eventId,
-        outcomeCode: "remote_revocation_unconfirmed",
+        outcomeCode: "revocation_unconfirmed",
         attemptedAt: new Date("2030-01-01T02:01:00.000Z"),
       }),
     ).resolves.toBe(true);
@@ -698,17 +821,17 @@ describe("remote organizer persistence foundation", () => {
     ).toMatchObject({
       credentialState: "deleted",
       encryptedCredential: null,
-      revocationOutcomeCode: "remote_revocation_unconfirmed",
+      revocationOutcomeCode: "revocation_unconfirmed",
     });
   });
 
   it("creates at most one renewal link and replaces authorization once", async () => {
-    const { account, event } = await createEvent();
+    const { account, event, connection } = await createEvent();
     const suffix = randomUUID();
     const renewalInput = {
       eventId: event.eventId,
       organizerAccountId: account.accountId,
-      oauthRegistrationId: null,
+      instanceConnectionId: connection.instanceConnectionId,
       tokenDigest: `renewal-${suffix}`,
       encryptedToken: "v1.encrypted-renewal-token",
       expiresAt: new Date("2030-01-01T00:30:00.000Z"),
@@ -736,7 +859,7 @@ describe("remote organizer persistence foundation", () => {
       repository.replaceEventAuthorizationFromRenewal({
         tokenDigest: renewalInput.tokenDigest,
         organizerAccountId: account.accountId,
-        oauthRegistrationId: null,
+        instanceConnectionId: connection.instanceConnectionId,
         encryptedCredential: "v1.replacement",
         scopeSet: ["read:accounts"],
         now: new Date("2030-01-01T00:10:00.000Z"),
@@ -744,7 +867,7 @@ describe("remote organizer persistence foundation", () => {
       repository.replaceEventAuthorizationFromRenewal({
         tokenDigest: renewalInput.tokenDigest,
         organizerAccountId: account.accountId,
-        oauthRegistrationId: null,
+        instanceConnectionId: connection.instanceConnectionId,
         encryptedCredential: "v1.replayed",
         scopeSet: ["read:accounts"],
         now: new Date("2030-01-01T00:11:00.000Z"),
@@ -945,6 +1068,8 @@ describe("event creation transaction", () => {
         displayTimezone: "UTC",
         winnerCount: 1,
         eligibilityRule: "favorite_only",
+        scopeSet: [],
+        encryptedCredential: "",
         closeTaskIdempotencyKey: `missing-authorization-close-${suffix}`,
         eventPublicationTaskIdempotencyKey: `missing-authorization-publish-${suffix}`,
         now: new Date("2030-01-01T00:00:00.000Z"),
@@ -1104,7 +1229,7 @@ describe("event creation transaction", () => {
       await createOrganizerAndPost(suffix);
     const lastSeenAt = new Date("2030-01-01T00:10:00.000Z");
 
-    const updatedAccount = await repository.upsertAccount({
+    const updatedAccount = await upsertTestAccount({
       instanceOrigin: account.instanceOrigin,
       mastodonAccountId: account.mastodonAccountId,
       acct: `updated-${suffix}@social.test`,
@@ -1116,12 +1241,16 @@ describe("event creation transaction", () => {
       acct: `updated-${suffix}@social.test`,
       lastSeenAt,
     });
-    await expect(repository.findAccount(account.accountId)).resolves.toEqual(
-      updatedAccount,
-    );
+    await expect(
+      repository.findAccount(account.accountId),
+    ).resolves.toMatchObject({
+      accountId: updatedAccount.accountId,
+      acct: updatedAccount.acct,
+      lastSeenAt: updatedAccount.lastSeenAt,
+    });
     await expect(repository.findAccount(randomUUID())).resolves.toBeNull();
 
-    const updatedTargetPost = await repository.upsertTargetPost({
+    const updatedTargetPost = await upsertTestTargetPost({
       instanceOrigin: targetPost.instanceOrigin,
       mastodonStatusId: targetPost.mastodonStatusId,
       url: `https://social.test/@updated/${suffix}`,
@@ -1131,12 +1260,16 @@ describe("event creation transaction", () => {
     });
     expect(updatedTargetPost).toMatchObject({
       targetPostId: targetPost.targetPostId,
-      contentSnapshot: "Updated giveaway post",
-      visibility: "unlisted",
+      contentSnapshot: "Giveaway post",
+      visibility: "public",
     });
     await expect(
       repository.findTargetPost(targetPost.targetPostId),
-    ).resolves.toEqual(updatedTargetPost);
+    ).resolves.toMatchObject({
+      targetPostId: updatedTargetPost.targetPostId,
+      contentSnapshot: updatedTargetPost.contentSnapshot,
+      visibility: updatedTargetPost.visibility,
+    });
     await expect(repository.findTargetPost(randomUUID())).resolves.toBeNull();
 
     const notification = await repository.recordInboundNotification({
@@ -1212,7 +1345,7 @@ describe("event creation transaction", () => {
 });
 
 describe("assisted-creation persistence", () => {
-  it("defaults legacy snapshots and attempt counts while preserving complete new snapshots", async () => {
+  it("keeps source snapshots immutable while defaulting attempt counts", async () => {
     const suffix = randomUUID();
     const { account, targetPost, connection } =
       await createOrganizerAndPost(suffix);
@@ -1222,7 +1355,7 @@ describe("assisted-creation persistence", () => {
     });
 
     const publishedAt = new Date("2026-07-18T08:00:00.000Z");
-    const updated = await repository.upsertTargetPost({
+    const updated = await upsertTestTargetPost({
       instanceOrigin: targetPost.instanceOrigin,
       mastodonStatusId: targetPost.mastodonStatusId,
       url: targetPost.url,
@@ -1234,9 +1367,9 @@ describe("assisted-creation persistence", () => {
     });
     expect(updated).toMatchObject({
       targetPostId: targetPost.targetPostId,
-      contentSnapshot: "Updated visible body",
-      contentWarningSnapshot: "Prize details",
-      publishedAt,
+      contentSnapshot: "Giveaway post",
+      contentWarningSnapshot: "",
+      publishedAt: null,
     });
 
     const link = await repository.createCreationLink({
@@ -1764,7 +1897,7 @@ describe("draw persistence", () => {
   it("stores immutable candidate, randomness, result, and winner rows", async () => {
     const suffix = randomUUID();
     const { event } = await createEvent(suffix);
-    const candidateAccount = await repository.upsertAccount({
+    const candidateAccount = await upsertTestAccount({
       instanceOrigin: "https://social.test",
       mastodonAccountId: `candidate-${suffix}`,
       acct: `candidate-${suffix}@social.test`,
@@ -1853,7 +1986,7 @@ describe("draw persistence", () => {
   it("queries public timelines with persisted privacy and publication boundaries", async () => {
     const suffix = randomUUID();
     const { event, targetPost } = await createEvent(suffix);
-    const candidateAccount = await repository.upsertAccount({
+    const candidateAccount = await upsertTestAccount({
       instanceOrigin: "https://social.test",
       mastodonAccountId: `candidate-read-${suffix}`,
       acct: `candidate-read-${suffix}@social.test`,

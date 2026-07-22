@@ -61,22 +61,19 @@ export async function loadRenewalFlow(input: {
   blockedMastodonOrigins?: ReadonlySet<string>;
 }): Promise<RenewalFlowState> {
   const context =
-    await input.repository.findAuthorizationRenewalContextByTokenDigest?.(
+    await input.repository.findAuthorizationRenewalContextByTokenDigest(
       digestCreationToken(input.token),
     );
   if (
     !context ||
     context.event.state !== "active" ||
     context.authorization.credentialState !== "active" ||
-    !context.authorization.instanceOrigin ||
-    !context.authorization.oauthRegistrationId ||
-    context.link.oauthRegistrationId !==
-      context.authorization.oauthRegistrationId ||
-    context.registration?.instanceOrigin !==
-      context.authorization.instanceOrigin ||
-    context.registration.status !== "active" ||
-    !context.organizer.canonicalActorUri ||
-    !context.organizer.homeMastodonAccountId
+    context.link.organizerAccountId !== context.organizer.accountId ||
+    context.link.instanceConnectionId !==
+      context.authorization.instanceConnectionId ||
+    context.connection.instanceConnectionId !==
+      context.authorization.instanceConnectionId ||
+    context.connection.status !== "active"
   ) {
     return { status: "not_available" };
   }
@@ -87,7 +84,7 @@ export async function loadRenewalFlow(input: {
   ) {
     return { status: "expired" };
   }
-  if (input.blockedMastodonOrigins?.has(context.authorization.instanceOrigin)) {
+  if (input.blockedMastodonOrigins?.has(context.connection.instanceOrigin)) {
     return { status: "blocked" };
   }
   return { status: "available", organizerAcct: context.organizer.acct };
@@ -97,10 +94,9 @@ export async function startMastodonRenewal(
   input: { renewalToken: string; locale: Locale; now: Date },
   dependencies: {
     repository: CreationFlowRepository;
-    resolveOAuthClient: (input: {
-      origin: string;
-      oauthRegistrationId: string | null;
-    }) => Promise<MastodonOAuthClient>;
+    resolveInstanceOAuthClient: (
+      instanceConnectionId: string,
+    ) => Promise<MastodonOAuthClient>;
     attempts: OAuthAttemptStore;
     blockedMastodonOrigins?: ReadonlySet<string>;
   },
@@ -129,38 +125,58 @@ export async function startMastodonRenewal(
     };
   }
   const context =
-    await dependencies.repository.findAuthorizationRenewalContextByTokenDigest?.(
+    await dependencies.repository.findAuthorizationRenewalContextByTokenDigest(
       digestCreationToken(input.renewalToken),
     );
   if (
-    !context?.authorization.instanceOrigin ||
-    !context.authorization.oauthRegistrationId ||
-    !context.organizer.canonicalActorUri ||
-    !context.organizer.homeMastodonAccountId
+    !context ||
+    context.link.instanceConnectionId !==
+      context.authorization.instanceConnectionId ||
+    context.connection.instanceConnectionId !==
+      context.authorization.instanceConnectionId ||
+    context.connection.status !== "active"
   ) {
     return { ok: false, code: "renewal_not_available", redirectPath };
   }
   let oauthClient: MastodonOAuthClient;
   try {
-    oauthClient = await dependencies.resolveOAuthClient({
-      origin: context.authorization.instanceOrigin,
-      oauthRegistrationId: context.authorization.oauthRegistrationId,
-    });
+    oauthClient = await dependencies.resolveInstanceOAuthClient(
+      context.authorization.instanceConnectionId,
+    );
+    if (
+      !oauthClient.origin ||
+      new URL(oauthClient.origin).origin !== context.connection.instanceOrigin
+    ) {
+      throw new Error("Instance connection origin mismatch");
+    }
   } catch {
+    return { ok: false, code: "renewal_not_available", redirectPath };
+  }
+  const organizerRepresentation =
+    await dependencies.repository.findAccountRepresentationForConnection({
+      accountId: context.organizer.accountId,
+      instanceConnectionId: context.authorization.instanceConnectionId,
+    });
+  if (
+    !organizerRepresentation ||
+    organizerRepresentation.account.accountId !== context.organizer.accountId
+  ) {
     return { ok: false, code: "renewal_not_available", redirectPath };
   }
   return beginBoundMastodonOAuthAttempt({
     purpose: "renewal",
     subjectToken: input.renewalToken,
-    subjectId: context.link.renewalLinkId,
+    renewalLinkId: context.link.renewalLinkId,
     eventId: context.link.eventId,
     locale: input.locale,
     now: input.now,
     oauthClient,
-    origin: context.authorization.instanceOrigin,
-    oauthRegistrationId: context.authorization.oauthRegistrationId,
-    canonicalActorUri: context.organizer.canonicalActorUri,
-    expectedHomeMastodonAccountId: context.organizer.homeMastodonAccountId,
+    origin: context.connection.instanceOrigin,
+    instanceConnectionId: context.authorization.instanceConnectionId,
+    organizerAccountId: context.organizer.accountId,
+    canonicalActorUri: context.organizer.canonicalActorUri ?? null,
+    expectedSourceMastodonAccountId:
+      organizerRepresentation.representation.mastodonAccountId,
     attempts: dependencies.attempts,
   });
 }

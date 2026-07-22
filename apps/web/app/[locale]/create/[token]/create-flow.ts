@@ -21,13 +21,6 @@ import { isSupportedTimezone, validateDeadline } from "@/lib/timezones";
 
 export const WEB_SESSION_COOKIE = "lucky_mastodon_session";
 export const OAUTH_ATTEMPT_COOKIE = "lucky_mastodon_oauth_attempt";
-export const REQUIRED_OAUTH_SCOPES = [
-  "read:accounts",
-  "read:statuses",
-  "read:favourites",
-  "read:blocks",
-] as const;
-
 const OAUTH_ATTEMPT_TTL_MS = 10 * 60 * 1_000;
 const PENDING_GRANT_TTL_MS = 30 * 60 * 1_000;
 export const WEB_SESSION_TTL_MS = 30 * 60 * 1_000;
@@ -40,13 +33,10 @@ interface CreationLinkView {
   expiresAt: Date;
   usedAt: Date | null;
   aiAssistanceAttemptCount: number;
-  oauthRegistrationId?: string | null;
 }
 
 interface TargetPostView {
   targetPostId: string;
-  instanceOrigin: string;
-  mastodonStatusId: string;
   url: string;
   authorAccountId: string;
   contentSnapshot: string;
@@ -54,18 +44,12 @@ interface TargetPostView {
   publishedAt: Date | null;
   visibility: string;
   canonicalStatusUri?: string | null;
-  homeInstanceOrigin?: string | null;
-  homeMastodonStatusId?: string | null;
 }
 
 interface AccountView {
   accountId: string;
-  instanceOrigin: string;
-  mastodonAccountId: string;
   acct: string;
   canonicalActorUri?: string | null;
-  homeInstanceOrigin?: string | null;
-  homeMastodonAccountId?: string | null;
 }
 
 interface WebSessionView {
@@ -92,13 +76,21 @@ export interface CreationFlowRepository {
   ): Promise<CreationLinkView | null>;
   findTargetPost(targetPostId: string): Promise<TargetPostView | null>;
   findAccount(accountId: string): Promise<AccountView | null>;
-  findAccountRepresentation?(input: {
+  findAccountRepresentation(input: {
     instanceConnectionId: string;
     mastodonAccountId: string;
   }): Promise<AccountRepresentationView | null>;
-  findTargetPostRepresentation?(input: {
+  findAccountRepresentationForConnection(input: {
+    accountId: string;
+    instanceConnectionId: string;
+  }): Promise<AccountRepresentationView | null>;
+  findTargetPostRepresentation(input: {
     instanceConnectionId: string;
     mastodonStatusId: string;
+  }): Promise<TargetPostRepresentationView | null>;
+  findTargetPostRepresentationForConnection(input: {
+    targetPostId: string;
+    instanceConnectionId: string;
   }): Promise<TargetPostRepresentationView | null>;
   findWebSession(
     sessionDigest: string,
@@ -111,7 +103,7 @@ export interface CreationFlowRepository {
     expiresAt: Date;
     lastSeenAt: Date;
   }): Promise<unknown>;
-  bindResolvedInstanceRepresentations?(input: {
+  bindResolvedInstanceRepresentations(input: {
     instanceConnectionId: string;
     account: {
       accountId: string;
@@ -133,11 +125,9 @@ export interface CreationFlowRepository {
     displayTimezone: string;
     winnerCount: number;
     eligibilityRule: "favorite_only";
-    scopeSet?: string[] | null;
-    encryptedCredential?: string | null;
+    scopeSet: string[];
+    encryptedCredential: string;
     instanceConnectionId: string;
-    instanceOrigin?: string | null;
-    oauthRegistrationId?: string | null;
     closeTaskIdempotencyKey: string;
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
@@ -160,32 +150,31 @@ export interface CreationFlowRepository {
     | { kind: "limit_reached" }
     | { kind: "invalid_link" }
   >;
-  findAuthorizationRenewalContextByTokenDigest?(tokenDigest: string): Promise<{
+  findAuthorizationRenewalContextByTokenDigest(tokenDigest: string): Promise<{
     link: {
       renewalLinkId: string;
       eventId: string;
       organizerAccountId: string;
-      oauthRegistrationId: string | null;
+      instanceConnectionId: string;
       expiresAt: Date;
       usedAt: Date | null;
     };
     event: { state: string; deadlineAt: Date };
     authorization: {
-      instanceOrigin: string | null;
-      oauthRegistrationId: string | null;
+      instanceConnectionId: string;
       credentialState: string;
     };
     organizer: AccountView;
-    registration: {
-      registrationId: string;
+    connection: {
+      instanceConnectionId: string;
       instanceOrigin: string;
       status: string;
-    } | null;
+    };
   } | null>;
-  replaceEventAuthorizationFromRenewal?(input: {
+  replaceEventAuthorizationFromRenewal(input: {
     tokenDigest: string;
     organizerAccountId: string;
-    oauthRegistrationId: string | null;
+    instanceConnectionId: string;
     encryptedCredential: string;
     scopeSet: string[];
     now: Date;
@@ -193,8 +182,8 @@ export interface CreationFlowRepository {
 }
 
 export interface MastodonOAuthClient {
-  readonly origin?: string;
-  readonly requiredScopes?: readonly string[];
+  readonly origin: string;
+  readonly requiredScopes: readonly string[];
   createAuthorizationUrl(input: {
     state: string;
     codeChallenge: string;
@@ -209,7 +198,7 @@ export interface MastodonOAuthClient {
     accessToken: string,
     canonicalActorUri?: string | null,
   ): Promise<{ id: string; canonicalActorUri?: string | null }>;
-  resolveStatus?(
+  resolveStatus(
     accessToken: string,
     binding: {
       canonicalStatusUri?: string | null;
@@ -225,43 +214,41 @@ export interface MastodonOAuthClient {
     canonicalStatusUri?: string | null;
     canonicalActorUri?: string | null;
   }>;
-  readStatus?(
-    accessToken: string,
-    binding: {
-      canonicalStatusUri: string;
-      canonicalActorUri: string;
-      homeMastodonStatusId: string;
-      homeMastodonAccountId: string;
-      visibility: "public" | "unlisted";
-    },
-  ): Promise<void>;
-  revoke?(accessToken: string): Promise<void>;
+  revoke(accessToken: string): Promise<void>;
 }
 
-export interface OAuthAttempt {
-  purpose: "creation" | "renewal";
+interface OAuthAttemptBase {
   state: string;
   codeVerifier: string;
   creationToken: string;
-  creationLinkId: string;
   locale: Locale;
   browserNonceDigest: string;
   oauthClient: MastodonOAuthClient;
   origin: string;
-  instanceConnectionId?: string;
-  organizerAccountId?: string;
-  targetPostId?: string;
-  expectedSourceMastodonAccountId?: string | null;
-  expectedSourceMastodonStatusId?: string | null;
-  statusUrl?: string;
-  oauthRegistrationId: string | null;
+  instanceConnectionId: string;
+  organizerAccountId: string;
   canonicalActorUri: string | null;
-  canonicalStatusUri: string | null;
-  renewalLinkId?: string;
-  eventId?: string;
-  expectedHomeMastodonAccountId?: string | null;
   expiresAt: Date;
 }
+
+export type OAuthAttempt = OAuthAttemptBase &
+  (
+    | {
+        purpose: "creation";
+        creationLinkId: string;
+        targetPostId: string;
+        expectedSourceMastodonAccountId: string | null;
+        expectedSourceMastodonStatusId: string | null;
+        statusUrl: string;
+        canonicalStatusUri: string | null;
+      }
+    | {
+        purpose: "renewal";
+        renewalLinkId: string;
+        eventId: string;
+        expectedSourceMastodonAccountId: string;
+      }
+  );
 
 export interface OAuthAttemptStore {
   set(attempt: OAuthAttempt): void;
@@ -278,17 +265,16 @@ export interface OAuthAttemptStore {
 export interface PendingOAuthGrant {
   creationLinkId: string;
   organizerAccountId: string;
-  targetPostId?: string;
-  instanceConnectionId?: string;
+  targetPostId: string;
+  instanceConnectionId: string;
   credential: string;
   scopes: readonly string[];
-  origin?: string;
-  oauthRegistrationId?: string | null;
-  canonicalActorUri?: string | null;
-  canonicalStatusUri?: string | null;
-  statusUrl?: string;
-  sourceMastodonAccountId?: string;
-  sourceMastodonStatusId?: string;
+  origin: string;
+  canonicalActorUri: string | null;
+  canonicalStatusUri: string | null;
+  statusUrl: string;
+  sourceMastodonAccountId: string;
+  sourceMastodonStatusId: string;
   expiresAt: Date;
 }
 
@@ -682,27 +668,40 @@ export type OAuthStartResult =
     }
   | { ok: false; code: OAuthFailureCode; redirectPath: string };
 
-export function beginBoundMastodonOAuthAttempt(input: {
-  purpose: "creation" | "renewal";
+interface BoundOAuthAttemptBaseInput {
   subjectToken: string;
-  subjectId: string;
   locale: Locale;
   now: Date;
   oauthClient: MastodonOAuthClient;
   origin: string;
-  instanceConnectionId?: string;
-  organizerAccountId?: string;
-  targetPostId?: string;
-  expectedSourceMastodonAccountId?: string | null;
-  expectedSourceMastodonStatusId?: string | null;
-  statusUrl?: string;
-  oauthRegistrationId: string | null;
+  instanceConnectionId: string;
+  organizerAccountId: string;
   canonicalActorUri: string | null;
-  canonicalStatusUri?: string | null;
-  eventId?: string;
-  expectedHomeMastodonAccountId?: string | null;
   attempts: OAuthAttemptStore;
-}): OAuthStartResult {
+}
+
+type BoundOAuthAttemptInput = BoundOAuthAttemptBaseInput &
+  (
+    | {
+        purpose: "creation";
+        creationLinkId: string;
+        targetPostId: string;
+        expectedSourceMastodonAccountId: string | null;
+        expectedSourceMastodonStatusId: string | null;
+        statusUrl: string;
+        canonicalStatusUri: string | null;
+      }
+    | {
+        purpose: "renewal";
+        renewalLinkId: string;
+        eventId: string;
+        expectedSourceMastodonAccountId: string;
+      }
+  );
+
+export function beginBoundMastodonOAuthAttempt(
+  input: BoundOAuthAttemptInput,
+): OAuthStartResult {
   const state = randomBytes(32).toString("base64url");
   const codeVerifier = randomBytes(48).toString("base64url");
   const codeChallenge = createHash("sha256")
@@ -710,32 +709,41 @@ export function beginBoundMastodonOAuthAttempt(input: {
     .digest("base64url");
   const browserNonce = randomBytes(32).toString("base64url");
   const expiresAt = new Date(input.now.getTime() + OAUTH_ATTEMPT_TTL_MS);
-  input.attempts.set({
-    purpose: input.purpose,
+  const attemptBase: OAuthAttemptBase = {
     state,
     codeVerifier,
     creationToken: input.subjectToken,
-    creationLinkId: input.subjectId,
     locale: input.locale,
     browserNonceDigest: digestBrowserNonce(browserNonce),
     oauthClient: input.oauthClient,
     origin: input.origin,
     instanceConnectionId: input.instanceConnectionId,
     organizerAccountId: input.organizerAccountId,
-    targetPostId: input.targetPostId,
-    expectedSourceMastodonAccountId:
-      input.expectedSourceMastodonAccountId ?? null,
-    expectedSourceMastodonStatusId:
-      input.expectedSourceMastodonStatusId ?? null,
-    statusUrl: input.statusUrl,
-    oauthRegistrationId: input.oauthRegistrationId,
     canonicalActorUri: input.canonicalActorUri,
-    canonicalStatusUri: input.canonicalStatusUri ?? null,
-    renewalLinkId: input.purpose === "renewal" ? input.subjectId : undefined,
-    eventId: input.eventId,
-    expectedHomeMastodonAccountId: input.expectedHomeMastodonAccountId,
     expiresAt,
-  });
+  };
+  input.attempts.set(
+    input.purpose === "creation"
+      ? {
+          ...attemptBase,
+          purpose: "creation",
+          creationLinkId: input.creationLinkId,
+          targetPostId: input.targetPostId,
+          expectedSourceMastodonAccountId:
+            input.expectedSourceMastodonAccountId,
+          expectedSourceMastodonStatusId: input.expectedSourceMastodonStatusId,
+          statusUrl: input.statusUrl,
+          canonicalStatusUri: input.canonicalStatusUri,
+        }
+      : {
+          ...attemptBase,
+          purpose: "renewal",
+          renewalLinkId: input.renewalLinkId,
+          eventId: input.eventId,
+          expectedSourceMastodonAccountId:
+            input.expectedSourceMastodonAccountId,
+        },
+  );
   return {
     ok: true,
     state,
@@ -745,7 +753,7 @@ export function beginBoundMastodonOAuthAttempt(input: {
       state,
       codeChallenge,
       codeChallengeMethod: "S256",
-      scopes: input.oauthClient.requiredScopes ?? REQUIRED_OAUTH_SCOPES,
+      scopes: input.oauthClient.requiredScopes,
     }),
   };
 }
@@ -754,10 +762,9 @@ export async function startMastodonOAuth(
   input: { creationToken: string; locale: Locale; now: Date },
   dependencies: {
     repository: CreationFlowRepository;
-    resolveInstanceOAuthClient?: (
+    resolveInstanceOAuthClient: (
       instanceConnectionId: string,
     ) => Promise<MastodonOAuthClient>;
-    oauthClient?: MastodonOAuthClient;
     attempts: OAuthAttemptStore;
     blockedMastodonOrigins?: ReadonlySet<string>;
   },
@@ -781,23 +788,13 @@ export async function startMastodonOAuth(
   }
   let oauthClient: MastodonOAuthClient;
   try {
-    if (dependencies.resolveInstanceOAuthClient) {
-      oauthClient = await dependencies.resolveInstanceOAuthClient(
-        link.instanceConnectionId,
-      );
-    } else if (dependencies.oauthClient) {
-      oauthClient = dependencies.oauthClient;
-    } else {
-      throw new Error("Mastodon instance client is unavailable");
-    }
+    oauthClient = await dependencies.resolveInstanceOAuthClient(
+      link.instanceConnectionId,
+    );
   } catch {
     return { ok: false, code: "instance_incompatible", redirectPath };
   }
-  const origin = normalizeOrigin(
-    oauthClient.origin ??
-      targetPost.homeInstanceOrigin ??
-      targetPost.instanceOrigin,
-  );
+  const origin = normalizeOrigin(oauthClient.origin);
   if (!origin) {
     return { ok: false, code: "instance_incompatible", redirectPath };
   }
@@ -806,20 +803,14 @@ export async function startMastodonOAuth(
   }
 
   const [organizerRepresentation, targetRepresentation] = await Promise.all([
-    organizer.homeMastodonAccountId &&
-    dependencies.repository.findAccountRepresentation
-      ? dependencies.repository.findAccountRepresentation({
-          instanceConnectionId: link.instanceConnectionId,
-          mastodonAccountId: organizer.homeMastodonAccountId,
-        })
-      : Promise.resolve(null),
-    targetPost.homeMastodonStatusId &&
-    dependencies.repository.findTargetPostRepresentation
-      ? dependencies.repository.findTargetPostRepresentation({
-          instanceConnectionId: link.instanceConnectionId,
-          mastodonStatusId: targetPost.homeMastodonStatusId,
-        })
-      : Promise.resolve(null),
+    dependencies.repository.findAccountRepresentationForConnection({
+      accountId: organizer.accountId,
+      instanceConnectionId: link.instanceConnectionId,
+    }),
+    dependencies.repository.findTargetPostRepresentationForConnection({
+      targetPostId: targetPost.targetPostId,
+      instanceConnectionId: link.instanceConnectionId,
+    }),
   ]);
   const expectedSourceMastodonAccountId =
     organizerRepresentation?.account.accountId === organizer.accountId
@@ -833,7 +824,7 @@ export async function startMastodonOAuth(
   return beginBoundMastodonOAuthAttempt({
     purpose: "creation",
     subjectToken: input.creationToken,
-    subjectId: link.creationLinkId,
+    creationLinkId: link.creationLinkId,
     locale: input.locale,
     now: input.now,
     oauthClient,
@@ -844,7 +835,6 @@ export async function startMastodonOAuth(
     expectedSourceMastodonAccountId,
     expectedSourceMastodonStatusId,
     statusUrl: targetPost.url,
-    oauthRegistrationId: link.oauthRegistrationId ?? null,
     canonicalActorUri: organizer.canonicalActorUri ?? null,
     canonicalStatusUri: targetPost.canonicalStatusUri ?? null,
     attempts: dependencies.attempts,
@@ -875,6 +865,8 @@ export async function completeMastodonOAuth(
   },
   dependencies: {
     repository: CreationFlowRepository;
+    // Accepted for isolated callers that retain a direct test double; the
+    // callback always uses the client captured by the bound attempt.
     oauthClient?: MastodonOAuthClient;
     attempts: OAuthAttemptStore;
     pendingGrants: PendingGrantStore;
@@ -961,12 +953,7 @@ export async function completeMastodonOAuth(
     return { ok: false, code: "oauth_exchange_failed", redirectPath };
   }
 
-  if (
-    !hasRequiredScopes(
-      grant.scopes,
-      attempt.oauthClient.requiredScopes ?? REQUIRED_OAUTH_SCOPES,
-    )
-  ) {
+  if (!hasRequiredScopes(grant.scopes, attempt.oauthClient.requiredScopes)) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
     return { ok: false, code: "insufficient_scope", redirectPath };
   }
@@ -974,7 +961,7 @@ export async function completeMastodonOAuth(
   const organizer = await dependencies.repository.findAccount(
     link.organizerAccountId,
   );
-  if (!organizer || !attempt.instanceConnectionId) {
+  if (!organizer) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
     return { ok: false, code: "author_mismatch", redirectPath };
   }
@@ -989,7 +976,7 @@ export async function completeMastodonOAuth(
     identity.canonicalActorUri !== attempt.canonicalActorUri;
   const sourceRepresentation = canonicalIdentityMatches
     ? null
-    : await dependencies.repository.findAccountRepresentation?.({
+    : await dependencies.repository.findAccountRepresentation({
         instanceConnectionId: attempt.instanceConnectionId,
         mastodonAccountId: identity.id,
       });
@@ -1010,8 +997,7 @@ export async function completeMastodonOAuth(
     targetPost.targetPostId !== attempt.targetPostId ||
     (targetPost.visibility !== "public" &&
       targetPost.visibility !== "unlisted") ||
-    !attempt.statusUrl ||
-    !attempt.oauthClient.resolveStatus
+    !attempt.statusUrl
   ) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
     return { ok: false, code: "target_mismatch", redirectPath };
@@ -1033,7 +1019,7 @@ export async function completeMastodonOAuth(
       throw new Error("Resolved target author differs from OAuth identity");
     }
     const binding =
-      await dependencies.repository.bindResolvedInstanceRepresentations?.({
+      await dependencies.repository.bindResolvedInstanceRepresentations({
         instanceConnectionId: attempt.instanceConnectionId,
         account: {
           accountId: organizer.accountId,
@@ -1076,7 +1062,6 @@ export async function completeMastodonOAuth(
     credential: grant.accessToken,
     scopes: [...grant.scopes],
     origin: attempt.origin,
-    oauthRegistrationId: attempt.oauthRegistrationId,
     canonicalActorUri: attempt.canonicalActorUri,
     canonicalStatusUri: attempt.canonicalStatusUri,
     statusUrl: attempt.statusUrl,
@@ -1089,7 +1074,11 @@ export async function completeMastodonOAuth(
 }
 
 async function completeRenewalOAuth(
-  input: { attempt: OAuthAttempt; code: string; now: Date },
+  input: {
+    attempt: Extract<OAuthAttempt, { purpose: "renewal" }>;
+    code: string;
+    now: Date;
+  },
   dependencies: {
     repository: CreationFlowRepository;
     credentialEncryptionKey?: string;
@@ -1100,11 +1089,7 @@ async function completeRenewalOAuth(
   const redirectPath = `/${attempt.locale}/renew/${encodeURIComponent(
     attempt.creationToken,
   )}`;
-  if (
-    !dependencies.repository.findAuthorizationRenewalContextByTokenDigest ||
-    !dependencies.repository.replaceEventAuthorizationFromRenewal ||
-    !dependencies.credentialEncryptionKey
-  ) {
+  if (!dependencies.credentialEncryptionKey) {
     return { ok: false, code: "renewal_failed", redirectPath };
   }
   const context =
@@ -1116,13 +1101,27 @@ async function completeRenewalOAuth(
     context.link.renewalLinkId !== attempt.renewalLinkId ||
     context.link.eventId !== attempt.eventId ||
     context.link.organizerAccountId !== context.organizer.accountId ||
-    context.link.oauthRegistrationId !== attempt.oauthRegistrationId ||
-    context.authorization.oauthRegistrationId !== attempt.oauthRegistrationId ||
-    context.authorization.instanceOrigin !== attempt.origin ||
-    context.registration?.instanceOrigin !== attempt.origin ||
-    context.registration?.status !== "active" ||
+    context.link.instanceConnectionId !== attempt.instanceConnectionId ||
+    context.authorization.instanceConnectionId !==
+      attempt.instanceConnectionId ||
+    context.connection.instanceConnectionId !== attempt.instanceConnectionId ||
+    context.connection.instanceOrigin !== attempt.origin ||
+    context.connection.status !== "active" ||
     context.event.state !== "active" ||
     context.authorization.credentialState !== "active"
+  ) {
+    return { ok: false, code: "renewal_not_available", redirectPath };
+  }
+  const boundRepresentation =
+    await dependencies.repository.findAccountRepresentationForConnection({
+      accountId: context.organizer.accountId,
+      instanceConnectionId: attempt.instanceConnectionId,
+    });
+  if (
+    !boundRepresentation ||
+    boundRepresentation.account.accountId !== context.organizer.accountId ||
+    boundRepresentation.representation.mastodonAccountId !==
+      attempt.expectedSourceMastodonAccountId
   ) {
     return { ok: false, code: "renewal_not_available", redirectPath };
   }
@@ -1153,14 +1152,14 @@ async function completeRenewalOAuth(
       grant.accessToken,
       attempt.canonicalActorUri,
     );
+    const canonicalIdentityConflicts =
+      attempt.canonicalActorUri !== null &&
+      identity.canonicalActorUri != null &&
+      identity.canonicalActorUri !== attempt.canonicalActorUri;
     if (
-      !attempt.canonicalActorUri ||
-      identity.canonicalActorUri !== attempt.canonicalActorUri ||
-      identity.id !== attempt.expectedHomeMastodonAccountId ||
-      !hasRequiredScopes(
-        grant.scopes,
-        attempt.oauthClient.requiredScopes ?? REQUIRED_OAUTH_SCOPES,
-      )
+      canonicalIdentityConflicts ||
+      identity.id !== attempt.expectedSourceMastodonAccountId ||
+      !hasRequiredScopes(grant.scopes, attempt.oauthClient.requiredScopes)
     ) {
       await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
       return { ok: false, code: "author_mismatch", redirectPath };
@@ -1169,7 +1168,7 @@ async function completeRenewalOAuth(
       await dependencies.repository.replaceEventAuthorizationFromRenewal({
         tokenDigest: digestCreationToken(attempt.creationToken),
         organizerAccountId: context.organizer.accountId,
-        oauthRegistrationId: attempt.oauthRegistrationId,
+        instanceConnectionId: attempt.instanceConnectionId,
         encryptedCredential: JSON.stringify(
           encryptCredential(
             grant.accessToken,
@@ -1250,11 +1249,11 @@ export async function confirmPublicGiveawayWithDependencies(
     defaultTitle?: string;
     createPublicId?: () => string;
     createPublicUrl?: (publicId: string) => string;
-    revalidatePendingGrant?: (input: {
+    revalidatePendingGrant: (input: {
       grant: PendingOAuthGrant;
       visibility: "public" | "unlisted";
     }) => Promise<void>;
-    discardPendingGrant?: (grant: PendingOAuthGrant) => Promise<void>;
+    discardPendingGrant: (grant: PendingOAuthGrant) => Promise<void>;
   },
 ): Promise<ConfirmationActionState> {
   const values = readConfirmationValues(input.formData);
@@ -1289,8 +1288,8 @@ export async function confirmPublicGiveawayWithDependencies(
           displayTimezone: "Asia/Shanghai",
           winnerCount: 1,
           eligibilityRule: "favorite_only",
-          scopeSet: null,
-          encryptedCredential: null,
+          scopeSet: [],
+          encryptedCredential: "",
           instanceConnectionId: link.instanceConnectionId,
           closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
           eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
@@ -1400,27 +1399,20 @@ export async function confirmPublicGiveawayWithDependencies(
   ) {
     return { status: "error", code: "invalid_link", values };
   }
-  if (dependencies.revalidatePendingGrant) {
-    try {
-      await dependencies.revalidatePendingGrant({
-        grant,
-        visibility: targetPost.visibility,
-      });
-    } catch {
-      dependencies.pendingGrants.delete(input.sessionReference);
-      await dependencies.discardPendingGrant?.(grant).catch(() => undefined);
-      return { status: "error", code: "authorization_invalid", values };
-    }
+  try {
+    await dependencies.revalidatePendingGrant({
+      grant,
+      visibility: targetPost.visibility,
+    });
+  } catch {
+    dependencies.pendingGrants.delete(input.sessionReference);
+    await dependencies.discardPendingGrant(grant).catch(() => undefined);
+    return { status: "error", code: "authorization_invalid", values };
   }
 
-  const encryptedCredential = grant
-    ? JSON.stringify(
-        encryptCredential(
-          grant.credential,
-          dependencies.credentialEncryptionKey,
-        ),
-      )
-    : null;
+  const encryptedCredential = JSON.stringify(
+    encryptCredential(grant.credential, dependencies.credentialEncryptionKey),
+  );
   let creationResult: Awaited<
     ReturnType<CreationFlowRepository["createEventWithAuthorization"]>
   >;
@@ -1434,11 +1426,9 @@ export async function confirmPublicGiveawayWithDependencies(
         displayTimezone: values.displayTimezone,
         winnerCount,
         eligibilityRule: "favorite_only",
-        scopeSet: grant ? [...grant.scopes] : null,
+        scopeSet: [...grant.scopes],
         encryptedCredential,
         instanceConnectionId: grant.instanceConnectionId,
-        instanceOrigin: grant.origin ?? targetPost.instanceOrigin,
-        oauthRegistrationId: grant.oauthRegistrationId ?? null,
         closeTaskIdempotencyKey: `close_public_giveaway:${link.creationLinkId}`,
         eventPublicationTaskIdempotencyKey: `publish_event_notification:${link.creationLinkId}`,
         now: input.now,
@@ -1568,9 +1558,9 @@ async function revokeIssuedToken(
   accessToken: string,
 ): Promise<void> {
   try {
-    await oauthClient.revoke?.(accessToken);
+    await oauthClient.revoke(accessToken);
   } catch {
-    // Local disposal is mandatory even when remote revocation is unconfirmed.
+    // Local disposal is mandatory even when server-side revocation is unconfirmed.
   }
 }
 

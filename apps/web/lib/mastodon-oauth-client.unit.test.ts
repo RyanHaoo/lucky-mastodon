@@ -79,7 +79,7 @@ describe("Mastodon OAuth transport", () => {
     });
 
     await expect(
-      client.resolveStatus?.("token-1", {
+      client.resolveStatus("token-1", {
         canonicalStatusUri: "https://social.example/users/organizer/statuses/1",
         statusUrl: "https://social.example/@organizer/1",
         canonicalActorUri: "https://social.example/users/organizer",
@@ -224,7 +224,7 @@ describe("remote Mastodon OAuth transport", () => {
       canonicalActorUri: "https://remote.example/users/organizer",
     });
     await expect(
-      client.resolveStatus?.("remote-user-token", {
+      client.resolveStatus("remote-user-token", {
         canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
         statusUrl: "https://remote.example/@organizer/1",
         canonicalActorUri: "https://remote.example/users/organizer",
@@ -237,7 +237,7 @@ describe("remote Mastodon OAuth transport", () => {
       canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
       canonicalActorUri: "https://remote.example/users/organizer",
     });
-    await client.revoke?.("remote-user-token");
+    await client.revoke("remote-user-token");
 
     expect(
       requests.every(({ url }) => url.origin === "https://remote.example"),

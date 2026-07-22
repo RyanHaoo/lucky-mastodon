@@ -108,7 +108,7 @@ export interface PublicGiveawayTimeline {
 export interface GlobalAccountIdentityProjection {
   accountId: string;
   canonicalActorUri: string | null;
-  fallbackIdentityKey: string | null;
+  fallbackIdentityKey: string;
   acct: string;
   url: string | null;
   representations: readonly {
@@ -120,7 +120,7 @@ export interface GlobalAccountIdentityProjection {
 export interface GlobalTargetPostIdentityProjection {
   targetPostId: string;
   canonicalStatusUri: string | null;
-  fallbackIdentityKey: string | null;
+  fallbackIdentityKey: string;
   url: string;
   authorAccountId: string;
   representations: readonly {

@@ -1,9 +1,121 @@
 {
-  "id": "03ee8702-8979-42f4-b04b-b2bd9d5d9ad1",
+  "id": "a04334f9-a00f-4be3-ae70-c740e5e9dff1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.account_representations": {
+      "name": "account_representations",
+      "schema": "",
+      "columns": {
+        "account_representation_id": {
+          "name": "account_representation_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "instance_connection_id": {
+          "name": "instance_connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mastodon_account_id": {
+          "name": "mastodon_account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_representations_connection_external_id_unique": {
+          "name": "account_representations_connection_external_id_unique",
+          "columns": [
+            {
+              "expression": "instance_connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "mastodon_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "account_representations_account_connection_unique": {
+          "name": "account_representations_account_connection_unique",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "instance_connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_representations_account_id_accounts_account_id_fk": {
+          "name": "account_representations_account_id_accounts_account_id_fk",
+          "tableFrom": "account_representations",
+          "tableTo": "accounts",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["account_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "account_representations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk": {
+          "name": "account_representations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk",
+          "tableFrom": "account_representations",
+          "tableTo": "mastodon_instance_connections",
+          "columnsFrom": ["instance_connection_id"],
+          "columnsTo": ["instance_connection_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_representations_external_id_nonempty": {
+          "name": "account_representations_external_id_nonempty",
+          "value": "length(\"account_representations\".\"mastodon_account_id\") > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.accounts": {
       "name": "accounts",
       "schema": "",
@@ -15,14 +127,14 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "instance_origin": {
-          "name": "instance_origin",
+        "canonical_actor_uri": {
+          "name": "canonical_actor_uri",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "mastodon_account_id": {
-          "name": "mastodon_account_id",
+        "fallback_identity_key": {
+          "name": "fallback_identity_key",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -39,6 +151,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
         "last_seen_at": {
           "name": "last_seen_at",
           "type": "timestamp with time zone",
@@ -48,23 +167,18 @@
         }
       },
       "indexes": {
-        "accounts_instance_external_id_unique": {
-          "name": "accounts_instance_external_id_unique",
+        "accounts_canonical_actor_uri_unique": {
+          "name": "accounts_canonical_actor_uri_unique",
           "columns": [
             {
-              "expression": "instance_origin",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "mastodon_account_id",
+              "expression": "canonical_actor_uri",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
+          "where": "\"accounts\".\"canonical_actor_uri\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -72,7 +186,143 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "accounts_fallback_identity_key_unique": {
+          "name": "accounts_fallback_identity_key_unique",
+          "nullsNotDistinct": false,
+          "columns": ["fallback_identity_key"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.authorization_renewal_links": {
+      "name": "authorization_renewal_links",
+      "schema": "",
+      "columns": {
+        "renewal_link_id": {
+          "name": "renewal_link_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organizer_account_id": {
+          "name": "organizer_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "instance_connection_id": {
+          "name": "instance_connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_digest": {
+          "name": "token_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encrypted_token": {
+          "name": "encrypted_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delivery_publication_id": {
+          "name": "delivery_publication_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "authorization_renewal_links_organizer_idx": {
+          "name": "authorization_renewal_links_organizer_idx",
+          "columns": [
+            {
+              "expression": "organizer_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "authorization_renewal_links_event_id_public_giveaways_event_id_fk": {
+          "name": "authorization_renewal_links_event_id_public_giveaways_event_id_fk",
+          "tableFrom": "authorization_renewal_links",
+          "tableTo": "public_giveaways",
+          "columnsFrom": ["event_id"],
+          "columnsTo": ["event_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "authorization_renewal_links_organizer_account_id_accounts_account_id_fk": {
+          "name": "authorization_renewal_links_organizer_account_id_accounts_account_id_fk",
+          "tableFrom": "authorization_renewal_links",
+          "tableTo": "accounts",
+          "columnsFrom": ["organizer_account_id"],
+          "columnsTo": ["account_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "authorization_renewal_links_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk": {
+          "name": "authorization_renewal_links_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk",
+          "tableFrom": "authorization_renewal_links",
+          "tableTo": "mastodon_instance_connections",
+          "columnsFrom": ["instance_connection_id"],
+          "columnsTo": ["instance_connection_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "authorization_renewal_links_event_id_unique": {
+          "name": "authorization_renewal_links_event_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["event_id"]
+        },
+        "authorization_renewal_links_token_digest_unique": {
+          "name": "authorization_renewal_links_token_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": ["token_digest"]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -134,6 +384,12 @@
         },
         "mastodon_status_id": {
           "name": "mastodon_status_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mastodon_status_url": {
+          "name": "mastodon_status_url",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -233,9 +489,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "mastodon_account_id": {
-          "name": "mastodon_account_id",
-          "type": "text",
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
@@ -257,12 +513,21 @@
           "columnsTo": ["snapshot_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "candidate_exclusions_account_id_accounts_account_id_fk": {
+          "name": "candidate_exclusions_account_id_accounts_account_id_fk",
+          "tableFrom": "candidate_exclusions",
+          "tableTo": "accounts",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["account_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
-        "candidate_exclusions_snapshot_id_mastodon_account_id_pk": {
-          "name": "candidate_exclusions_snapshot_id_mastodon_account_id_pk",
-          "columns": ["snapshot_id", "mastodon_account_id"]
+        "candidate_exclusions_snapshot_id_account_id_pk": {
+          "name": "candidate_exclusions_snapshot_id_account_id_pk",
+          "columns": ["snapshot_id", "account_id"]
         }
       },
       "uniqueConstraints": {},
@@ -446,6 +711,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "display_acct": {
+          "name": "display_acct",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {
@@ -525,6 +796,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "instance_connection_id": {
+          "name": "instance_connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "token_digest": {
           "name": "token_digest",
           "type": "text",
@@ -548,6 +825,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "ai_assistance_attempt_count": {
+          "name": "ai_assistance_attempt_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "delivery_publication_id": {
           "name": "delivery_publication_id",
@@ -598,6 +882,15 @@
           "columnsTo": ["account_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "creation_links_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk": {
+          "name": "creation_links_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk",
+          "tableFrom": "creation_links",
+          "tableTo": "mastodon_instance_connections",
+          "columnsFrom": ["instance_connection_id"],
+          "columnsTo": ["instance_connection_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -614,7 +907,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "creation_links_ai_assistance_attempt_count_check": {
+          "name": "creation_links_ai_assistance_attempt_count_check",
+          "value": "\"creation_links\".\"ai_assistance_attempt_count\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.durable_tasks": {
@@ -760,6 +1058,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "instance_connection_id": {
+          "name": "instance_connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "scope_set": {
           "name": "scope_set",
           "type": "text[]",
@@ -770,7 +1074,15 @@
           "name": "encrypted_credential",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "credential_state": {
+          "name": "credential_state",
+          "type": "authorization_credential_state",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
         },
         "created_at": {
           "name": "created_at",
@@ -779,8 +1091,32 @@
           "notNull": true,
           "default": "now()"
         },
+        "replaced_at": {
+          "name": "replaced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "revoked_at": {
           "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revocation_attempted_at": {
+          "name": "revocation_attempted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revocation_outcome_code": {
+          "name": "revocation_outcome_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credential_deleted_at": {
+          "name": "credential_deleted_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -821,6 +1157,15 @@
           "columnsTo": ["account_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "event_authorizations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk": {
+          "name": "event_authorizations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk",
+          "tableFrom": "event_authorizations",
+          "tableTo": "mastodon_instance_connections",
+          "columnsFrom": ["instance_connection_id"],
+          "columnsTo": ["instance_connection_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -832,7 +1177,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "event_authorizations_credential_state_check": {
+          "name": "event_authorizations_credential_state_check",
+          "value": "(\"event_authorizations\".\"credential_state\" IN ('active', 'cleanup_pending') AND \"event_authorizations\".\"encrypted_credential\" IS NOT NULL AND \"event_authorizations\".\"credential_deleted_at\" IS NULL) OR (\"event_authorizations\".\"credential_state\" = 'deleted' AND \"event_authorizations\".\"encrypted_credential\" IS NULL AND \"event_authorizations\".\"revocation_attempted_at\" IS NOT NULL AND \"event_authorizations\".\"revocation_outcome_code\" IS NOT NULL AND \"event_authorizations\".\"credential_deleted_at\" IS NOT NULL)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.inbound_notifications": {
@@ -923,6 +1273,136 @@
       },
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.mastodon_instance_connections": {
+      "name": "mastodon_instance_connections",
+      "schema": "",
+      "columns": {
+        "instance_connection_id": {
+          "name": "instance_connection_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "instance_origin": {
+          "name": "instance_origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credential_source": {
+          "name": "credential_source",
+          "type": "instance_connection_credential_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "registration_key": {
+          "name": "registration_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "redirect_uri": {
+          "name": "redirect_uri",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_set": {
+          "name": "scope_set",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "registration_version": {
+          "name": "registration_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "encrypted_client_secret": {
+          "name": "encrypted_client_secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "instance_connection_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_validated_at": {
+          "name": "last_validated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "invalidated_at": {
+          "name": "invalidated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_failure_code": {
+          "name": "last_failure_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "mastodon_instance_connections_active_origin_unique": {
+          "name": "mastodon_instance_connections_active_origin_unique",
+          "columns": [
+            {
+              "expression": "instance_origin",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"mastodon_instance_connections\".\"status\" = 'active'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mastodon_instance_connections_registration_key_unique": {
+          "name": "mastodon_instance_connections_registration_key_unique",
+          "nullsNotDistinct": false,
+          "columns": ["registration_key"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "mastodon_instance_connections_credentials_check": {
+          "name": "mastodon_instance_connections_credentials_check",
+          "value": "(\"mastodon_instance_connections\".\"credential_source\" = 'configured' AND \"mastodon_instance_connections\".\"client_id\" IS NULL AND \"mastodon_instance_connections\".\"encrypted_client_secret\" IS NULL) OR (\"mastodon_instance_connections\".\"credential_source\" = 'dynamic' AND \"mastodon_instance_connections\".\"client_id\" IS NOT NULL AND \"mastodon_instance_connections\".\"encrypted_client_secret\" IS NOT NULL)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.public_giveaways": {
@@ -1184,6 +1664,118 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.target_post_representations": {
+      "name": "target_post_representations",
+      "schema": "",
+      "columns": {
+        "target_post_representation_id": {
+          "name": "target_post_representation_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "target_post_id": {
+          "name": "target_post_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "instance_connection_id": {
+          "name": "instance_connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mastodon_status_id": {
+          "name": "mastodon_status_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "target_post_representations_connection_external_id_unique": {
+          "name": "target_post_representations_connection_external_id_unique",
+          "columns": [
+            {
+              "expression": "instance_connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "mastodon_status_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "target_post_representations_target_connection_unique": {
+          "name": "target_post_representations_target_connection_unique",
+          "columns": [
+            {
+              "expression": "target_post_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "instance_connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "target_post_representations_target_post_id_target_posts_target_post_id_fk": {
+          "name": "target_post_representations_target_post_id_target_posts_target_post_id_fk",
+          "tableFrom": "target_post_representations",
+          "tableTo": "target_posts",
+          "columnsFrom": ["target_post_id"],
+          "columnsTo": ["target_post_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "target_post_representations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk": {
+          "name": "target_post_representations_instance_connection_id_mastodon_instance_connections_instance_connection_id_fk",
+          "tableFrom": "target_post_representations",
+          "tableTo": "mastodon_instance_connections",
+          "columnsFrom": ["instance_connection_id"],
+          "columnsTo": ["instance_connection_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "target_post_representations_external_id_nonempty": {
+          "name": "target_post_representations_external_id_nonempty",
+          "value": "length(\"target_post_representations\".\"mastodon_status_id\") > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.target_posts": {
       "name": "target_posts",
       "schema": "",
@@ -1195,14 +1787,14 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "instance_origin": {
-          "name": "instance_origin",
+        "canonical_status_uri": {
+          "name": "canonical_status_uri",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "mastodon_status_id": {
-          "name": "mastodon_status_id",
+        "fallback_identity_key": {
+          "name": "fallback_identity_key",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -1232,8 +1824,28 @@
           "primaryKey": false,
           "notNull": true
         },
+        "content_warning_snapshot": {
+          "name": "content_warning_snapshot",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "published_at": {
+          "name": "published_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "observed_at": {
           "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "created_at": {
+          "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
@@ -1241,23 +1853,18 @@
         }
       },
       "indexes": {
-        "target_posts_instance_external_id_unique": {
-          "name": "target_posts_instance_external_id_unique",
+        "target_posts_canonical_status_uri_unique": {
+          "name": "target_posts_canonical_status_uri_unique",
           "columns": [
             {
-              "expression": "instance_origin",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "mastodon_status_id",
+              "expression": "canonical_status_uri",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
+          "where": "\"target_posts\".\"canonical_status_uri\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1290,7 +1897,13 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "target_posts_fallback_identity_key_unique": {
+          "name": "target_posts_fallback_identity_key_unique",
+          "nullsNotDistinct": false,
+          "columns": ["fallback_identity_key"]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1550,6 +2163,11 @@
     }
   },
   "enums": {
+    "public.authorization_credential_state": {
+      "name": "authorization_credential_state",
+      "schema": "public",
+      "values": ["active", "cleanup_pending", "deleted"]
+    },
     "public.giveaway_state": {
       "name": "giveaway_state",
       "schema": "public",
@@ -1561,6 +2179,16 @@
         "result_published",
         "failed"
       ]
+    },
+    "public.instance_connection_credential_source": {
+      "name": "instance_connection_credential_source",
+      "schema": "public",
+      "values": ["configured", "dynamic"]
+    },
+    "public.instance_connection_status": {
+      "name": "instance_connection_status",
+      "schema": "public",
+      "values": ["active", "retired", "invalid"]
     },
     "public.notification_processing_state": {
       "name": "notification_processing_state",
@@ -1575,7 +2203,8 @@
         "event_notification",
         "result_notification",
         "unsupported_feedback",
-        "failure_feedback"
+        "failure_feedback",
+        "authorization_renewal"
       ]
     },
     "public.publication_state": {

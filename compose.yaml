@@ -79,6 +79,8 @@ services:
     environment:
       <<: *core-environment
       MASTODON_BOT_ACCESS_TOKEN: ${MASTODON_BOT_ACCESS_TOKEN:?Set MASTODON_BOT_ACCESS_TOKEN in .env}
+      MASTODON_CLIENT_ID: ${MASTODON_CLIENT_ID:?Set MASTODON_CLIENT_ID in .env}
+      MASTODON_CLIENT_SECRET: ${MASTODON_CLIENT_SECRET:?Set MASTODON_CLIENT_SECRET in .env}
     healthcheck:
       test:
         [

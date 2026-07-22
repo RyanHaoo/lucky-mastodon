@@ -35,41 +35,25 @@ afterAll(async () => {
 
 async function createEvent(winnerCount = 1) {
   const suffix = randomUUID();
-  const organizer = await repository.upsertAccount({
-    instanceOrigin: "https://social.test",
+  const connection = await getTestConnection();
+  const organizerIdentity = await repository.upsertAccountIdentity({
+    instanceConnectionId: connection.instanceConnectionId,
     mastodonAccountId: `organizer-${suffix}`,
-    acct: `organizer-${suffix}`,
+    acct: `organizer-${suffix}@social.test`,
   });
-  const targetPost = await repository.upsertTargetPost({
-    instanceOrigin: "https://social.test",
+  if (organizerIdentity.kind !== "resolved")
+    throw new Error("account conflict");
+  const organizer = organizerIdentity.account;
+  const targetIdentity = await repository.upsertTargetPostIdentity({
+    instanceConnectionId: connection.instanceConnectionId,
     mastodonStatusId: `status-${suffix}`,
     url: `https://social.test/@organizer/${suffix}`,
     visibility: "public",
     authorAccountId: organizer.accountId,
     contentSnapshot: "Giveaway",
   });
-  const connection = await repository.createOrGetMastodonInstanceConnection({
-    instanceOrigin: "https://social.test",
-    credentialSource: "configured",
-    registrationKey: "configured-social-v1",
-    redirectUri: "https://app.test/api/auth/mastodon/callback",
-    scopeSet: ["read:accounts", "read:statuses"],
-    registrationVersion: "v1",
-  });
-  const binding = await repository.bindResolvedInstanceRepresentations({
-    instanceConnectionId: connection.instanceConnectionId,
-    account: {
-      accountId: organizer.accountId,
-      mastodonAccountId: organizer.mastodonAccountId,
-    },
-    targetPost: {
-      targetPostId: targetPost.targetPostId,
-      mastodonStatusId: targetPost.mastodonStatusId,
-    },
-  });
-  if (binding.kind !== "resolved") {
-    throw new Error("Test creation source did not bind.");
-  }
+  if (targetIdentity.kind !== "resolved") throw new Error("target conflict");
+  const targetPost = targetIdentity.targetPost;
   const link = await repository.createCreationLink({
     targetPostId: targetPost.targetPostId,
     organizerAccountId: organizer.accountId,
@@ -92,7 +76,36 @@ async function createEvent(winnerCount = 1) {
     eventPublicationTaskIdempotencyKey: `publish-event-${suffix}`,
     now: new Date("2030-01-01T00:00:00.000Z"),
   });
-  return { event, organizer, targetPost };
+  return { event, organizer, targetPost, connection };
+}
+
+async function getTestConnection() {
+  const active = await repository.findActiveMastodonInstanceConnectionByOrigin(
+    "https://social.test",
+  );
+  if (active) return active;
+  return repository.createOrGetMastodonInstanceConnection({
+    instanceOrigin: "https://social.test",
+    credentialSource: "configured",
+    registrationKey: `configured-social-${randomUUID()}`,
+    redirectUri: "https://app.test/api/auth/mastodon/callback",
+    scopeSet: ["read:accounts", "read:statuses"],
+    registrationVersion: "v1",
+  });
+}
+
+async function upsertTestAccount(input: {
+  mastodonAccountId: string;
+  acct: string;
+  canonicalActorUri?: string;
+}) {
+  const connection = await getTestConnection();
+  const identity = await repository.upsertAccountIdentity({
+    instanceConnectionId: connection.instanceConnectionId,
+    ...input,
+  });
+  if (identity.kind !== "resolved") throw new Error("account conflict");
+  return identity.account;
 }
 
 describe("resumable candidate freezing", () => {
@@ -110,7 +123,7 @@ describe("resumable candidate freezing", () => {
       snapshotId: snapshot.snapshotId,
       expectedCursor: "blocks:",
       nextCursor: "favorites:",
-      blockedMastodonAccountIds: ["blocked-account"],
+      blockedAccountIds: [],
       candidateAccountIds: [],
       now,
     });
@@ -120,44 +133,54 @@ describe("resumable candidate freezing", () => {
         snapshotId: snapshot.snapshotId,
         expectedCursor: "blocks:",
         nextCursor: "favorites:",
-        blockedMastodonAccountIds: ["ignored-duplicate-page"],
+        blockedAccountIds: [],
         candidateAccountIds: [],
         now,
       }),
     ).resolves.toMatchObject({ applied: false });
 
-    const eligible = await repository.upsertAccount({
-      instanceOrigin: "https://social.test",
+    const eligible = await upsertTestAccount({
       mastodonAccountId: "eligible-account",
-      acct: "eligible",
+      acct: "eligible@social.test",
     });
-    const blocked = await repository.upsertAccount({
-      instanceOrigin: "https://social.test",
+    const canonical = await upsertTestAccount({
+      mastodonAccountId: "canonical-account",
+      canonicalActorUri: "https://social.test/users/canonical",
+      acct: "canonical@social.test",
+    });
+    const blocked = await upsertTestAccount({
       mastodonAccountId: "blocked-account",
-      acct: "blocked",
+      acct: "blocked@social.test",
     });
     const page = await repository.persistFreezePage({
       snapshotId: snapshot.snapshotId,
       expectedCursor: "favorites:",
       nextCursor: "ready",
-      blockedMastodonAccountIds: [],
+      blockedAccountIds: [blocked.accountId],
       candidateAccountIds: [
         eligible.accountId,
+        canonical.accountId,
         blocked.accountId,
         eligible.accountId,
       ],
       now,
     });
-    expect(page).toMatchObject({ applied: true, observationCount: 2 });
+    expect(page).toMatchObject({ applied: true, observationCount: 3 });
 
     const inputs = await repository.listEligibleCandidateInputs(
       snapshot.snapshotId,
     );
     expect(inputs).toEqual([
       {
+        accountId: canonical.accountId,
+        canonicalMaterial: "https://social.test/users/canonical",
+        displayAcct: "canonical@social.test",
+      },
+      {
         accountId: eligible.accountId,
-        canonicalMaterial: "https://social.test\neligible-account",
-        displayAcct: "eligible",
+        canonicalMaterial:
+          "mastodon-account:https://social.test:eligible-account",
+        displayAcct: "eligible@social.test",
       },
     ]);
 
@@ -169,8 +192,9 @@ describe("resumable candidate freezing", () => {
         {
           accountId: eligible.accountId,
           canonicalPosition: 1,
-          canonicalMaterial: "https://social.test\neligible-account",
-          displayAcct: "eligible",
+          canonicalMaterial:
+            "mastodon-account:https://social.test:eligible-account",
+          displayAcct: "eligible@social.test",
         },
       ],
       snapshotDigest: "digest-one",
@@ -178,8 +202,7 @@ describe("resumable candidate freezing", () => {
     });
     expect(completed.status).toBe("complete");
 
-    await repository.upsertAccount({
-      instanceOrigin: "https://social.test",
+    await upsertTestAccount({
       mastodonAccountId: "eligible-account",
       acct: "renamed-after-freeze",
     });
@@ -209,7 +232,9 @@ describe("resumable candidate freezing", () => {
         .select()
         .from(candidates)
         .where(eq(candidates.snapshotId, snapshot.snapshotId)),
-    ).resolves.toEqual([expect.objectContaining({ displayAcct: "eligible" })]);
+    ).resolves.toEqual([
+      expect.objectContaining({ displayAcct: "eligible@social.test" }),
+    ]);
   });
 });
 
@@ -223,10 +248,9 @@ describe("immutable randomness and result persistence", () => {
       initialCursor: "ready",
       now,
     });
-    const candidate = await repository.upsertAccount({
-      instanceOrigin: "https://social.test",
+    const candidate = await upsertTestAccount({
       mastodonAccountId: `candidate-${event.eventId}`,
-      acct: "candidate",
+      acct: "candidate@social.test",
     });
     await repository.completeCandidateSnapshot({
       eventId: event.eventId,
@@ -237,7 +261,7 @@ describe("immutable randomness and result persistence", () => {
           accountId: candidate.accountId,
           canonicalPosition: 1,
           canonicalMaterial: `https://social.test\ncandidate-${event.eventId}`,
-          displayAcct: "candidate",
+          displayAcct: "candidate@social.test",
         },
       ],
       snapshotDigest: "snapshot-digest",

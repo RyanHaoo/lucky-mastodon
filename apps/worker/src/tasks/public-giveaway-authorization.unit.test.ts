@@ -11,108 +11,91 @@ function createRepository() {
     findEventAuthorization: vi.fn().mockResolvedValue({
       encryptedCredential: "encrypted-token",
       credentialState: "cleanup_pending",
-      instanceOrigin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
-    }),
-    findRemoteOauthRegistration: vi.fn().mockResolvedValue({
-      instanceOrigin: "https://remote.example",
-      clientId: "client-1",
-      encryptedClientSecret: "encrypted-secret",
+      instanceConnectionId: "connection-1",
     }),
     deleteEventAuthorizationCredential: vi.fn().mockResolvedValue(true),
   };
 }
 
 describe("cleanup_event_authorization", () => {
-  it("revokes a remote token once and always deletes its ciphertext", async () => {
-    const repository = createRepository();
-    const revokeRemoteToken = vi.fn().mockResolvedValue(undefined);
-    const handler = createCleanupEventAuthorizationHandler({
-      repository,
-      decryptCredential: (value) => `plain:${value}`,
-      revokeRemoteToken,
-      clock: () => new Date("2030-01-01T00:00:00.000Z"),
-    });
+  it.each(["configured", "dynamic"])(
+    "revokes a %s connection token once and always deletes its ciphertext",
+    async () => {
+      const repository = createRepository();
+      const revokeToken = vi.fn().mockResolvedValue(undefined);
+      const handler = createCleanupEventAuthorizationHandler({
+        repository,
+        decryptCredential: (value) => `plain:${value}`,
+        revokeToken,
+        clock: () => new Date("2030-01-01T00:00:00.000Z"),
+      });
 
-    await handler({ eventId: "event-1" });
+      await handler({ eventId: "event-1" });
 
-    expect(revokeRemoteToken).toHaveBeenCalledOnce();
-    expect(revokeRemoteToken).toHaveBeenCalledWith({
-      instanceOrigin: "https://remote.example",
-      accessToken: "plain:encrypted-token",
-      clientId: "client-1",
-      clientSecret: "plain:encrypted-secret",
-    });
-    expect(repository.deleteEventAuthorizationCredential).toHaveBeenCalledWith({
-      eventId: "event-1",
-      outcomeCode: "remote_revoked",
-      attemptedAt: new Date("2030-01-01T00:00:00.000Z"),
-    });
-  });
+      expect(revokeToken).toHaveBeenCalledOnce();
+      expect(revokeToken).toHaveBeenCalledWith({
+        instanceConnectionId: "connection-1",
+        accessToken: "plain:encrypted-token",
+      });
+      expect(
+        repository.deleteEventAuthorizationCredential,
+      ).toHaveBeenCalledWith({
+        eventId: "event-1",
+        outcomeCode: "instance_revoked",
+        attemptedAt: new Date("2030-01-01T00:00:00.000Z"),
+      });
+    },
+  );
 
   it("deletes ciphertext after an unconfirmed revocation without retrying", async () => {
     const repository = createRepository();
-    const revokeRemoteToken = vi.fn().mockRejectedValue(new Error("outage"));
+    const revokeToken = vi.fn().mockRejectedValue(new Error("outage"));
     const handler = createCleanupEventAuthorizationHandler({
       repository,
       decryptCredential: (value) => value,
-      revokeRemoteToken,
+      revokeToken,
     });
 
     await expect(handler({ eventId: "event-1" })).resolves.toBeUndefined();
 
-    expect(revokeRemoteToken).toHaveBeenCalledOnce();
+    expect(revokeToken).toHaveBeenCalledOnce();
     expect(repository.deleteEventAuthorizationCredential).toHaveBeenCalledWith(
       expect.objectContaining({
         eventId: "event-1",
-        outcomeCode: "remote_revocation_unconfirmed",
+        outcomeCode: "instance_revocation_unconfirmed",
       }),
     );
   });
 
-  it("is a no-op after deletion and directly deletes local credentials", async () => {
+  it("is a no-op after deletion", async () => {
     const repository = createRepository();
-    const revokeRemoteToken = vi.fn();
+    const revokeToken = vi.fn();
     const handler = createCleanupEventAuthorizationHandler({
       repository,
       decryptCredential: (value) => value,
-      revokeRemoteToken,
+      revokeToken,
     });
 
     vi.mocked(repository.findEventAuthorization).mockResolvedValueOnce({
       encryptedCredential: null,
       credentialState: "deleted",
-      instanceOrigin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
+      instanceConnectionId: "connection-1",
     });
     await handler({ eventId: "event-1" });
     expect(
       repository.deleteEventAuthorizationCredential,
     ).not.toHaveBeenCalled();
 
-    vi.mocked(repository.findEventAuthorization).mockResolvedValueOnce({
-      encryptedCredential: "encrypted-token",
-      credentialState: "cleanup_pending",
-      instanceOrigin: "https://bot.example",
-      oauthRegistrationId: null,
-    });
-    await handler({ eventId: "event-2" });
-    expect(revokeRemoteToken).not.toHaveBeenCalled();
-    expect(repository.deleteEventAuthorizationCredential).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventId: "event-2",
-        outcomeCode: "authorization_deleted",
-      }),
-    );
+    expect(revokeToken).not.toHaveBeenCalled();
   });
 
-  it("ignores missing or active authorization and deletes when registration is missing", async () => {
+  it("ignores missing or active authorization", async () => {
     const repository = createRepository();
-    const revokeRemoteToken = vi.fn();
+    const revokeToken = vi.fn();
     const handler = createCleanupEventAuthorizationHandler({
       repository,
       decryptCredential: (value) => value,
-      revokeRemoteToken,
+      revokeToken,
     });
 
     vi.mocked(repository.findEventAuthorization).mockResolvedValueOnce(null);
@@ -120,35 +103,20 @@ describe("cleanup_event_authorization", () => {
     vi.mocked(repository.findEventAuthorization).mockResolvedValueOnce({
       encryptedCredential: "token",
       credentialState: "active",
-      instanceOrigin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
+      instanceConnectionId: "connection-1",
     });
     await handler({ eventId: "active" });
     expect(
       repository.deleteEventAuthorizationCredential,
     ).not.toHaveBeenCalled();
-
-    vi.mocked(repository.findEventAuthorization).mockResolvedValueOnce({
-      encryptedCredential: "token",
-      credentialState: "cleanup_pending",
-      instanceOrigin: "https://remote.example",
-      oauthRegistrationId: "registration-1",
-    });
-    vi.mocked(repository.findRemoteOauthRegistration).mockResolvedValueOnce(
-      null,
-    );
-    await handler({ eventId: "missing-registration" });
-    expect(repository.deleteEventAuthorizationCredential).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventId: "missing-registration",
-        outcomeCode: "remote_revocation_unconfirmed",
-      }),
-    );
   });
 });
 
 describe("check_event_authorization", () => {
-  function healthRepository() {
+  function healthRepository(
+    instanceOrigin = "https://another.example",
+    instanceConnectionId = "connection-1",
+  ) {
     return {
       findEvent: vi.fn().mockResolvedValue({
         eventId: "event-1",
@@ -159,50 +127,61 @@ describe("check_event_authorization", () => {
       findEventAuthorization: vi.fn().mockResolvedValue({
         encryptedCredential: "encrypted-token",
         credentialState: "active",
-        instanceOrigin: "https://remote.example",
-        oauthRegistrationId: "registration-1",
+        instanceConnectionId,
       }),
       findAccount: vi.fn().mockResolvedValue({
-        canonicalActorUri: "https://remote.example/users/organizer",
-        homeMastodonAccountId: "home-organizer",
+        canonicalActorUri: `${instanceOrigin}/users/organizer`,
+      }),
+      findAccountRepresentationForConnection: vi.fn().mockResolvedValue({
+        representation: { mastodonAccountId: "instance-organizer" },
+      }),
+      findMastodonInstanceConnection: vi.fn().mockResolvedValue({
+        instanceOrigin,
+        status: "active",
       }),
       findAuthorizationRenewalLinkByEventId: vi.fn().mockResolvedValue(null),
       createOrGetAuthorizationRenewalLink: vi.fn().mockResolvedValue({}),
     };
   }
 
-  it("does nothing for valid credentials and creates one bounded link for invalid credentials", async () => {
-    const repository = healthRepository();
-    const checkAuthorization = vi.fn().mockResolvedValueOnce("valid");
-    const createRenewalSecret = vi.fn().mockReturnValue({
-      tokenDigest: "digest",
-      encryptedToken: "encrypted-renewal",
-      expiresAt: new Date("2030-01-03T00:00:00.000Z"),
-    });
-    const handler = createCheckEventAuthorizationHandler({
-      repository,
-      decryptCredential: () => "token",
-      createRenewalSecret,
-      checkAuthorization,
-      clock: () => new Date("2030-01-01T00:00:00.000Z"),
-    });
-    await handler({ eventId: "event-1" });
-    expect(createRenewalSecret).not.toHaveBeenCalled();
+  it.each([
+    ["configured", "https://bot.example", "connection-configured"],
+    ["dynamic", "https://another.example", "connection-dynamic"],
+  ] as const)(
+    "uses the same valid and invalid health contract for a %s connection",
+    async (_kind, instanceOrigin, instanceConnectionId) => {
+      const repository = healthRepository(instanceOrigin, instanceConnectionId);
+      const checkAuthorization = vi.fn().mockResolvedValueOnce("valid");
+      const createRenewalSecret = vi.fn().mockReturnValue({
+        tokenDigest: "digest",
+        encryptedToken: "encrypted-renewal",
+        expiresAt: new Date("2030-01-03T00:00:00.000Z"),
+      });
+      const handler = createCheckEventAuthorizationHandler({
+        repository,
+        decryptCredential: () => "token",
+        createRenewalSecret,
+        checkAuthorization,
+        clock: () => new Date("2030-01-01T00:00:00.000Z"),
+      });
+      await handler({ eventId: "event-1" });
+      expect(createRenewalSecret).not.toHaveBeenCalled();
 
-    checkAuthorization.mockResolvedValueOnce("invalid");
-    await handler({ eventId: "event-1" });
-    expect(repository.createOrGetAuthorizationRenewalLink).toHaveBeenCalledWith(
-      {
+      checkAuthorization.mockResolvedValueOnce("invalid");
+      await handler({ eventId: "event-1" });
+      expect(
+        repository.createOrGetAuthorizationRenewalLink,
+      ).toHaveBeenCalledWith({
         eventId: "event-1",
         organizerAccountId: "organizer-1",
-        oauthRegistrationId: "registration-1",
+        instanceConnectionId,
         tokenDigest: "digest",
         encryptedToken: "encrypted-renewal",
         expiresAt: new Date("2030-01-02T00:00:00.000Z"),
         publicationTaskRunAt: new Date("2030-01-01T00:00:00.000Z"),
-      },
-    );
-  });
+      });
+    },
+  );
 
   it("applies operator blocks prospectively only when invalid authorization needs renewal", async () => {
     const repository = healthRepository();
@@ -211,7 +190,7 @@ describe("check_event_authorization", () => {
       decryptCredential: () => "token",
       createRenewalSecret: vi.fn(),
       checkAuthorization: vi.fn().mockResolvedValue("invalid"),
-      blockedMastodonOrigins: new Set(["https://remote.example"]),
+      blockedMastodonOrigins: new Set(["https://another.example"]),
     });
     await handler({ eventId: "event-1" });
     expect(

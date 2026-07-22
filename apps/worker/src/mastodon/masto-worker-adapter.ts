@@ -1,14 +1,11 @@
 import {
   classifyMastodonError,
   MASTODON_ERROR_CODES,
-  type MastodonAccountDto,
   type MastodonMentionNotificationDto,
   type MastodonPublicationRequest,
   type NormalizedMastodonMentionNotification,
-  normalizeMastodonAccountPage,
   normalizeMastodonMentionNotification,
   normalizeMastodonPublicationResult,
-  normalizeTargetStatusReadResult,
 } from "@lucky-mastodon/mastodon";
 import {
   createRestAPIClient,
@@ -16,7 +13,6 @@ import {
   type mastodon,
 } from "masto";
 import type { MastodonPublicationResult } from "../tasks/public-giveaway-creation.js";
-import type { PublicGiveawayMastodonReader } from "../tasks/public-giveaway-result.js";
 import type { NotificationConnection } from "./notification-supervisor.js";
 
 interface MastoWorkerAdapterConfig {
@@ -33,7 +29,6 @@ export interface MastoWorkerAdapter {
   publish(
     request: MastodonPublicationRequest,
   ): Promise<MastodonPublicationResult>;
-  createEventReader(accessToken: string): PublicGiveawayMastodonReader;
   connectNotifications(): Promise<NotificationConnection>;
 }
 
@@ -95,44 +90,6 @@ export function createMastoWorkerAdapter(
         },
         request,
       );
-    },
-
-    createEventReader(accessToken: string): PublicGiveawayMastodonReader {
-      const organizerRest = createRestAPIClient({
-        url: mastodonApiOrigin,
-        accessToken,
-      });
-      return {
-        async readTargetStatus(request) {
-          const status = await organizerRest.v1.statuses
-            .$select(request.targetStatusId)
-            .fetch();
-          return normalizeTargetStatusReadResult(
-            toStatusDto(status),
-            mastodonOrigin,
-          );
-        },
-        listFavoriteAccounts(request) {
-          return fetchAccountPage({
-            mastodonApiOrigin,
-            mastodonOrigin,
-            accessToken,
-            pathname: `/api/v1/statuses/${encodeURIComponent(request.targetStatusId)}/favourited_by`,
-            cursor: request.cursor,
-            limit: request.limit,
-          });
-        },
-        listOrganizerBlocks(request) {
-          return fetchAccountPage({
-            mastodonApiOrigin,
-            mastodonOrigin,
-            accessToken,
-            pathname: "/api/v1/blocks",
-            cursor: request.cursor,
-            limit: request.limit,
-          });
-        },
-      };
     },
 
     async connectNotifications(): Promise<NotificationConnection> {
@@ -202,25 +159,6 @@ function toMentionNotificationDto(
   };
 }
 
-function toStatusDto(status: mastodon.v1.Status) {
-  return {
-    id: status.id,
-    created_at: status.createdAt,
-    uri: canonicalUriOrNull(status.uri),
-    url: status.url,
-    visibility: status.visibility,
-    spoiler_text: status.spoilerText,
-    content: status.content,
-    account: toAccountDto(status.account),
-    mentions: status.mentions.map((mention) => ({
-      id: mention.id,
-      username: mention.username,
-      acct: mention.acct,
-      url: mention.url,
-    })),
-  };
-}
-
 function toAccountDto(account: mastodon.v1.Account) {
   const accountWithUri = account as mastodon.v1.Account & {
     readonly uri?: string | null;
@@ -245,51 +183,4 @@ function canonicalUriOrNull(uri: string): string | null {
 
 function isNotFoundError(error: unknown): boolean {
   return classifyMastodonError(error) === MASTODON_ERROR_CODES.notFound;
-}
-
-async function fetchAccountPage(input: {
-  mastodonApiOrigin: string;
-  mastodonOrigin: string;
-  accessToken: string;
-  pathname: string;
-  cursor: string | null;
-  limit: number;
-}) {
-  const url = new URL(input.pathname, input.mastodonApiOrigin);
-  url.searchParams.set("limit", String(input.limit));
-  if (input.cursor) {
-    url.searchParams.set("max_id", input.cursor);
-  }
-  const response = await fetch(url, {
-    headers: { authorization: `Bearer ${input.accessToken}` },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
-    throw new Error(`Mastodon account page failed with ${response.status}`);
-  }
-  const body = await response.json();
-  if (!Array.isArray(body)) {
-    throw new TypeError("Mastodon account page must be an array");
-  }
-  return normalizeMastodonAccountPage(
-    {
-      accounts: body as MastodonAccountDto[],
-      nextCursor: readNextCursor(response.headers.get("link")),
-    },
-    input.mastodonOrigin,
-  );
-}
-
-function readNextCursor(linkHeader: string | null): string | null {
-  if (!linkHeader) {
-    return null;
-  }
-  for (const part of linkHeader.split(",")) {
-    const match = /^\s*<([^>]+)>;\s*rel="?next"?\s*$/.exec(part);
-    if (!match?.[1]) {
-      continue;
-    }
-    return new URL(match[1]).searchParams.get("max_id");
-  }
-  return null;
 }

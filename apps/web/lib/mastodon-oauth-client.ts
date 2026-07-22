@@ -233,7 +233,7 @@ function remoteOAuthClient(
         statusUrl: binding.statusUrl,
         mastodonStatusId: binding.sourceMastodonStatusId,
         canonicalActorUri: binding.canonicalActorUri,
-        homeMastodonAccountId: binding.sourceMastodonAccountId,
+        mastodonAccountId: binding.sourceMastodonAccountId,
         visibility: binding.visibility,
       };
       const status = await remote.resolveAuthoritativeStatus(
@@ -246,18 +246,6 @@ function remoteOAuthClient(
         canonicalStatusUri: status.uri,
         canonicalActorUri: status.author.canonicalActorUri,
       };
-    },
-    async readStatus(accessToken, binding) {
-      await remote.readAuthoritativeStatus(
-        accessToken,
-        binding.homeMastodonStatusId,
-        {
-          canonicalStatusUri: binding.canonicalStatusUri,
-          canonicalActorUri: binding.canonicalActorUri,
-          homeMastodonAccountId: binding.homeMastodonAccountId,
-          visibility: binding.visibility,
-        },
-      );
     },
     revoke(accessToken) {
       return remote.revokeToken({
