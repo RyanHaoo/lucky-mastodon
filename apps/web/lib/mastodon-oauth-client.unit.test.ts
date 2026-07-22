@@ -96,6 +96,9 @@ describe("remote Mastodon OAuth transport", () => {
             "read:accounts read:blocks read:favourites read:search read:statuses",
         });
       }
+      if (url.pathname === "/api/v2/instance") {
+        return Response.json({ domain: "remote.example" });
+      }
       if (url.pathname === "/api/v1/accounts/verify_credentials") {
         return Response.json({
           id: "home-account-1",

@@ -11,7 +11,11 @@ const mocks = vi.hoisted(() => ({
   remoteOauthFactory: vi.fn(),
   openDatabase: vi.fn(),
   pendingGrants: { kind: "pending-grants" },
-  repository: { kind: "repository", findRemoteOauthRegistration: vi.fn() },
+  repository: {
+    kind: "repository",
+    findMastodonInstanceConnection: vi.fn(),
+    findRemoteOauthRegistration: vi.fn(),
+  },
 }));
 
 vi.mock("@lucky-mastodon/db", () => ({
@@ -55,12 +59,14 @@ describe("public giveaway web runtime", () => {
     vi.resetModules();
     Object.assign(process.env, environment);
     delete process.env.MASTODON_API_ORIGIN;
+    delete process.env.MASTODON_BLOCKED_ORIGINS;
     delete (globalThis as Record<string, unknown>).luckyMastodonWebRuntime;
     delete (globalThis as Record<string, unknown>).luckyMastodonReadRuntime;
     mocks.openDatabase.mockReturnValue(mocks.connection);
     mocks.oauthFactory.mockReturnValue(mocks.oauthClient);
     mocks.remoteOauthFactory.mockReturnValue(mocks.remoteOauthClient);
     mocks.repository.findRemoteOauthRegistration.mockReset();
+    mocks.repository.findMastodonInstanceConnection.mockReset();
     mocks.remoteOauthClient.readStatus.mockReset();
     mocks.remoteOauthClient.revoke.mockReset();
   });
@@ -72,6 +78,7 @@ describe("public giveaway web runtime", () => {
       "LLM_MAX_REQUESTS_PER_CREATION_LINK",
       "LLM_REQUEST_TIMEOUT_MS",
       "MASTODON_API_ORIGIN",
+      "MASTODON_BLOCKED_ORIGINS",
     ]) {
       delete process.env[name];
     }
@@ -125,6 +132,20 @@ describe("public giveaway web runtime", () => {
     );
   });
 
+  it("rejects a configured Bot origin present in the normalized blocklist", async () => {
+    process.env.MASTODON_BLOCKED_ORIGINS =
+      " https://SOCIAL.EXAMPLE:443, https://other.example ";
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+
+    expect(() => getPublicGiveawayWebRuntime()).toThrow(
+      "MASTODON_ORIGIN must not be blocked by MASTODON_BLOCKED_ORIGINS.",
+    );
+    expect(mocks.openDatabase).not.toHaveBeenCalled();
+    expect(mocks.oauthFactory).not.toHaveBeenCalled();
+  });
+
   it("resolves, revalidates, and revokes an exact remote registration binding", async () => {
     mocks.repository.findRemoteOauthRegistration.mockResolvedValue({
       registrationId: "registration-1",
@@ -173,6 +194,47 @@ describe("public giveaway web runtime", () => {
       },
     );
     expect(mocks.remoteOauthClient.revoke).toHaveBeenCalledWith("remote-token");
+  });
+
+  it("resolves configured and dynamic providers through one instance connection boundary", async () => {
+    const { getPublicGiveawayWebRuntime } = await import(
+      "./public-giveaway-runtime"
+    );
+    const runtime = getPublicGiveawayWebRuntime();
+    mocks.repository.findMastodonInstanceConnection.mockResolvedValueOnce({
+      instanceConnectionId: "configured-connection",
+      instanceOrigin: "https://social.example",
+      credentialSource: "configured",
+      redirectUri: "https://app.example/api/auth/mastodon/callback",
+      status: "active",
+      clientId: null,
+      encryptedClientSecret: null,
+    });
+
+    await expect(
+      runtime.resolveInstanceOAuthClient("configured-connection"),
+    ).resolves.toBe(mocks.oauthClient);
+
+    mocks.repository.findMastodonInstanceConnection.mockResolvedValueOnce({
+      instanceConnectionId: "dynamic-connection",
+      instanceOrigin: "https://organizer.example",
+      credentialSource: "dynamic",
+      redirectUri: "https://app.example/api/auth/mastodon/callback",
+      status: "active",
+      clientId: "dynamic-client",
+      encryptedClientSecret: JSON.stringify({ version: 1 }),
+    });
+
+    await expect(
+      runtime.resolveInstanceOAuthClient("dynamic-connection"),
+    ).resolves.toBe(mocks.remoteOauthClient);
+    expect(mocks.remoteOauthFactory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        origin: "https://organizer.example",
+        clientId: "dynamic-client",
+        clientSecret: "remote-client-secret",
+      }),
+    );
   });
 
   it("rejects unregistered origins and incomplete remote grants", async () => {

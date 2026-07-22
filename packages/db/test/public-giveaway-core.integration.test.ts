@@ -10,15 +10,18 @@ import {
   PublicGiveawayRepository,
 } from "../src/public-giveaway-repositories.js";
 import {
+  accountRepresentations,
   authorizationRenewalLinks,
   candidateSnapshots,
   candidates,
   creationLinks,
   durableTasks,
   eventAuthorizations,
+  mastodonInstanceConnections,
   publicGiveaways,
   randomnessRecords,
   remoteOauthRegistrations,
+  targetPostRepresentations,
   targetPosts,
   winnerResults,
   winners,
@@ -88,7 +91,7 @@ describe("public giveaway product migration", () => {
   it("uses the baseline and additive persistence migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(4);
+    ).resolves.toBe(5);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -100,6 +103,7 @@ describe("public giveaway product migration", () => {
     expect(result.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([
         "accounts",
+        "account_representations",
         "authorization_renewal_links",
         "bot_publications",
         "candidate_snapshots",
@@ -108,15 +112,203 @@ describe("public giveaway product migration", () => {
         "durable_tasks",
         "event_authorizations",
         "inbound_notifications",
+        "mastodon_instance_connections",
         "public_giveaways",
         "randomness_records",
         "remote_oauth_registrations",
         "target_posts",
+        "target_post_representations",
         "web_sessions",
         "winner_results",
         "winners",
       ]),
     );
+  });
+});
+
+describe("unified Mastodon identity foundation", () => {
+  async function createConnection(input: {
+    origin: string;
+    key?: string;
+    credentialSource?: "configured" | "dynamic";
+  }) {
+    const credentialSource = input.credentialSource ?? "configured";
+    return repository.createOrGetMastodonInstanceConnection({
+      instanceOrigin: input.origin,
+      credentialSource,
+      registrationKey: input.key ?? `connection-${randomUUID()}`,
+      redirectUri: "https://app.test/api/auth/mastodon/callback",
+      scopeSet: ["read:accounts", "read:statuses"],
+      registrationVersion: "v1",
+      clientId: credentialSource === "dynamic" ? "dynamic-client" : null,
+      encryptedClientSecret:
+        credentialSource === "dynamic" ? "v1.encrypted-secret" : null,
+    });
+  }
+
+  it("keeps one active connection per origin under concurrent provisioning", async () => {
+    const suffix = randomUUID();
+    const input = {
+      instanceOrigin: `https://${suffix}.instance.test`,
+      credentialSource: "configured" as const,
+      registrationKey: `configured-${suffix}`,
+      redirectUri: "https://app.test/api/auth/mastodon/callback",
+      scopeSet: ["read:accounts", "read:statuses"],
+      registrationVersion: "v1",
+    };
+
+    const [first, second] = await Promise.all([
+      repository.createOrGetMastodonInstanceConnection(input),
+      repository.createOrGetMastodonInstanceConnection(input),
+    ]);
+
+    expect(second.instanceConnectionId).toBe(first.instanceConnectionId);
+    expect(first).toMatchObject({
+      credentialSource: "configured",
+      clientId: null,
+      encryptedClientSecret: null,
+      status: "active",
+    });
+    await expect(
+      database
+        .select()
+        .from(mastodonInstanceConnections)
+        .where(
+          eq(mastodonInstanceConnections.instanceOrigin, input.instanceOrigin),
+        ),
+    ).resolves.toHaveLength(1);
+  });
+
+  it("converges concurrent representation upserts and attaches a later actor URI", async () => {
+    const suffix = randomUUID();
+    const origin = `https://${suffix}.account.test`;
+    const connection = await createConnection({ origin });
+    const input = {
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `account-${suffix}`,
+      acct: `organizer@${suffix}.account.test`,
+      url: `${origin}/@organizer`,
+    };
+
+    const [first, second] = await Promise.all([
+      repository.upsertAccountIdentity(input),
+      repository.upsertAccountIdentity(input),
+    ]);
+    expect(first.kind).toBe("resolved");
+    expect(second.kind).toBe("resolved");
+    if (first.kind !== "resolved" || second.kind !== "resolved") {
+      throw new Error("Concurrent account identity did not resolve.");
+    }
+    expect(second.account.accountId).toBe(first.account.accountId);
+
+    const actorUri = `${origin}/users/organizer`;
+    const enriched = await repository.upsertAccountIdentity({
+      ...input,
+      canonicalActorUri: actorUri,
+    });
+    expect(enriched.kind).toBe("resolved");
+    if (enriched.kind !== "resolved") {
+      throw new Error("Account URI attachment did not resolve.");
+    }
+    expect(enriched.account).toMatchObject({
+      accountId: first.account.accountId,
+      canonicalActorUri: actorUri,
+      fallbackIdentityKey: `mastodon-account:${origin}:${input.mastodonAccountId}`,
+    });
+    await expect(
+      database
+        .select()
+        .from(accountRepresentations)
+        .where(eq(accountRepresentations.accountId, first.account.accountId)),
+    ).resolves.toHaveLength(1);
+  });
+
+  it("refuses to merge a canonical account with a different bound representation", async () => {
+    const suffix = randomUUID();
+    const firstOrigin = `https://${suffix}.first.test`;
+    const secondOrigin = `https://${suffix}.second.test`;
+    const [firstConnection, secondConnection] = await Promise.all([
+      createConnection({ origin: firstOrigin }),
+      createConnection({ origin: secondOrigin }),
+    ]);
+    const actorUri = `${firstOrigin}/users/organizer`;
+    const canonical = await repository.upsertAccountIdentity({
+      instanceConnectionId: firstConnection.instanceConnectionId,
+      mastodonAccountId: `first-${suffix}`,
+      canonicalActorUri: actorUri,
+      acct: `organizer@${suffix}.first.test`,
+    });
+    const represented = await repository.upsertAccountIdentity({
+      instanceConnectionId: secondConnection.instanceConnectionId,
+      mastodonAccountId: `second-${suffix}`,
+      acct: `different@${suffix}.second.test`,
+    });
+    expect(canonical.kind).toBe("resolved");
+    expect(represented.kind).toBe("resolved");
+
+    await expect(
+      repository.upsertAccountIdentity({
+        instanceConnectionId: secondConnection.instanceConnectionId,
+        mastodonAccountId: `second-${suffix}`,
+        canonicalActorUri: actorUri,
+        acct: `organizer@${suffix}.first.test`,
+      }),
+    ).resolves.toEqual({
+      kind: "identity_conflict",
+      reason: "canonical_representation_conflict",
+    });
+  });
+
+  it("binds a target representation once and attaches a later status URI", async () => {
+    const suffix = randomUUID();
+    const origin = `https://${suffix}.status.test`;
+    const connection = await createConnection({ origin });
+    const account = await repository.upsertAccountIdentity({
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `account-${suffix}`,
+      acct: `organizer@${suffix}.status.test`,
+    });
+    if (account.kind !== "resolved") {
+      throw new Error("Target author identity did not resolve.");
+    }
+    const input = {
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonStatusId: `status-${suffix}`,
+      url: `${origin}/@organizer/1`,
+      visibility: "public" as const,
+      authorAccountId: account.account.accountId,
+      contentSnapshot: "Giveaway",
+    };
+    const first = await repository.upsertTargetPostIdentity(input);
+    expect(first.kind).toBe("resolved");
+    if (first.kind !== "resolved") {
+      throw new Error("Target identity did not resolve.");
+    }
+    const statusUri = `${origin}/users/organizer/statuses/1`;
+    const enriched = await repository.upsertTargetPostIdentity({
+      ...input,
+      canonicalStatusUri: statusUri,
+    });
+    expect(enriched.kind).toBe("resolved");
+    if (enriched.kind !== "resolved") {
+      throw new Error("Target URI attachment did not resolve.");
+    }
+    expect(enriched.targetPost).toMatchObject({
+      targetPostId: first.targetPost.targetPostId,
+      canonicalStatusUri: statusUri,
+      fallbackIdentityKey: `mastodon-status:${origin}:${input.mastodonStatusId}`,
+    });
+    await expect(
+      database
+        .select()
+        .from(targetPostRepresentations)
+        .where(
+          eq(
+            targetPostRepresentations.targetPostId,
+            first.targetPost.targetPostId,
+          ),
+        ),
+    ).resolves.toHaveLength(1);
   });
 });
 

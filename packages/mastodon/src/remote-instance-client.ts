@@ -9,6 +9,7 @@ import {
   normalizeMastodonAccount,
   normalizeMastodonAccountPage,
   normalizeMastodonStatus,
+  normalizeMastodonWebfingerDomain,
   requireCanonicalMastodonUriOnOrigin,
   type SupportedPublicGiveawayVisibility,
 } from "./public-giveaway-core.js";
@@ -128,6 +129,7 @@ export interface RemoteMastodonClientOptions {
 }
 
 export interface RemoteMastodonClient {
+  loadInstanceDomain(): Promise<string>;
   discoverOAuthMetadata(): Promise<RemoteMastodonOAuthMetadata>;
   registerApplication(input: {
     callbackUri: string;
@@ -192,6 +194,7 @@ export function createRemoteMastodonClient(
     responseMaxSize: JSON_LIMITS.accounts,
     timeout: 10_000,
   });
+  let instanceDomainPromise: Promise<string> | undefined;
 
   async function request(
     pathOrUrl: string,
@@ -294,7 +297,33 @@ export function createRemoteMastodonClient(
     }
   }
 
+  function loadInstanceDomain(): Promise<string> {
+    if (instanceDomainPromise !== undefined) {
+      return instanceDomainPromise;
+    }
+
+    const pending = requestJson(
+      "/api/v2/instance",
+      { method: "GET", headers: { accept: "application/json" } },
+      JSON_LIMITS.identity,
+      { followGetRedirects: true },
+    ).then(({ value }) =>
+      normalizeMastodonWebfingerDomain(
+        requireString(requireObject(value), "domain"),
+      ),
+    );
+    instanceDomainPromise = pending;
+    void pending.catch(() => {
+      if (instanceDomainPromise === pending) {
+        instanceDomainPromise = undefined;
+      }
+    });
+    return pending;
+  }
+
   return {
+    loadInstanceDomain,
+
     async discoverOAuthMetadata() {
       const { value } = await requestJson(
         "/.well-known/oauth-authorization-server",
@@ -435,6 +464,7 @@ export function createRemoteMastodonClient(
     },
 
     async verifyCredentials(accessToken, canonicalActorUri) {
+      const instanceDomain = await loadInstanceDomain();
       const { value } = await requestJson(
         "/api/v1/accounts/verify_credentials",
         authorizedGet(accessToken),
@@ -443,6 +473,7 @@ export function createRemoteMastodonClient(
       const account = normalizeMastodonAccount(
         requireAccountDto(value),
         origin,
+        instanceDomain,
       );
       const expectedActor = requireCanonicalMastodonUriOnOrigin(
         canonicalActorUri,
@@ -458,6 +489,7 @@ export function createRemoteMastodonClient(
     },
 
     async resolveAuthoritativeStatus(accessToken, binding) {
+      const instanceDomain = await loadInstanceDomain();
       const url = new PlatformUrl("/api/v2/search", origin);
       url.searchParams.append("q", binding.canonicalStatusUri);
       url.searchParams.append("type", "statuses");
@@ -474,16 +506,22 @@ export function createRemoteMastodonClient(
           REMOTE_MASTODON_ERROR_CODES.statusUnavailable,
         );
       }
-      return validateStatusBinding(statuses[0], origin, binding);
+      return validateStatusBinding(
+        statuses[0],
+        origin,
+        binding,
+        instanceDomain,
+      );
     },
 
     async readAuthoritativeStatus(accessToken, homeMastodonStatusId, binding) {
+      const instanceDomain = await loadInstanceDomain();
       const { value } = await requestJson(
         `/api/v1/statuses/${encodeURIComponent(homeMastodonStatusId)}`,
         authorizedGet(accessToken),
         JSON_LIMITS.identity,
       );
-      return validateStatusBinding(value, origin, binding);
+      return validateStatusBinding(value, origin, binding, instanceDomain);
     },
 
     async listFavorites(accessToken, homeMastodonStatusId, cursor = null) {
@@ -521,6 +559,7 @@ export function createRemoteMastodonClient(
     accessToken: string,
     cursor: string | null,
   ): Promise<NormalizedMastodonAccountPage> {
+    const instanceDomain = await loadInstanceDomain();
     const url = new PlatformUrl(path, origin);
     url.searchParams.append("limit", "80");
     if (cursor?.trim()) {
@@ -542,6 +581,7 @@ export function createRemoteMastodonClient(
         nextCursor: parseNextCursor(response.headers.get("link"), origin),
       },
       origin,
+      instanceDomain,
     );
   }
 }
@@ -560,8 +600,13 @@ function validateStatusBinding(
   value: unknown,
   origin: string,
   binding: AuthoritativeStatusBinding,
+  instanceDomain: string,
 ): NormalizedMastodonStatus {
-  const status = normalizeMastodonStatus(requireStatusDto(value), origin);
+  const status = normalizeMastodonStatus(
+    requireStatusDto(value),
+    origin,
+    instanceDomain,
+  );
   const expectedStatus = requireCanonicalMastodonUriOnOrigin(
     binding.canonicalStatusUri,
     origin,
@@ -581,6 +626,18 @@ function validateStatusBinding(
     throw new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.statusMismatch);
   }
   return status;
+}
+
+export type MastodonInstanceOAuthMetadata = RemoteMastodonOAuthMetadata;
+export type MastodonInstanceRegistration = RemoteMastodonRegistration;
+export type MastodonInstanceToken = RemoteMastodonToken;
+export type MastodonInstanceClientOptions = RemoteMastodonClientOptions;
+export type MastodonInstanceClient = RemoteMastodonClient;
+
+export function createMastodonInstanceClient(
+  options: MastodonInstanceClientOptions,
+): MastodonInstanceClient {
+  return createRemoteMastodonClient(options);
 }
 
 function sameOriginUrl(value: string, origin: string): string {

@@ -144,6 +144,7 @@ describe("remote Mastodon client", () => {
     };
     const fetch = vi
       .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
       .mockResolvedValueOnce(json(account))
       .mockResolvedValueOnce(json({ statuses: [status] }));
     const client = createRemoteMastodonClient({ origin, fetch });
@@ -153,6 +154,7 @@ describe("remote Mastodon client", () => {
     ).resolves.toMatchObject({
       mastodonAccountId: "account-1",
       canonicalActorUri: actorUri,
+      acct: "organizer@identity.example",
     });
     await expect(
       client.resolveAuthoritativeStatus("token-1", {
@@ -165,16 +167,59 @@ describe("remote Mastodon client", () => {
   });
 
   it("accepts only a same-origin max_id pagination cursor", async () => {
-    const fetch = vi.fn().mockResolvedValue(
-      json([], 200, {
-        link: `<${origin}/api/v1/blocks?limit=80&max_id=next-1>; rel="next"`,
-      }),
-    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(
+        json([], 200, {
+          link: `<${origin}/api/v1/blocks?limit=80&max_id=next-1>; rel="next"`,
+        }),
+      );
     const client = createRemoteMastodonClient({ origin, fetch });
 
     await expect(client.listBlocks("token-1")).resolves.toEqual({
       accounts: [],
       nextCursor: "next-1",
+    });
+  });
+
+  it("loads and caches the instance domain while preserving qualified accts", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(
+        json([
+          {
+            id: "account-1",
+            uri: actorUri,
+            username: "organizer",
+            acct: "organizer",
+          },
+          {
+            id: "account-2",
+            uri: `${origin}/users/federated`,
+            username: "federated",
+            acct: "federated@elsewhere.example",
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(json([]));
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(client.loadInstanceDomain()).resolves.toBe("identity.example");
+    await expect(client.listBlocks("token-1")).resolves.toMatchObject({
+      accounts: [
+        { acct: "organizer@identity.example" },
+        { acct: "federated@elsewhere.example" },
+      ],
+    });
+    await expect(client.listBlocks("token-1")).resolves.toMatchObject({
+      accounts: [],
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls[0]?.[0]).toMatchObject({
+      url: `${origin}/api/v2/instance`,
     });
   });
 

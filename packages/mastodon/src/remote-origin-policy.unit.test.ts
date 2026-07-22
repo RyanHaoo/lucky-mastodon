@@ -1,10 +1,13 @@
 import type { Fetch } from "@atproto-labs/fetch-node";
 import { describe, expect, it, vi } from "vitest";
 import {
+  assertConfiguredMastodonOriginAllowed,
   assertSameOriginRemoteRedirect,
   createSafeRemoteMastodonFetch,
   isRemoteIpHostnameAllowed,
+  normalizeMastodonInstanceOrigin,
   normalizeRemoteMastodonOrigin,
+  normalizeUniqueMastodonInstanceOrigins,
   parseBlockedMastodonOrigins,
   REMOTE_MASTODON_ORIGIN_ERROR_CODES,
   RemoteMastodonOriginError,
@@ -55,6 +58,32 @@ describe("remote Mastodon origin policy", () => {
         "https://ONE.example,https://one.example:443",
       ),
     ).toThrow("duplicate");
+  });
+
+  it("uses normalized instance origins as connection uniqueness keys", () => {
+    expect(
+      normalizeMastodonInstanceOrigin("https://SOCIAL.Example.:443/"),
+    ).toBe("https://social.example");
+    expect(() =>
+      normalizeUniqueMastodonInstanceOrigins([
+        "https://SOCIAL.example",
+        "https://social.example:443/",
+      ]),
+    ).toThrow("unique after normalization");
+  });
+
+  it("rejects a configured Bot origin included in the blocklist", () => {
+    const blocked = parseBlockedMastodonOrigins("https://SOCIAL.example");
+    expect(() =>
+      assertConfiguredMastodonOriginAllowed(
+        "https://social.example:443/",
+        blocked,
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: REMOTE_MASTODON_ORIGIN_ERROR_CODES.blocked,
+      }),
+    );
   });
 
   it.each([

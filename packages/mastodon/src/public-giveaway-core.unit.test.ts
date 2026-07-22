@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  attachCanonicalMastodonIdentity,
   buildCreationLinkPublicationRequest,
   buildEventPublicationRequest,
   buildFavoriteAccountsPageRequest,
+  buildMastodonAccountFallbackIdentityKey,
+  buildMastodonStatusFallbackIdentityKey,
   buildOrganizerBlocksPageRequest,
   buildPublicationIdempotencyKey,
   buildResultPublicationRequest,
   buildTargetStatusReadRequest,
   canonicalMastodonUriOrigin,
+  canonicalOrFallbackMastodonIdentity,
   classifyMastodonError,
   classifyMastodonOAuthAuthorization,
   classifyPublicGiveawayMention,
@@ -22,6 +26,7 @@ import {
   normalizeMastodonPublicationResult,
   normalizeMastodonStatus,
   normalizeTargetStatusReadResult,
+  qualifyMastodonAcct,
   requireCanonicalMastodonUriOnOrigin,
 } from "./index.js";
 
@@ -63,6 +68,64 @@ function createStatus(
 }
 
 describe("Mastodon DTO normalization", () => {
+  it("builds origin-scoped fallback identities from normalized origins", () => {
+    const accountFallback = buildMastodonAccountFallbackIdentityKey(
+      "https://SOCIAL.Example.:443/",
+      "account-1",
+    );
+    expect(accountFallback).toBe(
+      "mastodon-account:https://social.example:account-1",
+    );
+    expect(
+      buildMastodonStatusFallbackIdentityKey(instanceOrigin, "status-1"),
+    ).toBe("mastodon-status:https://social.example:status-1");
+    expect(
+      canonicalOrFallbackMastodonIdentity({
+        canonicalUri: null,
+        fallbackIdentityKey: accountFallback,
+      }),
+    ).toBe(accountFallback);
+    expect(
+      canonicalOrFallbackMastodonIdentity({
+        canonicalUri: "https://SOCIAL.Example.:443/users/organizer",
+        fallbackIdentityKey: accountFallback,
+      }),
+    ).toBe("https://social.example/users/organizer");
+  });
+
+  it("attaches a canonical URI later but refuses canonical rebinding", () => {
+    expect(
+      attachCanonicalMastodonIdentity(
+        null,
+        "https://SOCIAL.Example.:443/users/organizer",
+        "Actor URI",
+      ),
+    ).toBe("https://social.example/users/organizer");
+    expect(
+      attachCanonicalMastodonIdentity(
+        "https://social.example/users/organizer",
+        null,
+        "Actor URI",
+      ),
+    ).toBe("https://social.example/users/organizer");
+    expect(() =>
+      attachCanonicalMastodonIdentity(
+        "https://social.example/users/organizer",
+        "https://social.example/users/someone-else",
+        "Actor URI",
+      ),
+    ).toThrow("Actor URI cannot be rebound");
+  });
+
+  it("qualifies bare accounts and preserves already-qualified accounts", () => {
+    expect(qualifyMastodonAcct("organizer", "SOCIAL.Example.")).toBe(
+      "organizer@social.example",
+    );
+    expect(
+      qualifyMastodonAcct("organizer@identity.example", "social.example"),
+    ).toBe("organizer@identity.example");
+  });
+
   it("normalizes canonical HTTPS actor and status URIs by origin", () => {
     expect(
       normalizeCanonicalMastodonUri(
@@ -111,6 +174,16 @@ describe("Mastodon DTO normalization", () => {
       displayName: "Organizer",
       url: "https://social.example/@organizer",
     });
+  });
+
+  it("normalizes bare local accounts to qualified WebFinger handles", () => {
+    expect(
+      normalizeMastodonAccount(
+        organizerAccount,
+        instanceOrigin,
+        "identity.example",
+      ).acct,
+    ).toBe("organizer@identity.example");
   });
 
   it("normalizes statuses and direct mentions into project-owned shapes", () => {

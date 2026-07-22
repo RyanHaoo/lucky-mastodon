@@ -82,6 +82,15 @@ export const remoteRegistrationState = pgEnum("remote_registration_state", [
   "active",
   "invalid",
 ]);
+export const instanceConnectionCredentialSource = pgEnum(
+  "instance_connection_credential_source",
+  ["configured", "dynamic"],
+);
+export const instanceConnectionStatus = pgEnum("instance_connection_status", [
+  "active",
+  "retired",
+  "invalid",
+]);
 export const authorizationCredentialState = pgEnum(
   "authorization_credential_state",
   ["active", "cleanup_pending", "deleted"],
@@ -94,10 +103,14 @@ export const accounts = pgTable(
     instanceOrigin: text("instance_origin").notNull(),
     mastodonAccountId: text("mastodon_account_id").notNull(),
     canonicalActorUri: text("canonical_actor_uri"),
+    fallbackIdentityKey: text("fallback_identity_key"),
     homeInstanceOrigin: text("home_instance_origin"),
     homeMastodonAccountId: text("home_mastodon_account_id"),
     acct: text("acct").notNull(),
     url: text("url"),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .defaultNow()
+      .notNull(),
     lastSeenAt: timestamp("last_seen_at", {
       mode: "date",
       withTimezone: true,
@@ -113,6 +126,9 @@ export const accounts = pgTable(
     uniqueIndex("accounts_canonical_actor_uri_unique")
       .on(table.canonicalActorUri)
       .where(sql`${table.canonicalActorUri} IS NOT NULL`),
+    uniqueIndex("accounts_fallback_identity_key_unique")
+      .on(table.fallbackIdentityKey)
+      .where(sql`${table.fallbackIdentityKey} IS NOT NULL`),
     uniqueIndex("accounts_home_external_id_unique")
       .on(table.homeInstanceOrigin, table.homeMastodonAccountId)
       .where(
@@ -128,6 +144,7 @@ export const targetPosts = pgTable(
     instanceOrigin: text("instance_origin").notNull(),
     mastodonStatusId: text("mastodon_status_id").notNull(),
     canonicalStatusUri: text("canonical_status_uri"),
+    fallbackIdentityKey: text("fallback_identity_key"),
     homeInstanceOrigin: text("home_instance_origin"),
     homeMastodonStatusId: text("home_mastodon_status_id"),
     url: text("url").notNull(),
@@ -149,6 +166,9 @@ export const targetPosts = pgTable(
     })
       .defaultNow()
       .notNull(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .defaultNow()
+      .notNull(),
   },
   (table) => [
     uniqueIndex("target_posts_instance_external_id_unique").on(
@@ -158,6 +178,9 @@ export const targetPosts = pgTable(
     uniqueIndex("target_posts_canonical_status_uri_unique")
       .on(table.canonicalStatusUri)
       .where(sql`${table.canonicalStatusUri} IS NOT NULL`),
+    uniqueIndex("target_posts_fallback_identity_key_unique")
+      .on(table.fallbackIdentityKey)
+      .where(sql`${table.fallbackIdentityKey} IS NOT NULL`),
     index("target_posts_author_idx").on(table.authorAccountId),
   ],
 );
@@ -210,6 +233,116 @@ export const remoteOauthRegistrations = pgTable(
   },
   (table) => [
     index("remote_oauth_registrations_origin_idx").on(table.instanceOrigin),
+  ],
+);
+
+export const mastodonInstanceConnections = pgTable(
+  "mastodon_instance_connections",
+  {
+    instanceConnectionId: uuid("instance_connection_id")
+      .defaultRandom()
+      .primaryKey(),
+    instanceOrigin: text("instance_origin").notNull(),
+    credentialSource:
+      instanceConnectionCredentialSource("credential_source").notNull(),
+    registrationKey: text("registration_key").notNull().unique(),
+    redirectUri: text("redirect_uri").notNull(),
+    scopeSet: text("scope_set").array().notNull(),
+    registrationVersion: text("registration_version").notNull(),
+    clientId: text("client_id"),
+    encryptedClientSecret: text("encrypted_client_secret"),
+    status: instanceConnectionStatus("status").default("active").notNull(),
+    createdAt: timestamps.createdAt,
+    lastValidatedAt: timestamp("last_validated_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    invalidatedAt: timestamp("invalidated_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    lastFailureCode: text("last_failure_code"),
+  },
+  (table) => [
+    uniqueIndex("mastodon_instance_connections_active_origin_unique")
+      .on(table.instanceOrigin)
+      .where(sql`${table.status} = 'active'`),
+    check(
+      "mastodon_instance_connections_credentials_check",
+      sql`(${table.credentialSource} = 'configured' AND ${table.clientId} IS NULL AND ${table.encryptedClientSecret} IS NULL) OR (${table.credentialSource} = 'dynamic' AND ${table.clientId} IS NOT NULL AND ${table.encryptedClientSecret} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const accountRepresentations = pgTable(
+  "account_representations",
+  {
+    accountRepresentationId: uuid("account_representation_id")
+      .defaultRandom()
+      .primaryKey(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.accountId, { onDelete: "cascade" }),
+    instanceConnectionId: uuid("instance_connection_id")
+      .notNull()
+      .references(() => mastodonInstanceConnections.instanceConnectionId),
+    mastodonAccountId: text("mastodon_account_id").notNull(),
+    observedAt: timestamp("observed_at", {
+      mode: "date",
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("account_representations_connection_external_id_unique").on(
+      table.instanceConnectionId,
+      table.mastodonAccountId,
+    ),
+    uniqueIndex("account_representations_account_connection_unique").on(
+      table.accountId,
+      table.instanceConnectionId,
+    ),
+    check(
+      "account_representations_external_id_nonempty",
+      sql`length(${table.mastodonAccountId}) > 0`,
+    ),
+  ],
+);
+
+export const targetPostRepresentations = pgTable(
+  "target_post_representations",
+  {
+    targetPostRepresentationId: uuid("target_post_representation_id")
+      .defaultRandom()
+      .primaryKey(),
+    targetPostId: uuid("target_post_id")
+      .notNull()
+      .references(() => targetPosts.targetPostId, { onDelete: "cascade" }),
+    instanceConnectionId: uuid("instance_connection_id")
+      .notNull()
+      .references(() => mastodonInstanceConnections.instanceConnectionId),
+    mastodonStatusId: text("mastodon_status_id").notNull(),
+    observedAt: timestamp("observed_at", {
+      mode: "date",
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("target_post_representations_connection_external_id_unique").on(
+      table.instanceConnectionId,
+      table.mastodonStatusId,
+    ),
+    uniqueIndex("target_post_representations_target_connection_unique").on(
+      table.targetPostId,
+      table.instanceConnectionId,
+    ),
+    check(
+      "target_post_representations_external_id_nonempty",
+      sql`length(${table.mastodonStatusId}) > 0`,
+    ),
   ],
 );
 

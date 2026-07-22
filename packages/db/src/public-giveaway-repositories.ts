@@ -30,10 +30,69 @@ export type EventAuthorizationRecord =
   typeof schema.eventAuthorizations.$inferSelect;
 export type RemoteOauthRegistrationRecord =
   typeof schema.remoteOauthRegistrations.$inferSelect;
+export type MastodonInstanceConnectionRecord =
+  typeof schema.mastodonInstanceConnections.$inferSelect;
+export type AccountRepresentationRecord =
+  typeof schema.accountRepresentations.$inferSelect;
+export type TargetPostRepresentationRecord =
+  typeof schema.targetPostRepresentations.$inferSelect;
 export type AuthorizationRenewalLinkRecord =
   typeof schema.authorizationRenewalLinks.$inferSelect;
 export type BotPublicationRecord = typeof schema.botPublications.$inferSelect;
 export type DurableTaskRecord = typeof schema.durableTasks.$inferSelect;
+
+export interface AccountIdentity {
+  readonly account: AccountRecord;
+  readonly representation: AccountRepresentationRecord;
+}
+
+export interface TargetPostIdentity {
+  readonly targetPost: TargetPostRecord;
+  readonly representation: TargetPostRepresentationRecord;
+}
+
+export type IdentityConflictReason =
+  | "canonical_representation_conflict"
+  | "canonical_uri_rebinding"
+  | "connection_representation_conflict"
+  | "representation_rebinding"
+  | "target_author_mismatch";
+
+export type AccountIdentityUpsertResult =
+  | ({ readonly kind: "resolved" } & AccountIdentity)
+  | {
+      readonly kind: "identity_conflict";
+      readonly reason: IdentityConflictReason;
+    };
+
+export type TargetPostIdentityUpsertResult =
+  | ({ readonly kind: "resolved" } & TargetPostIdentity)
+  | {
+      readonly kind: "identity_conflict";
+      readonly reason: IdentityConflictReason;
+    };
+
+export interface UpsertAccountIdentityInput {
+  readonly instanceConnectionId: string;
+  readonly mastodonAccountId: string;
+  readonly canonicalActorUri?: string | null;
+  readonly acct: string;
+  readonly url?: string | null;
+  readonly observedAt?: Date;
+}
+
+export interface UpsertTargetPostIdentityInput {
+  readonly instanceConnectionId: string;
+  readonly mastodonStatusId: string;
+  readonly canonicalStatusUri?: string | null;
+  readonly url: string;
+  readonly visibility: "public" | "unlisted" | "private" | "direct";
+  readonly authorAccountId: string;
+  readonly contentSnapshot: string;
+  readonly contentWarningSnapshot?: string;
+  readonly publishedAt?: Date | null;
+  readonly observedAt?: Date;
+}
 
 export type CreateEventWithAuthorizationResult =
   | { readonly kind: "created"; readonly event: PublicGiveawayRecord }
@@ -76,6 +135,611 @@ export function createPublicGiveawayDatabase(
 
 export class PublicGiveawayRepository {
   constructor(private readonly database: PublicGiveawayDatabase) {}
+
+  async createOrGetMastodonInstanceConnection(
+    input: typeof schema.mastodonInstanceConnections.$inferInsert,
+  ): Promise<MastodonInstanceConnectionRecord> {
+    assertConnectionCredentialBoundary(input);
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `mastodon-instance:${input.instanceOrigin}`,
+      ]);
+
+      const [byKey] = await transaction
+        .select()
+        .from(schema.mastodonInstanceConnections)
+        .where(
+          eq(
+            schema.mastodonInstanceConnections.registrationKey,
+            input.registrationKey,
+          ),
+        )
+        .limit(1);
+      if (byKey) {
+        if (byKey.status !== "active") {
+          throw new Error("Retired instance connection cannot be reactivated.");
+        }
+        return byKey;
+      }
+
+      const [active] = await transaction
+        .select()
+        .from(schema.mastodonInstanceConnections)
+        .where(
+          and(
+            eq(
+              schema.mastodonInstanceConnections.instanceOrigin,
+              input.instanceOrigin,
+            ),
+            eq(schema.mastodonInstanceConnections.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (active) {
+        await transaction
+          .update(schema.mastodonInstanceConnections)
+          .set({ status: "retired" })
+          .where(
+            eq(
+              schema.mastodonInstanceConnections.instanceConnectionId,
+              active.instanceConnectionId,
+            ),
+          );
+      }
+
+      const [created] = await transaction
+        .insert(schema.mastodonInstanceConnections)
+        .values(input)
+        .returning();
+      if (!created) {
+        throw new Error("Instance connection insert returned no row.");
+      }
+      return created;
+    });
+  }
+
+  async findMastodonInstanceConnection(
+    instanceConnectionId: string,
+  ): Promise<MastodonInstanceConnectionRecord | null> {
+    const [connection] = await this.database
+      .select()
+      .from(schema.mastodonInstanceConnections)
+      .where(
+        eq(
+          schema.mastodonInstanceConnections.instanceConnectionId,
+          instanceConnectionId,
+        ),
+      )
+      .limit(1);
+    return connection ?? null;
+  }
+
+  async findMastodonInstanceConnectionByKey(
+    registrationKey: string,
+  ): Promise<MastodonInstanceConnectionRecord | null> {
+    const [connection] = await this.database
+      .select()
+      .from(schema.mastodonInstanceConnections)
+      .where(
+        eq(schema.mastodonInstanceConnections.registrationKey, registrationKey),
+      )
+      .limit(1);
+    return connection ?? null;
+  }
+
+  async findActiveMastodonInstanceConnectionByOrigin(
+    instanceOrigin: string,
+  ): Promise<MastodonInstanceConnectionRecord | null> {
+    const [connection] = await this.database
+      .select()
+      .from(schema.mastodonInstanceConnections)
+      .where(
+        and(
+          eq(schema.mastodonInstanceConnections.instanceOrigin, instanceOrigin),
+          eq(schema.mastodonInstanceConnections.status, "active"),
+        ),
+      )
+      .limit(1);
+    return connection ?? null;
+  }
+
+  async invalidateMastodonInstanceConnection(input: {
+    readonly instanceConnectionId: string;
+    readonly failureCode: string;
+    readonly invalidatedAt: Date;
+  }): Promise<void> {
+    await this.database
+      .update(schema.mastodonInstanceConnections)
+      .set({
+        status: "invalid",
+        invalidatedAt: input.invalidatedAt,
+        lastFailureCode: input.failureCode,
+      })
+      .where(
+        eq(
+          schema.mastodonInstanceConnections.instanceConnectionId,
+          input.instanceConnectionId,
+        ),
+      );
+  }
+
+  async upsertAccountIdentity(
+    input: UpsertAccountIdentityInput,
+  ): Promise<AccountIdentityUpsertResult> {
+    if (input.mastodonAccountId.length === 0) {
+      throw new Error("Mastodon account ID must not be empty.");
+    }
+    const observedAt = input.observedAt ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      const [connection] = await transaction
+        .select()
+        .from(schema.mastodonInstanceConnections)
+        .where(
+          eq(
+            schema.mastodonInstanceConnections.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+        )
+        .limit(1);
+      if (!connection) {
+        throw new Error("Mastodon instance connection does not exist.");
+      }
+
+      await takeIdentityLocks(transaction, [
+        `account-representation:${input.instanceConnectionId}:${input.mastodonAccountId}`,
+        ...(input.canonicalActorUri
+          ? [`account-canonical:${input.canonicalActorUri}`]
+          : []),
+      ]);
+
+      const [canonicalAccount] = input.canonicalActorUri
+        ? await transaction
+            .select()
+            .from(schema.accounts)
+            .where(
+              eq(schema.accounts.canonicalActorUri, input.canonicalActorUri),
+            )
+            .limit(1)
+        : [undefined];
+      const [representation] = await transaction
+        .select()
+        .from(schema.accountRepresentations)
+        .where(
+          and(
+            eq(
+              schema.accountRepresentations.instanceConnectionId,
+              input.instanceConnectionId,
+            ),
+            eq(
+              schema.accountRepresentations.mastodonAccountId,
+              input.mastodonAccountId,
+            ),
+          ),
+        )
+        .limit(1);
+      const [representedAccount] = representation
+        ? await transaction
+            .select()
+            .from(schema.accounts)
+            .where(eq(schema.accounts.accountId, representation.accountId))
+            .limit(1)
+        : [undefined];
+
+      if (
+        canonicalAccount &&
+        representedAccount &&
+        canonicalAccount.accountId !== representedAccount.accountId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "canonical_representation_conflict",
+        };
+      }
+
+      let account = canonicalAccount ?? representedAccount;
+      if (!account) {
+        const fallbackIdentityKey = `mastodon-account:${connection.instanceOrigin}:${input.mastodonAccountId}`;
+        const [created] = await transaction
+          .insert(schema.accounts)
+          .values({
+            instanceOrigin: connection.instanceOrigin,
+            mastodonAccountId: input.mastodonAccountId,
+            canonicalActorUri: input.canonicalActorUri ?? null,
+            fallbackIdentityKey,
+            acct: input.acct,
+            url: input.url ?? null,
+            lastSeenAt: observedAt,
+            createdAt: observedAt,
+          })
+          .returning();
+        if (!created) {
+          throw new Error("Global account insert returned no row.");
+        }
+        account = created;
+      } else {
+        if (
+          input.canonicalActorUri &&
+          account.canonicalActorUri &&
+          account.canonicalActorUri !== input.canonicalActorUri
+        ) {
+          return {
+            kind: "identity_conflict",
+            reason: "canonical_uri_rebinding",
+          };
+        }
+        const [otherRepresentation] = await transaction
+          .select()
+          .from(schema.accountRepresentations)
+          .where(
+            and(
+              eq(schema.accountRepresentations.accountId, account.accountId),
+              eq(
+                schema.accountRepresentations.instanceConnectionId,
+                input.instanceConnectionId,
+              ),
+            ),
+          )
+          .limit(1);
+        if (
+          otherRepresentation &&
+          otherRepresentation.mastodonAccountId !== input.mastodonAccountId
+        ) {
+          return {
+            kind: "identity_conflict",
+            reason: "connection_representation_conflict",
+          };
+        }
+        const [updated] = await transaction
+          .update(schema.accounts)
+          .set({
+            canonicalActorUri: sql`COALESCE(${schema.accounts.canonicalActorUri}, ${input.canonicalActorUri ?? null})`,
+            acct: input.acct,
+            url: input.url ?? null,
+            lastSeenAt: observedAt,
+          })
+          .where(eq(schema.accounts.accountId, account.accountId))
+          .returning();
+        if (!updated) {
+          throw new Error("Global account update returned no row.");
+        }
+        account = updated;
+      }
+
+      const [insertedRepresentation] = await transaction
+        .insert(schema.accountRepresentations)
+        .values({
+          accountId: account.accountId,
+          instanceConnectionId: input.instanceConnectionId,
+          mastodonAccountId: input.mastodonAccountId,
+          observedAt,
+        })
+        .onConflictDoNothing()
+        .returning();
+      const [resolvedRepresentation] = insertedRepresentation
+        ? [insertedRepresentation]
+        : await transaction
+            .select()
+            .from(schema.accountRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.accountRepresentations.instanceConnectionId,
+                  input.instanceConnectionId,
+                ),
+                eq(
+                  schema.accountRepresentations.mastodonAccountId,
+                  input.mastodonAccountId,
+                ),
+              ),
+            )
+            .limit(1);
+      if (!resolvedRepresentation) {
+        return {
+          kind: "identity_conflict",
+          reason: "connection_representation_conflict",
+        };
+      }
+      if (resolvedRepresentation.accountId !== account.accountId) {
+        return {
+          kind: "identity_conflict",
+          reason: "representation_rebinding",
+        };
+      }
+      if (!insertedRepresentation) {
+        await transaction
+          .update(schema.accountRepresentations)
+          .set({ observedAt })
+          .where(
+            eq(
+              schema.accountRepresentations.accountRepresentationId,
+              resolvedRepresentation.accountRepresentationId,
+            ),
+          );
+      }
+      return {
+        kind: "resolved",
+        account,
+        representation: { ...resolvedRepresentation, observedAt },
+      };
+    });
+  }
+
+  async upsertTargetPostIdentity(
+    input: UpsertTargetPostIdentityInput,
+  ): Promise<TargetPostIdentityUpsertResult> {
+    if (input.mastodonStatusId.length === 0) {
+      throw new Error("Mastodon status ID must not be empty.");
+    }
+    const observedAt = input.observedAt ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      const [connection] = await transaction
+        .select()
+        .from(schema.mastodonInstanceConnections)
+        .where(
+          eq(
+            schema.mastodonInstanceConnections.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+        )
+        .limit(1);
+      if (!connection) {
+        throw new Error("Mastodon instance connection does not exist.");
+      }
+
+      await takeIdentityLocks(transaction, [
+        `target-representation:${input.instanceConnectionId}:${input.mastodonStatusId}`,
+        ...(input.canonicalStatusUri
+          ? [`target-canonical:${input.canonicalStatusUri}`]
+          : []),
+      ]);
+
+      const [canonicalTarget] = input.canonicalStatusUri
+        ? await transaction
+            .select()
+            .from(schema.targetPosts)
+            .where(
+              eq(
+                schema.targetPosts.canonicalStatusUri,
+                input.canonicalStatusUri,
+              ),
+            )
+            .limit(1)
+        : [undefined];
+      const [representation] = await transaction
+        .select()
+        .from(schema.targetPostRepresentations)
+        .where(
+          and(
+            eq(
+              schema.targetPostRepresentations.instanceConnectionId,
+              input.instanceConnectionId,
+            ),
+            eq(
+              schema.targetPostRepresentations.mastodonStatusId,
+              input.mastodonStatusId,
+            ),
+          ),
+        )
+        .limit(1);
+      const [representedTarget] = representation
+        ? await transaction
+            .select()
+            .from(schema.targetPosts)
+            .where(
+              eq(schema.targetPosts.targetPostId, representation.targetPostId),
+            )
+            .limit(1)
+        : [undefined];
+
+      if (
+        canonicalTarget &&
+        representedTarget &&
+        canonicalTarget.targetPostId !== representedTarget.targetPostId
+      ) {
+        return {
+          kind: "identity_conflict",
+          reason: "canonical_representation_conflict",
+        };
+      }
+
+      let targetPost = canonicalTarget ?? representedTarget;
+      if (targetPost && targetPost.authorAccountId !== input.authorAccountId) {
+        return { kind: "identity_conflict", reason: "target_author_mismatch" };
+      }
+      if (!targetPost) {
+        const fallbackIdentityKey = `mastodon-status:${connection.instanceOrigin}:${input.mastodonStatusId}`;
+        const [created] = await transaction
+          .insert(schema.targetPosts)
+          .values({
+            instanceOrigin: connection.instanceOrigin,
+            mastodonStatusId: input.mastodonStatusId,
+            canonicalStatusUri: input.canonicalStatusUri ?? null,
+            fallbackIdentityKey,
+            url: input.url,
+            visibility: input.visibility,
+            authorAccountId: input.authorAccountId,
+            contentSnapshot: input.contentSnapshot,
+            contentWarningSnapshot: input.contentWarningSnapshot ?? "",
+            publishedAt: input.publishedAt ?? null,
+            observedAt,
+            createdAt: observedAt,
+          })
+          .returning();
+        if (!created) {
+          throw new Error("Global target post insert returned no row.");
+        }
+        targetPost = created;
+      } else {
+        if (
+          input.canonicalStatusUri &&
+          targetPost.canonicalStatusUri &&
+          targetPost.canonicalStatusUri !== input.canonicalStatusUri
+        ) {
+          return {
+            kind: "identity_conflict",
+            reason: "canonical_uri_rebinding",
+          };
+        }
+        const [otherRepresentation] = await transaction
+          .select()
+          .from(schema.targetPostRepresentations)
+          .where(
+            and(
+              eq(
+                schema.targetPostRepresentations.targetPostId,
+                targetPost.targetPostId,
+              ),
+              eq(
+                schema.targetPostRepresentations.instanceConnectionId,
+                input.instanceConnectionId,
+              ),
+            ),
+          )
+          .limit(1);
+        if (
+          otherRepresentation &&
+          otherRepresentation.mastodonStatusId !== input.mastodonStatusId
+        ) {
+          return {
+            kind: "identity_conflict",
+            reason: "connection_representation_conflict",
+          };
+        }
+        const [updated] = await transaction
+          .update(schema.targetPosts)
+          .set({
+            canonicalStatusUri: sql`COALESCE(${schema.targetPosts.canonicalStatusUri}, ${input.canonicalStatusUri ?? null})`,
+            observedAt,
+          })
+          .where(eq(schema.targetPosts.targetPostId, targetPost.targetPostId))
+          .returning();
+        if (!updated) {
+          throw new Error("Global target post update returned no row.");
+        }
+        targetPost = updated;
+      }
+
+      const [insertedRepresentation] = await transaction
+        .insert(schema.targetPostRepresentations)
+        .values({
+          targetPostId: targetPost.targetPostId,
+          instanceConnectionId: input.instanceConnectionId,
+          mastodonStatusId: input.mastodonStatusId,
+          observedAt,
+        })
+        .onConflictDoNothing()
+        .returning();
+      const [resolvedRepresentation] = insertedRepresentation
+        ? [insertedRepresentation]
+        : await transaction
+            .select()
+            .from(schema.targetPostRepresentations)
+            .where(
+              and(
+                eq(
+                  schema.targetPostRepresentations.instanceConnectionId,
+                  input.instanceConnectionId,
+                ),
+                eq(
+                  schema.targetPostRepresentations.mastodonStatusId,
+                  input.mastodonStatusId,
+                ),
+              ),
+            )
+            .limit(1);
+      if (!resolvedRepresentation) {
+        return {
+          kind: "identity_conflict",
+          reason: "connection_representation_conflict",
+        };
+      }
+      if (resolvedRepresentation.targetPostId !== targetPost.targetPostId) {
+        return {
+          kind: "identity_conflict",
+          reason: "representation_rebinding",
+        };
+      }
+      if (!insertedRepresentation) {
+        await transaction
+          .update(schema.targetPostRepresentations)
+          .set({ observedAt })
+          .where(
+            eq(
+              schema.targetPostRepresentations.targetPostRepresentationId,
+              resolvedRepresentation.targetPostRepresentationId,
+            ),
+          );
+      }
+      return {
+        kind: "resolved",
+        targetPost,
+        representation: { ...resolvedRepresentation, observedAt },
+      };
+    });
+  }
+
+  async findAccountRepresentation(input: {
+    readonly instanceConnectionId: string;
+    readonly mastodonAccountId: string;
+  }): Promise<AccountIdentity | null> {
+    const [row] = await this.database
+      .select({
+        account: schema.accounts,
+        representation: schema.accountRepresentations,
+      })
+      .from(schema.accountRepresentations)
+      .innerJoin(
+        schema.accounts,
+        eq(schema.accountRepresentations.accountId, schema.accounts.accountId),
+      )
+      .where(
+        and(
+          eq(
+            schema.accountRepresentations.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+          eq(
+            schema.accountRepresentations.mastodonAccountId,
+            input.mastodonAccountId,
+          ),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  async findTargetPostRepresentation(input: {
+    readonly instanceConnectionId: string;
+    readonly mastodonStatusId: string;
+  }): Promise<TargetPostIdentity | null> {
+    const [row] = await this.database
+      .select({
+        targetPost: schema.targetPosts,
+        representation: schema.targetPostRepresentations,
+      })
+      .from(schema.targetPostRepresentations)
+      .innerJoin(
+        schema.targetPosts,
+        eq(
+          schema.targetPostRepresentations.targetPostId,
+          schema.targetPosts.targetPostId,
+        ),
+      )
+      .where(
+        and(
+          eq(
+            schema.targetPostRepresentations.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+          eq(
+            schema.targetPostRepresentations.mastodonStatusId,
+            input.mastodonStatusId,
+          ),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
 
   async upsertAccount(
     input: typeof schema.accounts.$inferInsert,
@@ -1884,6 +2548,38 @@ export class PublicGiveawayRepository {
         updatedAt: input.now ?? new Date(),
       })
       .where(eq(schema.durableTasks.taskId, input.taskId));
+  }
+}
+
+function assertConnectionCredentialBoundary(
+  input: typeof schema.mastodonInstanceConnections.$inferInsert,
+): void {
+  if (
+    input.credentialSource === "configured" &&
+    (input.clientId != null || input.encryptedClientSecret != null)
+  ) {
+    throw new Error(
+      "Configured Mastodon connection credentials must remain environment-owned.",
+    );
+  }
+  if (
+    input.credentialSource === "dynamic" &&
+    (!input.clientId || !input.encryptedClientSecret)
+  ) {
+    throw new Error(
+      "Dynamic Mastodon connection credentials must be persisted encrypted.",
+    );
+  }
+}
+
+async function takeIdentityLocks(
+  transaction: Pick<PublicGiveawayDatabase, "execute">,
+  keys: readonly string[],
+): Promise<void> {
+  for (const key of [...new Set(keys)].sort()) {
+    await transaction.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+    );
   }
 }
 

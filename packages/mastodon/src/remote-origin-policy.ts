@@ -33,6 +33,10 @@ export const REMOTE_MASTODON_ORIGIN_ERROR_CODES = {
 export type RemoteMastodonOriginErrorCode =
   (typeof REMOTE_MASTODON_ORIGIN_ERROR_CODES)[keyof typeof REMOTE_MASTODON_ORIGIN_ERROR_CODES];
 
+export const MASTODON_INSTANCE_ORIGIN_ERROR_CODES =
+  REMOTE_MASTODON_ORIGIN_ERROR_CODES;
+export type MastodonInstanceOriginErrorCode = RemoteMastodonOriginErrorCode;
+
 export class RemoteMastodonOriginError extends Error {
   readonly code: RemoteMastodonOriginErrorCode;
 
@@ -42,6 +46,8 @@ export class RemoteMastodonOriginError extends Error {
     this.code = code;
   }
 }
+
+export { RemoteMastodonOriginError as MastodonInstanceOriginError };
 
 function invalidOrigin(message: string): never {
   throw new RemoteMastodonOriginError(
@@ -86,6 +92,27 @@ export function normalizeRemoteMastodonOrigin(value: string): string {
   return url.origin;
 }
 
+/**
+ * Normalizes any guarded Mastodon API origin. The remote-prefixed export is
+ * retained while application consumers migrate to instance-oriented naming.
+ */
+export function normalizeMastodonInstanceOrigin(value: string): string {
+  return normalizeRemoteMastodonOrigin(value);
+}
+
+export function normalizeUniqueMastodonInstanceOrigins(
+  values: readonly string[],
+): readonly string[] {
+  const normalized = values.map(normalizeMastodonInstanceOrigin);
+  if (new Set(normalized).size !== normalized.length) {
+    throw new RemoteMastodonOriginError(
+      REMOTE_MASTODON_ORIGIN_ERROR_CODES.invalid,
+      "Mastodon instance origins must be unique after normalization",
+    );
+  }
+  return Object.freeze(normalized);
+}
+
 export function parseBlockedMastodonOrigins(
   value: string | undefined,
 ): ReadonlySet<string> {
@@ -119,6 +146,20 @@ export function assertRemoteMastodonOriginAllowed(
     );
   }
   return normalized;
+}
+
+export function assertMastodonInstanceOriginAllowed(
+  origin: string,
+  blockedOrigins: ReadonlySet<string>,
+): string {
+  return assertRemoteMastodonOriginAllowed(origin, blockedOrigins);
+}
+
+export function assertConfiguredMastodonOriginAllowed(
+  configuredOrigin: string,
+  blockedOrigins: ReadonlySet<string>,
+): string {
+  return assertMastodonInstanceOriginAllowed(configuredOrigin, blockedOrigins);
 }
 
 export function isRemoteIpHostnameAllowed(hostname: string): boolean {
@@ -170,4 +211,13 @@ export function createSafeRemoteMastodonFetch<C = unknown>(
     allowImplicitRedirect: false,
     forbiddenDomainNames: injected ? [] : undefined,
   });
+}
+
+export type SafeMastodonInstanceFetchOptions<C = unknown> =
+  SafeRemoteMastodonFetchOptions<C>;
+
+export function createSafeMastodonInstanceFetch<C = unknown>(
+  options: SafeMastodonInstanceFetchOptions<C> = {},
+): Fetch<C> {
+  return createSafeRemoteMastodonFetch(options);
 }

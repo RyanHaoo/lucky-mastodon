@@ -19,6 +19,7 @@ import rootPackage from "../../../package.json" with { type: "json" };
 import { parseWorkerHealthPort } from "./health-port.js";
 import { createMastoWorkerAdapter } from "./mastodon/masto-worker-adapter.js";
 import { createNotificationSupervisor } from "./mastodon/notification-supervisor.js";
+import { assertConfiguredMastodonOriginAllowed } from "./mastodon-origin-config.js";
 import {
   createQuicknetRandomnessBoundary,
   createSystemTestRandomnessBoundary,
@@ -390,6 +391,12 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
 }
 
 function loadRuntimeConfig(): WorkerRuntimeConfig {
+  const mastodonOrigin = requiredUrlEnvironment("MASTODON_ORIGIN");
+  const blockedMastodonOrigins = parseBlockedMastodonOrigins(
+    process.env.MASTODON_BLOCKED_ORIGINS,
+  );
+  assertConfiguredMastodonOriginAllowed(mastodonOrigin, blockedMastodonOrigins);
+
   return {
     appOrigin: requiredUrlEnvironment("APP_ORIGIN"),
     credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
@@ -397,12 +404,10 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
     mastodonAccessToken: requiredEnvironment("MASTODON_BOT_ACCESS_TOKEN"),
     mastodonApiOrigin: optionalUrlEnvironment(
       "MASTODON_API_ORIGIN",
-      requiredUrlEnvironment("MASTODON_ORIGIN"),
+      mastodonOrigin,
     ),
-    mastodonOrigin: requiredUrlEnvironment("MASTODON_ORIGIN"),
-    blockedMastodonOrigins: parseBlockedMastodonOrigins(
-      process.env.MASTODON_BLOCKED_ORIGINS,
-    ),
+    mastodonOrigin,
+    blockedMastodonOrigins,
     healthPort: parseWorkerHealthPort(process.env.WORKER_HEALTH_PORT),
     systemTestRemoteOrigin:
       process.env.MASTODON_SYSTEM_TEST_REMOTE_ORIGIN?.trim() || undefined,

@@ -62,6 +62,14 @@ function createReadRuntime() {
 function createRuntime() {
   const appOrigin = new URL(requiredEnvironment("APP_ORIGIN")).origin;
   const mastodonOrigin = new URL(requiredEnvironment("MASTODON_ORIGIN")).origin;
+  const blockedMastodonOrigins = parseBlockedMastodonOrigins(
+    process.env.MASTODON_BLOCKED_ORIGINS,
+  );
+  if (blockedMastodonOrigins.has(mastodonOrigin)) {
+    throw new Error(
+      "MASTODON_ORIGIN must not be blocked by MASTODON_BLOCKED_ORIGINS.",
+    );
+  }
   const mastodonApiOrigin = new URL(
     process.env.MASTODON_API_ORIGIN?.trim() || mastodonOrigin,
   ).origin;
@@ -127,19 +135,55 @@ function createRuntime() {
       fetch: systemTestRemoteFetch,
     });
   };
+  const resolveInstanceOAuthClient = async (instanceConnectionId: string) => {
+    const connection =
+      await readRuntime.repository.findMastodonInstanceConnection(
+        instanceConnectionId,
+      );
+    if (
+      !connection ||
+      connection.status !== "active" ||
+      connection.redirectUri !== redirectUri
+    ) {
+      throw new Error("Mastodon instance connection is unavailable");
+    }
+    if (connection.credentialSource === "configured") {
+      if (
+        connection.instanceOrigin !== mastodonOrigin ||
+        connection.clientId !== null ||
+        connection.encryptedClientSecret !== null
+      ) {
+        throw new Error("Configured Mastodon connection is invalid");
+      }
+      return localOauthClient;
+    }
+    if (!connection.clientId || !connection.encryptedClientSecret) {
+      throw new Error("Dynamic Mastodon connection is invalid");
+    }
+    const clientSecret = decryptCredential(
+      JSON.parse(connection.encryptedClientSecret) as CredentialEnvelope,
+      credentialEncryptionKey,
+    );
+    return createRemoteBoundMastodonOAuthClient({
+      origin: connection.instanceOrigin,
+      clientId: connection.clientId,
+      clientSecret,
+      redirectUri,
+      fetch: systemTestRemoteFetch,
+    });
+  };
 
   return {
     appOrigin,
     mastodonOrigin,
-    blockedMastodonOrigins: parseBlockedMastodonOrigins(
-      process.env.MASTODON_BLOCKED_ORIGINS,
-    ),
+    blockedMastodonOrigins,
     credentialEncryptionKey,
     repository: readRuntime.repository,
     attempts: createMemoryOAuthAttemptStore(),
     pendingGrants: createMemoryPendingGrantStore(),
     oauthClient: localOauthClient,
     resolveOAuthClient,
+    resolveInstanceOAuthClient,
     revalidatePendingGrant: async ({
       grant,
       visibility,

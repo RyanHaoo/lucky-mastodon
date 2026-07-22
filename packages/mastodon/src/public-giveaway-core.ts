@@ -293,9 +293,11 @@ interface PlatformUrl {
   hostname: string;
   readonly origin: string;
   password: string;
+  pathname: string;
   port: string;
   readonly protocol: string;
   readonly href: string;
+  readonly search: string;
   username: string;
 }
 
@@ -399,11 +401,62 @@ function accountInstanceOrigin(
   return normalizeInstanceOrigin(`https://${acct.slice(separatorIndex + 1)}`);
 }
 
+export function normalizeMastodonWebfingerDomain(value: string): string {
+  const domain = requireNonEmpty(value, "Mastodon WebFinger domain");
+  if (domain.includes("://") || /[\s/@]/.test(domain)) {
+    throw new TypeError("Mastodon WebFinger domain must be a DNS hostname");
+  }
+
+  const parsed = new PlatformUrl(`https://${domain}`);
+  if (
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.pathname !== "/" ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0 ||
+    (parsed.port.length > 0 && parsed.port !== "443")
+  ) {
+    throw new TypeError("Mastodon WebFinger domain must be a DNS hostname");
+  }
+
+  parsed.hostname = parsed.hostname.replace(/\.$/, "").toLowerCase();
+  parsed.port = "";
+  return parsed.hostname;
+}
+
+export function qualifyMastodonAcct(
+  value: string,
+  webfingerDomain: string,
+): string {
+  const acct = requireNonEmpty(value, "Mastodon acct").replace(/^@+/, "");
+  if (/\s/.test(acct)) {
+    throw new TypeError("Mastodon acct must not contain whitespace");
+  }
+
+  const separatorIndex = acct.lastIndexOf("@");
+  if (separatorIndex > 0 && separatorIndex < acct.length - 1) {
+    return acct;
+  }
+  if (separatorIndex >= 0) {
+    throw new TypeError("Mastodon acct must contain a valid username");
+  }
+
+  return `${acct}@${normalizeMastodonWebfingerDomain(webfingerDomain)}`;
+}
+
 export function normalizeMastodonAccount(
   account: MastodonAccountDto,
   sourceInstanceOrigin: string,
+  webfingerDomain?: string,
 ): NormalizedMastodonAccount {
-  const acct = requireNonEmpty(account.acct, "Account acct").replace(/^@+/, "");
+  const rawAcct = requireNonEmpty(account.acct, "Account acct").replace(
+    /^@+/,
+    "",
+  );
+  const acct =
+    webfingerDomain === undefined
+      ? rawAcct
+      : qualifyMastodonAcct(rawAcct, webfingerDomain);
 
   return Object.freeze({
     mastodonAccountId: requireNonEmpty(account.id, "Account id"),
@@ -425,8 +478,16 @@ export function normalizeMastodonAccount(
 function normalizeMastodonMention(
   mention: MastodonMentionDto,
   sourceInstanceOrigin: string,
+  webfingerDomain?: string,
 ): NormalizedMastodonMention {
-  const acct = requireNonEmpty(mention.acct, "Mention acct").replace(/^@+/, "");
+  const rawAcct = requireNonEmpty(mention.acct, "Mention acct").replace(
+    /^@+/,
+    "",
+  );
+  const acct =
+    webfingerDomain === undefined
+      ? rawAcct
+      : qualifyMastodonAcct(rawAcct, webfingerDomain);
 
   return Object.freeze({
     mastodonAccountId: requireNonEmpty(mention.id, "Mention account id"),
@@ -440,6 +501,7 @@ function normalizeMastodonMention(
 export function normalizeMastodonStatus(
   status: MastodonStatusDto,
   sourceInstanceOrigin: string,
+  webfingerDomain?: string,
 ): NormalizedMastodonStatus {
   const publishedAt = new Date(status.created_at);
   if (Number.isNaN(publishedAt.getTime())) {
@@ -463,10 +525,18 @@ export function normalizeMastodonStatus(
     contentWarning: status.spoiler_text,
     content: status.content,
     publishedAt,
-    author: normalizeMastodonAccount(status.account, sourceInstanceOrigin),
+    author: normalizeMastodonAccount(
+      status.account,
+      sourceInstanceOrigin,
+      webfingerDomain,
+    ),
     mentions: Object.freeze(
       (status.mentions ?? []).map((mention) =>
-        normalizeMastodonMention(mention, sourceInstanceOrigin),
+        normalizeMastodonMention(
+          mention,
+          sourceInstanceOrigin,
+          webfingerDomain,
+        ),
       ),
     ),
   });
@@ -475,18 +545,24 @@ export function normalizeMastodonStatus(
 export function normalizeTargetStatusReadResult(
   status: MastodonStatusDto,
   sourceInstanceOrigin: string,
+  webfingerDomain?: string,
 ): NormalizedMastodonStatus {
-  return normalizeMastodonStatus(status, sourceInstanceOrigin);
+  return normalizeMastodonStatus(status, sourceInstanceOrigin, webfingerDomain);
 }
 
 export function normalizeMastodonAccountPage(
   page: MastodonAccountPageDto,
   sourceInstanceOrigin: string,
+  webfingerDomain?: string,
 ): NormalizedMastodonAccountPage {
   return Object.freeze({
     accounts: Object.freeze(
       page.accounts.map((account) =>
-        normalizeMastodonAccount(account, sourceInstanceOrigin),
+        normalizeMastodonAccount(
+          account,
+          sourceInstanceOrigin,
+          webfingerDomain,
+        ),
       ),
     ),
     nextCursor: normalizePageCursor(page.nextCursor),
@@ -496,6 +572,7 @@ export function normalizeMastodonAccountPage(
 export function normalizeMastodonMentionNotification(
   notification: MastodonMentionNotificationDto,
   sourceInstanceOrigin: string,
+  webfingerDomain?: string,
 ): NormalizedMastodonMentionNotification {
   return Object.freeze({
     notificationId: requireNonEmpty(notification.id, "Notification id"),
@@ -506,11 +583,16 @@ export function normalizeMastodonMentionNotification(
     account: normalizeMastodonAccount(
       notification.account,
       sourceInstanceOrigin,
+      webfingerDomain,
     ),
     status:
       notification.status === null || notification.status === undefined
         ? null
-        : normalizeMastodonStatus(notification.status, sourceInstanceOrigin),
+        : normalizeMastodonStatus(
+            notification.status,
+            sourceInstanceOrigin,
+            webfingerDomain,
+          ),
   });
 }
 

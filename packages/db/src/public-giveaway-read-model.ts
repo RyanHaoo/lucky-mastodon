@@ -105,6 +105,89 @@ export interface PublicGiveawayTimeline {
   entries: readonly PublicGiveawayTimelineEntry[];
 }
 
+export interface GlobalAccountIdentityProjection {
+  accountId: string;
+  canonicalActorUri: string | null;
+  fallbackIdentityKey: string | null;
+  acct: string;
+  url: string | null;
+  representations: readonly {
+    instanceConnectionId: string;
+    mastodonAccountId: string;
+  }[];
+}
+
+export interface GlobalTargetPostIdentityProjection {
+  targetPostId: string;
+  canonicalStatusUri: string | null;
+  fallbackIdentityKey: string | null;
+  url: string;
+  authorAccountId: string;
+  representations: readonly {
+    instanceConnectionId: string;
+    mastodonStatusId: string;
+  }[];
+}
+
+export async function loadGlobalAccountIdentity(
+  database: PublicGiveawayDatabase,
+  accountId: string,
+): Promise<GlobalAccountIdentityProjection | null> {
+  const [account] = await database
+    .select({
+      accountId: schema.accounts.accountId,
+      canonicalActorUri: schema.accounts.canonicalActorUri,
+      fallbackIdentityKey: schema.accounts.fallbackIdentityKey,
+      acct: schema.accounts.acct,
+      url: schema.accounts.url,
+    })
+    .from(schema.accounts)
+    .where(eq(schema.accounts.accountId, accountId))
+    .limit(1);
+  if (!account) {
+    return null;
+  }
+  const representations = await database
+    .select({
+      instanceConnectionId: schema.accountRepresentations.instanceConnectionId,
+      mastodonAccountId: schema.accountRepresentations.mastodonAccountId,
+    })
+    .from(schema.accountRepresentations)
+    .where(eq(schema.accountRepresentations.accountId, accountId))
+    .orderBy(asc(schema.accountRepresentations.instanceConnectionId));
+  return { ...account, representations };
+}
+
+export async function loadGlobalTargetPostIdentity(
+  database: PublicGiveawayDatabase,
+  targetPostId: string,
+): Promise<GlobalTargetPostIdentityProjection | null> {
+  const [targetPost] = await database
+    .select({
+      targetPostId: schema.targetPosts.targetPostId,
+      canonicalStatusUri: schema.targetPosts.canonicalStatusUri,
+      fallbackIdentityKey: schema.targetPosts.fallbackIdentityKey,
+      url: schema.targetPosts.url,
+      authorAccountId: schema.targetPosts.authorAccountId,
+    })
+    .from(schema.targetPosts)
+    .where(eq(schema.targetPosts.targetPostId, targetPostId))
+    .limit(1);
+  if (!targetPost) {
+    return null;
+  }
+  const representations = await database
+    .select({
+      instanceConnectionId:
+        schema.targetPostRepresentations.instanceConnectionId,
+      mastodonStatusId: schema.targetPostRepresentations.mastodonStatusId,
+    })
+    .from(schema.targetPostRepresentations)
+    .where(eq(schema.targetPostRepresentations.targetPostId, targetPostId))
+    .orderBy(asc(schema.targetPostRepresentations.instanceConnectionId));
+  return { ...targetPost, representations };
+}
+
 type PublicGiveawayState =
   | "active"
   | "freezing"

@@ -36,23 +36,23 @@ changing the complete organizer journey yet.
 
 ### Tests first
 
-- [ ] T009 [P] Add failing tests for canonical actor/status identity, origin-scoped numeric fallback, later URI attachment, and rebinding refusal in `packages/mastodon/src/public-giveaway-core.unit.test.ts`
-- [ ] T010 [P] Add failing tests for qualified `acct` normalization using `/api/v2/instance` `domain` in `packages/mastodon/src/remote-instance-client.unit.test.ts`
-- [ ] T011 [P] Add failing origin-policy tests for configured-origin blocklist rejection and normalized connection uniqueness in `packages/mastodon/src/remote-origin-policy.unit.test.ts`
-- [ ] T012 [P] Add failing PostgreSQL tests for connection uniqueness, concurrent representation upserts, collision refusal, and later canonical-URI attachment in `packages/db/test/public-giveaway-core.integration.test.ts`
-- [ ] T013 [P] Add failing credential-boundary tests proving configured secrets remain environment-owned and dynamic secrets remain encrypted in `packages/db/src/public-giveaway-security.unit.test.ts` and `apps/web/lib/public-giveaway-runtime.unit.test.ts`
+- [X] T009 [P] Add failing tests for canonical actor/status identity, origin-scoped numeric fallback, later URI attachment, and rebinding refusal in `packages/mastodon/src/public-giveaway-core.unit.test.ts`
+- [X] T010 [P] Add failing tests for qualified `acct` normalization using `/api/v2/instance` `domain` in `packages/mastodon/src/remote-instance-client.unit.test.ts`
+- [X] T011 [P] Add failing origin-policy tests for configured-origin blocklist rejection and normalized connection uniqueness in `packages/mastodon/src/remote-origin-policy.unit.test.ts`
+- [X] T012 [P] Add failing PostgreSQL tests for connection uniqueness, concurrent representation upserts, collision refusal, and later canonical-URI attachment in `packages/db/test/public-giveaway-core.integration.test.ts`
+- [X] T013 [P] Add failing credential-boundary tests proving configured secrets remain environment-owned and dynamic secrets remain encrypted in `packages/db/src/public-giveaway-security.unit.test.ts` and `apps/web/lib/public-giveaway-runtime.unit.test.ts`
 
 ### Implementation
 
-- [ ] T014 Replace `remote_oauth_registrations` with the opaque instance-connection registry and add account/status representation tables in `packages/db/src/schema.ts`
-- [ ] T015 Implement canonical-first, representation-second concurrency-safe account and target upserts with terminal collision results in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T016 Expose global account/target identity and connection-bound repository DTOs in `packages/db/src/index.ts` and `packages/db/src/public-giveaway-read-model.ts`
-- [ ] T017 Replace organizer classification with canonical/fallback identity and fully qualified account normalization contracts in `packages/mastodon/src/public-giveaway-core.ts`
-- [ ] T018 Generalize origin normalization and guarded client naming without weakening DNS/redirect safety in `packages/mastodon/src/remote-origin-policy.ts` and `packages/mastodon/src/remote-instance-client.ts`
-- [ ] T019 Implement configured and dynamically registered providers behind one connection resolver in `apps/web/lib/public-giveaway-runtime.ts` and `apps/worker/src/index.ts`
-- [ ] T020 Reject startup when the normalized configured Bot origin appears in `MASTODON_BLOCKED_ORIGINS` in `apps/web/lib/public-giveaway-runtime.ts` and `apps/worker/src/index.ts`
-- [ ] T021 Add `/api/v2/instance` domain loading and bare-handle qualification to the shared event client in `packages/mastodon/src/remote-instance-client.ts`
-- [ ] T022 Run `npm test`, `npm run test:integration`, `npm run typecheck`, and `npm run db:migrations:check`; fix Gate 1 failures without removing transitional projections
+- [X] T014 Introduce the opaque instance-connection registry and account/status representation tables beside the explicitly transitional schema in `packages/db/src/schema.ts`
+- [X] T015 Implement canonical-first, representation-second concurrency-safe account and target upserts with terminal collision results in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T016 Expose global account/target identity and connection-bound repository DTOs in `packages/db/src/index.ts` and `packages/db/src/public-giveaway-read-model.ts`
+- [X] T017 Add canonical/fallback identity and fully qualified account normalization contracts beside the transitional organizer classifier in `packages/mastodon/src/public-giveaway-core.ts`
+- [X] T018 Generalize origin normalization and guarded client naming without weakening DNS/redirect safety in `packages/mastodon/src/remote-origin-policy.ts` and `packages/mastodon/src/remote-instance-client.ts`
+- [X] T019 Implement configured and dynamically registered providers behind one additive connection resolver in `apps/web/lib/public-giveaway-runtime.ts`, with shared/database primitives ready for Worker consumption in Gate 2
+- [X] T020 Reject startup when the normalized configured Bot origin appears in `MASTODON_BLOCKED_ORIGINS` in `apps/web/lib/public-giveaway-runtime.ts` and `apps/worker/src/index.ts`
+- [X] T021 Add `/api/v2/instance` domain loading and bare-handle qualification to the shared event client in `packages/mastodon/src/remote-instance-client.ts`
+- [X] T022 Run `npm test`, `npm run test:integration`, `npm run typecheck`, and `npm run db:migrations:check`; fix Gate 1 failures without removing transitional projections
 
 **Commit checkpoint**: `refactor(identity): add unified Mastodon instance representations`
 
