@@ -302,6 +302,76 @@ describe("unified Mastodon identity foundation", () => {
     ).resolves.toHaveLength(1);
   });
 
+  it("reconciles configured scope metadata in place without orphaning representations", async () => {
+    const suffix = randomUUID();
+    const origin = `https://${suffix}.configured.test`;
+    const connection = await createConnection({
+      origin,
+      key: `configured-v1-${suffix}`,
+    });
+    const identity = await repository.upsertAccountIdentity({
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `account-${suffix}`,
+      acct: `organizer@${suffix}.configured.test`,
+      url: `${origin}/@organizer`,
+    });
+    if (identity.kind !== "resolved") {
+      throw new Error("Configured identity did not resolve.");
+    }
+
+    const input = {
+      instanceOrigin: origin,
+      credentialSource: "configured" as const,
+      registrationKey: `configured-v2-${suffix}`,
+      redirectUri: "https://app.test/api/auth/mastodon/callback",
+      scopeSet: [
+        "read:accounts",
+        "read:blocks",
+        "read:favourites",
+        "read:statuses",
+      ],
+      registrationVersion: "v2",
+      lastValidatedAt: new Date("2026-07-23T00:00:00.000Z"),
+    };
+    const [first, second] = await Promise.all([
+      repository.reconcileConfiguredMastodonInstanceConnection(input),
+      repository.reconcileConfiguredMastodonInstanceConnection(input),
+    ]);
+
+    expect(first.instanceConnectionId).toBe(connection.instanceConnectionId);
+    expect(second.instanceConnectionId).toBe(connection.instanceConnectionId);
+    expect(first).toMatchObject({
+      registrationKey: input.registrationKey,
+      registrationVersion: "v2",
+      scopeSet: input.scopeSet,
+      status: "active",
+    });
+    const revalidatedAt = new Date("2026-07-23T01:00:00.000Z");
+    await expect(
+      repository.reconcileConfiguredMastodonInstanceConnection({
+        ...input,
+        lastValidatedAt: revalidatedAt,
+      }),
+    ).resolves.toMatchObject({
+      instanceConnectionId: connection.instanceConnectionId,
+      lastValidatedAt: revalidatedAt,
+    });
+    await expect(
+      repository.findAccountRepresentationForConnection({
+        accountId: identity.account.accountId,
+        instanceConnectionId: connection.instanceConnectionId,
+      }),
+    ).resolves.toMatchObject({
+      representation: { mastodonAccountId: `account-${suffix}` },
+    });
+    await expect(
+      database
+        .select()
+        .from(mastodonInstanceConnections)
+        .where(eq(mastodonInstanceConnections.instanceOrigin, origin)),
+    ).resolves.toHaveLength(1);
+  });
+
   it("converges concurrent representation upserts and attaches a later actor URI", async () => {
     const suffix = randomUUID();
     const origin = `https://${suffix}.account.test`;

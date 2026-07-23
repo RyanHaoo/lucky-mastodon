@@ -19,10 +19,15 @@ import {
   normalizeRemoteMastodonOrigin,
 } from "./remote-origin-policy.js";
 
-export const REMOTE_MASTODON_REQUIRED_SCOPES = Object.freeze([
+export const MASTODON_EVENT_BASE_SCOPES = Object.freeze([
   "read:accounts",
   "read:blocks",
   "read:favourites",
+  "read:statuses",
+] as const);
+
+export const MASTODON_EVENT_RESOLUTION_SCOPES = Object.freeze([
+  ...MASTODON_EVENT_BASE_SCOPES.slice(0, -1),
   "read:search",
   "read:statuses",
 ] as const);
@@ -36,6 +41,7 @@ export const REMOTE_MASTODON_ERROR_CODES = {
   networkError: "remote_network_error",
   notFound: "remote_not_found",
   oauthExchangeFailed: "remote_oauth_exchange_failed",
+  oauthApplicationInvalid: "remote_oauth_application_invalid",
   oauthScopeInsufficient: "remote_oauth_scope_insufficient",
   pkceUnsupported: "remote_pkce_unsupported",
   rateLimited: "remote_rate_limited",
@@ -152,17 +158,28 @@ export interface RemoteMastodonClientOptions {
 
 export interface RemoteMastodonClient {
   loadInstanceDomain(): Promise<string>;
-  discoverOAuthMetadata(): Promise<RemoteMastodonOAuthMetadata>;
+  discoverOAuthMetadata(
+    requiredScopes?: readonly string[],
+  ): Promise<RemoteMastodonOAuthMetadata>;
   registerApplication(input: {
     callbackUri: string;
     website: string;
+    scopes?: readonly string[];
   }): Promise<RemoteMastodonRegistration>;
+  verifyApplicationRegistration(
+    accessToken: string,
+    input: {
+      callbackUri: string;
+      requiredScopes: readonly string[];
+    },
+  ): Promise<void>;
   buildAuthorizationUrl(input: {
     authorizationEndpoint: string;
     callbackUri: string;
     clientId: string;
     state: string;
     codeChallenge: string;
+    scopes: readonly string[];
   }): string;
   exchangeAuthorizationCode(input: {
     code: string;
@@ -170,6 +187,7 @@ export interface RemoteMastodonClient {
     callbackUri: string;
     clientId: string;
     clientSecret: string;
+    requiredScopes: readonly string[];
   }): Promise<RemoteMastodonToken>;
   verifyCredentials(
     accessToken: string,
@@ -365,7 +383,10 @@ export function createRemoteMastodonClient(
   return {
     loadInstanceDomain,
 
-    async discoverOAuthMetadata() {
+    async discoverOAuthMetadata(
+      requiredScopes = MASTODON_EVENT_RESOLUTION_SCOPES,
+    ) {
+      const normalizedRequiredScopes = normalizeEventScopes(requiredScopes);
       const { value } = await requestJson(
         "/.well-known/oauth-authorization-server",
         { method: "GET", headers: { accept: "application/json" } },
@@ -410,11 +431,7 @@ export function createRemoteMastodonClient(
         );
       }
       const scopes = requireStringArray(object, "scopes_supported");
-      if (
-        !REMOTE_MASTODON_REQUIRED_SCOPES.every((scope) =>
-          scopes.includes(scope),
-        )
-      ) {
+      if (!normalizedRequiredScopes.every((scope) => scopes.includes(scope))) {
         throw new RemoteMastodonError(
           REMOTE_MASTODON_ERROR_CODES.scopeUnsupported,
         );
@@ -429,6 +446,9 @@ export function createRemoteMastodonClient(
     },
 
     async registerApplication(input) {
+      const scopes = normalizeEventScopes(
+        input.scopes ?? MASTODON_EVENT_RESOLUTION_SCOPES,
+      );
       const { value } = await requestJson(
         "/api/v1/apps",
         {
@@ -437,7 +457,7 @@ export function createRemoteMastodonClient(
           body: JSON.stringify({
             client_name: "Lucky Mastodon",
             redirect_uris: [input.callbackUri],
-            scopes: REMOTE_MASTODON_REQUIRED_SCOPES.join(" "),
+            scopes: scopes.join(" "),
             website: input.website,
           }),
         },
@@ -450,17 +470,38 @@ export function createRemoteMastodonClient(
       });
     },
 
+    async verifyApplicationRegistration(accessToken, input) {
+      const requiredScopes = normalizeEventScopes(input.requiredScopes);
+      const { value } = await requestJson(
+        "/api/v1/apps/verify_credentials",
+        authorizedGet(accessToken),
+        JSON_LIMITS.oauth,
+      );
+      const object = requireObject(value);
+      const registeredScopes = requireStringArray(object, "scopes");
+      const redirectUrisValue = object.redirect_uris;
+      const redirectUris = Array.isArray(redirectUrisValue)
+        ? requireStringArray(object, "redirect_uris")
+        : requireString(object, "redirect_uri").split(/\s+/).filter(Boolean);
+      if (
+        !requiredScopes.every((scope) => registeredScopes.includes(scope)) ||
+        !redirectUris.includes(input.callbackUri)
+      ) {
+        throw new RemoteMastodonError(
+          REMOTE_MASTODON_ERROR_CODES.oauthApplicationInvalid,
+        );
+      }
+    },
+
     buildAuthorizationUrl(input) {
+      const scopes = normalizeEventScopes(input.scopes);
       const url = new PlatformUrl(
         sameOriginUrl(input.authorizationEndpoint, origin),
       );
       url.searchParams.append("response_type", "code");
       url.searchParams.append("client_id", input.clientId);
       url.searchParams.append("redirect_uri", input.callbackUri);
-      url.searchParams.append(
-        "scope",
-        REMOTE_MASTODON_REQUIRED_SCOPES.join(" "),
-      );
+      url.searchParams.append("scope", scopes.join(" "));
       url.searchParams.append("state", input.state);
       url.searchParams.append("code_challenge", input.codeChallenge);
       url.searchParams.append("code_challenge_method", "S256");
@@ -468,6 +509,7 @@ export function createRemoteMastodonClient(
     },
 
     async exchangeAuthorizationCode(input) {
+      const requiredScopes = normalizeEventScopes(input.requiredScopes);
       const { value } = await requestJson(
         "/oauth/token",
         {
@@ -489,11 +531,7 @@ export function createRemoteMastodonClient(
         .split(/\s+/)
         .filter(Boolean)
         .sort();
-      if (
-        !REMOTE_MASTODON_REQUIRED_SCOPES.every((scope) =>
-          grantedScopes.includes(scope),
-        )
-      ) {
+      if (!requiredScopes.every((scope) => grantedScopes.includes(scope))) {
         throw new RemoteMastodonError(
           REMOTE_MASTODON_ERROR_CODES.oauthScopeInsufficient,
         );
@@ -728,6 +766,23 @@ function canonicalHttpsUriOrNull(
   value: string | null | undefined,
 ): string | null {
   return value?.startsWith("https://") ? value : null;
+}
+
+function normalizeEventScopes(scopes: readonly string[]): readonly string[] {
+  const requested = new Set(scopes.map((scope) => scope.trim()));
+  const normalized = MASTODON_EVENT_RESOLUTION_SCOPES.filter((scope) =>
+    requested.has(scope),
+  );
+  if (
+    !MASTODON_EVENT_BASE_SCOPES.every((scope) => requested.has(scope)) ||
+    requested.size !== normalized.length ||
+    requested.has("")
+  ) {
+    throw new RemoteMastodonError(
+      REMOTE_MASTODON_ERROR_CODES.oauthApplicationInvalid,
+    );
+  }
+  return normalized;
 }
 
 function normalizeExactStatusUrl(value: string): string {

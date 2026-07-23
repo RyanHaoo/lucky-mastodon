@@ -39,6 +39,14 @@ export const mastodonFakeTokens = {
 const AUTHORIZATION_CODE = "fake-authorization-code";
 const FIXED_CREATED_AT = "2026-07-18T08:00:00.000Z";
 const FIXED_TOKEN_CREATED_AT = 1_752_825_600;
+const CONFIGURED_APPLICATION_SCOPES = Object.freeze([
+  "read:accounts",
+  "read:blocks",
+  "read:favourites",
+  "read:notifications",
+  "read:statuses",
+  "write:statuses",
+]);
 
 export interface MastodonAccountFixture {
   id: string;
@@ -219,6 +227,7 @@ export class MastodonScenarioStore {
   private revocationCount = 0;
   private readonly registrations = new Map<string, RegisteredApplication>();
   private restoreConfiguredCanonicalUris = false;
+  private organizerTokenScopes = new Set<string>();
 
   constructor(private readonly otherMastodonOrigin = "https://other.example") {}
 
@@ -237,6 +246,7 @@ export class MastodonScenarioStore {
     this.revocationCount = 0;
     this.registrations.clear();
     this.restoreConfiguredCanonicalUris = false;
+    this.organizerTokenScopes.clear();
   }
 
   setScenario(
@@ -290,6 +300,10 @@ export class MastodonScenarioStore {
       this.scenario !== "authorization-invalid" &&
       token === mastodonFakeTokens.organizer
     );
+  }
+
+  organizerTokenHasScope(scope: string): boolean {
+    return this.organizerTokenScopes.has(scope);
   }
 
   getAccount(id: string, origin: string): MastodonAccountFixture | undefined {
@@ -420,12 +434,28 @@ export class MastodonScenarioStore {
     };
   }
 
-  issueAuthorization(input: OAuthAuthorizationInput): string {
+  issueAuthorization(
+    input: OAuthAuthorizationInput,
+  ):
+    | { readonly kind: "ok"; readonly code: string }
+    | { readonly kind: "invalid_client" | "invalid_scope" } {
     if (!this.isKnownApplication(input.clientId, input.redirectUri)) {
-      return "invalid-authorization-code";
+      return { kind: "invalid_client" };
+    }
+    const registeredScopes =
+      input.clientId === "compose-client"
+        ? CONFIGURED_APPLICATION_SCOPES
+        : (this.registrations.get(input.clientId)?.scopes.split(/\s+/) ?? []);
+    if (
+      !input.scope
+        .split(/\s+/)
+        .filter(Boolean)
+        .every((scope) => registeredScopes.includes(scope))
+    ) {
+      return { kind: "invalid_scope" };
     }
     this.pendingAuthorization = { ...input };
-    return AUTHORIZATION_CODE;
+    return { kind: "ok", code: AUTHORIZATION_CODE };
   }
 
   exchangeAuthorizationCode(input: OAuthTokenInput):
@@ -449,6 +479,9 @@ export class MastodonScenarioStore {
     }
 
     this.pendingAuthorization = undefined;
+    this.organizerTokenScopes = new Set(
+      pending.scope.split(/\s+/).filter(Boolean),
+    );
     return {
       access_token: mastodonFakeTokens.organizer,
       token_type: "Bearer",
@@ -471,6 +504,16 @@ export class MastodonScenarioStore {
       scopes: input.scopes,
     });
     return { client_id: clientId, client_secret: clientSecret };
+  }
+
+  configuredApplication(callbackUri: string) {
+    return {
+      id: "compose-application",
+      name: "Lucky Mastodon",
+      scopes: CONFIGURED_APPLICATION_SCOPES,
+      redirect_uri: callbackUri,
+      redirect_uris: [callbackUri],
+    };
   }
 
   revokeToken(token: string | undefined): boolean {

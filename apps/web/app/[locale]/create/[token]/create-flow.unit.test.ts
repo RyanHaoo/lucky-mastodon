@@ -106,6 +106,13 @@ function createOAuthClient(): MastodonOAuthClient {
       "read:favourites",
       "read:blocks",
     ],
+    statusResolutionScopes: [
+      "read:accounts",
+      "read:statuses",
+      "read:favourites",
+      "read:blocks",
+      "read:search",
+    ],
     resolveStatus: vi.fn().mockResolvedValue({
       sourceMastodonStatusId: "status-1",
       sourceMastodonAccountId: "mastodon-account-1",
@@ -192,6 +199,34 @@ describe("configured-origin OAuth", () => {
         codeChallengeMethod: "S256",
         codeChallenge: expect.any(String),
         state: expect.any(String),
+        scopes: [
+          "read:accounts",
+          "read:statuses",
+          "read:favourites",
+          "read:blocks",
+        ],
+      }),
+    );
+  });
+
+  it("adds search scope only when the bound connection lacks a target representation", async () => {
+    vi.mocked(
+      repository.findTargetPostRepresentationForConnection,
+    ).mockResolvedValue(null);
+    const attempts = createMemoryOAuthAttemptStore();
+
+    await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
+    );
+
+    expect(oauthClient.createAuthorizationUrl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scopes: expect.arrayContaining(["read:search"]),
       }),
     );
   });
@@ -566,6 +601,12 @@ describe("other-origin OAuth", () => {
     const remoteClient: MastodonOAuthClient = {
       origin: "https://remote.example",
       requiredScopes: [
+        "read:accounts",
+        "read:blocks",
+        "read:favourites",
+        "read:statuses",
+      ],
+      statusResolutionScopes: [
         "read:accounts",
         "read:blocks",
         "read:favourites",

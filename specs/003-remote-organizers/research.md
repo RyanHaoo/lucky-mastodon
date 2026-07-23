@@ -244,11 +244,19 @@ attempt contract, with its application credentials sourced from deployment
 configuration. A fresh state and PKCE verifier/challenge are required for every
 setup or renewal attempt.
 
-The authorization scopes remain:
+The base event authorization scopes are:
 
 ```text
-read:accounts read:statuses read:search read:favourites read:blocks
+read:accounts read:blocks read:favourites read:statuses
 ```
+
+Creation adds `read:search` only when its bound connection has no persisted
+target-status representation and must resolve the exact status URL. Creation
+with a known representation and every renewal use only the base set. Dynamic
+applications are registered with the base set plus `read:search`; the configured
+application needs only the base set for the normal ingested path. Each OAuth
+attempt persists its exact required set and validates the returned grant against
+that set.
 
 Mastodon user tokens cannot be provider-restricted to one post. The application
 therefore enforces event scope by binding each token to one event, organizer,

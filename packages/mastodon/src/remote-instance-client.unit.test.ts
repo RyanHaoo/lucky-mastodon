@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createRemoteMastodonClient,
-  REMOTE_MASTODON_REQUIRED_SCOPES,
+  MASTODON_EVENT_BASE_SCOPES,
+  MASTODON_EVENT_RESOLUTION_SCOPES,
   RemoteMastodonError,
 } from "./remote-instance-client.js";
 
@@ -19,6 +20,17 @@ const PlatformResponse = (
     ) => FetchResponse;
   }
 ).Response;
+const PlatformUrl = (
+  globalThis as unknown as {
+    readonly URL: new (
+      input: string,
+    ) => {
+      readonly searchParams: {
+        get(name: string): string | null;
+      };
+    };
+  }
+).URL;
 
 function json(value: unknown, status = 200, headers = {}) {
   return new PlatformResponse(JSON.stringify(value), {
@@ -118,7 +130,7 @@ describe("remote Mastodon client", () => {
         app_registration_endpoint: `${origin}/api/v1/apps`,
         grant_types_supported: ["authorization_code"],
         code_challenge_methods_supported: ["S256"],
-        scopes_supported: REMOTE_MASTODON_REQUIRED_SCOPES,
+        scopes_supported: MASTODON_EVENT_RESOLUTION_SCOPES,
       }),
     );
     const client = createRemoteMastodonClient({ origin, fetch });
@@ -149,7 +161,7 @@ describe("remote Mastodon client", () => {
         app_registration_endpoint: `${origin}/api/v1/apps`,
         grant_types_supported: ["authorization_code"],
         code_challenge_methods_supported: ["S256"],
-        scopes_supported: REMOTE_MASTODON_REQUIRED_SCOPES,
+        scopes_supported: MASTODON_EVENT_RESOLUTION_SCOPES,
         ...override,
       }),
     );
@@ -177,12 +189,129 @@ describe("remote Mastodon client", () => {
     ).resolves.toEqual({ clientId: "client-1", clientSecret: "secret-1" });
   });
 
+  it("verifies configured application scopes and callback without exposing credentials", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        name: "Configured app",
+        scopes: [
+          ...MASTODON_EVENT_BASE_SCOPES,
+          "read:notifications",
+          "write:statuses",
+        ],
+        redirect_uris: ["https://app.example/api/auth/mastodon/callback"],
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.verifyApplicationRegistration("bot-token", {
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        requiredScopes: MASTODON_EVENT_BASE_SCOPES,
+      }),
+    ).resolves.toBeUndefined();
+    const [request] = fetch.mock.calls[0] ?? [];
+    expect(request).toMatchObject({
+      url: `${origin}/api/v1/apps/verify_credentials`,
+    });
+    expect(request?.headers.get("authorization")).toBe("Bearer bot-token");
+  });
+
+  it.each([
+    [
+      "missing required scope",
+      {
+        scopes: MASTODON_EVENT_BASE_SCOPES.filter(
+          (scope) => scope !== "read:blocks",
+        ),
+        redirect_uris: ["https://app.example/api/auth/mastodon/callback"],
+      },
+    ],
+    [
+      "callback mismatch",
+      {
+        scopes: MASTODON_EVENT_BASE_SCOPES,
+        redirect_uris: ["https://different.example/callback"],
+      },
+    ],
+  ])("rejects an invalid configured application: %s", async (_label, body) => {
+    const client = createRemoteMastodonClient({
+      origin,
+      fetch: vi.fn().mockResolvedValue(json(body)),
+    });
+
+    await expect(
+      client.verifyApplicationRegistration("bot-token", {
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        requiredScopes: MASTODON_EVENT_BASE_SCOPES,
+      }),
+    ).rejects.toMatchObject({
+      code: "remote_oauth_application_invalid",
+    });
+  });
+
+  it("builds authorization URLs from the exact requested scope set", () => {
+    const client = createRemoteMastodonClient({
+      origin,
+      fetch: vi.fn() as never,
+    });
+
+    const direct = new PlatformUrl(
+      client.buildAuthorizationUrl({
+        authorizationEndpoint: `${origin}/oauth/authorize`,
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        clientId: "client-1",
+        state: "state-1",
+        codeChallenge: "challenge-1",
+        scopes: MASTODON_EVENT_BASE_SCOPES,
+      }),
+    );
+    const resolving = new PlatformUrl(
+      client.buildAuthorizationUrl({
+        authorizationEndpoint: `${origin}/oauth/authorize`,
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        clientId: "client-1",
+        state: "state-2",
+        codeChallenge: "challenge-2",
+        scopes: MASTODON_EVENT_RESOLUTION_SCOPES,
+      }),
+    );
+
+    expect(direct.searchParams.get("scope")?.split(" ")).toEqual(
+      MASTODON_EVENT_BASE_SCOPES,
+    );
+    expect(resolving.searchParams.get("scope")?.split(" ")).toEqual(
+      MASTODON_EVENT_RESOLUTION_SCOPES,
+    );
+  });
+
+  it("rejects partial event scope sets", () => {
+    const client = createRemoteMastodonClient({
+      origin,
+      fetch: vi.fn() as never,
+    });
+
+    expect(() =>
+      client.buildAuthorizationUrl({
+        authorizationEndpoint: `${origin}/oauth/authorize`,
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        clientId: "client-1",
+        state: "state-1",
+        codeChallenge: "challenge-1",
+        scopes: ["read:statuses"],
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "remote_oauth_application_invalid",
+      }),
+    );
+  });
+
   it("exchanges a PKCE code and requires every granted scope", async () => {
     const fetch = vi.fn().mockResolvedValue(
       json({
         access_token: "token-1",
         token_type: "Bearer",
-        scope: REMOTE_MASTODON_REQUIRED_SCOPES.join(" "),
+        scope: MASTODON_EVENT_RESOLUTION_SCOPES.join(" "),
       }),
     );
     const client = createRemoteMastodonClient({ origin, fetch });
@@ -194,10 +323,11 @@ describe("remote Mastodon client", () => {
         callbackUri: "https://app.example/api/auth/mastodon/callback",
         clientId: "client-1",
         clientSecret: "secret-1",
+        requiredScopes: MASTODON_EVENT_RESOLUTION_SCOPES,
       }),
     ).resolves.toEqual({
       accessToken: "token-1",
-      grantedScopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+      grantedScopes: MASTODON_EVENT_RESOLUTION_SCOPES,
     });
   });
 
@@ -425,6 +555,7 @@ describe("remote Mastodon client", () => {
         callbackUri: "https://app.example/api/auth/mastodon/callback",
         clientId: "client-1",
         clientSecret: "secret-1",
+        requiredScopes: MASTODON_EVENT_BASE_SCOPES,
       }),
     ).rejects.toMatchObject({ code: "remote_cross_origin_redirect" });
     expect(fetch).toHaveBeenCalledOnce();

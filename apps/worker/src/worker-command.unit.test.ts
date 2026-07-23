@@ -36,9 +36,16 @@ describe("Worker command parsing", () => {
     });
   });
 
+  it("recognizes the one-shot configured Mastodon check", () => {
+    expect(parseWorkerCommand(["--check-configured-mastodon"])).toEqual({
+      mode: "check-configured-mastodon",
+    });
+  });
+
   it.each([
     ["--unknown"],
     ["--check-public-randomness", "--use-system-test-randomness"],
+    ["--check-configured-mastodon", "--check-public-randomness"],
   ])("rejects unsupported or conflicting arguments", (...arguments_) => {
     expect(() => parseWorkerCommand(arguments_)).toThrow(
       "Unsupported Worker arguments",

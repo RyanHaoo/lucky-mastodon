@@ -83,6 +83,7 @@ function oauthClient(origin: string): MastodonOAuthClient {
   return {
     origin,
     requiredScopes: ["read:accounts", "read:statuses"],
+    statusResolutionScopes: ["read:accounts", "read:search", "read:statuses"],
     createAuthorizationUrl: vi.fn(
       ({ state }) => `${origin}/oauth/authorize?state=${state}`,
     ),
@@ -174,6 +175,11 @@ describe("renewal flow", () => {
         organizerAcct: `organizer@${new URL(origin).hostname}`,
       });
       const { attempts, result: started } = await start(repo, client);
+      expect(client.createAuthorizationUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scopes: ["read:accounts", "read:statuses"],
+        }),
+      );
 
       const completed = await completeMastodonOAuth(
         {

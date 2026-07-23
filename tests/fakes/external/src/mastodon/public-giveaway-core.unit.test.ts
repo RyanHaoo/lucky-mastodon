@@ -260,6 +260,28 @@ describe("deterministic Mastodon creation fake", () => {
     });
   });
 
+  it("rejects configured authorization that exceeds the registered scope ceiling", async () => {
+    const running = await startFake();
+    const authorize = new URL("/oauth/authorize", running.baseUrl);
+    authorize.search = new URLSearchParams({
+      response_type: "code",
+      client_id: "compose-client",
+      redirect_uri: "https://web.test/api/auth/mastodon/callback",
+      scope:
+        "read:accounts read:blocks read:favourites read:search read:statuses",
+      state: "oauth-state",
+      code_challenge: "challenge",
+      code_challenge_method: "S256",
+    }).toString();
+
+    const response = await fetch(authorize, { redirect: "manual" });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "invalid_scope",
+    });
+  });
+
   it("rejects unknown tokens during credential verification", async () => {
     const running = await startFake();
     const response = await fetch(
@@ -520,13 +542,17 @@ describe("deterministic Mastodon creation fake", () => {
     },
   );
 
-  it("resolves a configured-origin target by its exact status URL", async () => {
+  it("keeps configured-origin tokens least-privileged while direct target lookup remains available", async () => {
     const running = await startFake();
     const authorization = await authorizeOrganizer(running.baseUrl);
     const statusResponse = await fetch(
       `${running.baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}`,
+      {
+        headers: { authorization: `Bearer ${authorization.accessToken}` },
+      },
     );
     const status = (await statusResponse.json()) as { url: string };
+    expect(statusResponse.status).toBe(200);
     const search = new URL("/api/v2/search", running.baseUrl);
     search.search = new URLSearchParams({
       q: status.url,
@@ -539,8 +565,9 @@ describe("deterministic Mastodon creation fake", () => {
       headers: { authorization: `Bearer ${authorization.accessToken}` },
     });
 
-    await expect(response.json()).resolves.toMatchObject({
-      statuses: [{ id: mastodonFakeIds.targetStatus, url: status.url }],
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "This action is outside the authorized scopes",
     });
   });
 

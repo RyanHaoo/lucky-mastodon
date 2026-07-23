@@ -34,6 +34,13 @@ Review the values before starting the stack:
   uses them to validate and revoke configured-origin event tokens. Other
   organizer origins are derived from trusted actor/status data and never
   entered by users.
+  The configured OAuth application must register the exact callback
+  `${APP_ORIGIN}/api/auth/mastodon/callback` and at least
+  `read:accounts read:blocks read:favourites read:statuses`. The application
+  requests `read:search` only for an exceptional creation attempt whose bound
+  connection lacks a target-status representation; ordinary creation and every
+  renewal omit it. Dynamically registered applications include `read:search`
+  so they can support that fallback.
 - `MASTODON_BLOCKED_ORIGINS` is a comma-separated list of normalized HTTPS
   origins. A block stops new setup and renewal but does not invalidate an
   already-confirmed event's existing credential. Configuration is invalid and
@@ -455,10 +462,15 @@ npm run deploy:staging -- artifacts/releases/<version>
 
 Use `--env <path>` after the release directory to select another staging file.
 The deployer uploads the release over SSH, validates Compose, and verifies the
-code-pinned Quicknet chain before installing the configuration. It then waits
-for PostgreSQL health, runs migrations, starts web and Worker, waits for their
-healthchecks, prints service status, and verifies the public web health URL.
-It never removes the PostgreSQL volume or prunes old images.
+code-pinned Quicknet chain before installing the configuration. It also uses
+the candidate Worker image and the configured Bot token to verify the Mastodon
+application's base scopes and exact callback URI. Either preflight fails before
+the installed Compose files or running services are changed. The deployer then
+waits for PostgreSQL health, runs migrations, starts web and Worker, waits for
+their healthchecks, prints service status, and verifies the public web health
+URL. It never removes the PostgreSQL volume or prunes old images. Configured
+connection policy is reconciled in place during Worker startup, preserving
+existing event and representation bindings.
 
 The staging web port should remain bound to `127.0.0.1` until a TLS reverse
 proxy is configured. Production promotion should consume the same release

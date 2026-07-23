@@ -1,6 +1,7 @@
 import {
   createRemoteMastodonClient,
-  REMOTE_MASTODON_REQUIRED_SCOPES,
+  MASTODON_EVENT_BASE_SCOPES,
+  MASTODON_EVENT_RESOLUTION_SCOPES,
   type RemoteMastodonClient,
 } from "@lucky-mastodon/mastodon";
 
@@ -57,7 +58,8 @@ function remoteOAuthClient(
 ): MastodonOAuthClient {
   return {
     origin: new URL(options.origin).origin,
-    requiredScopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+    requiredScopes: MASTODON_EVENT_BASE_SCOPES,
+    statusResolutionScopes: MASTODON_EVENT_RESOLUTION_SCOPES,
     createAuthorizationUrl(input) {
       return remote.buildAuthorizationUrl({
         authorizationEndpoint,
@@ -65,6 +67,7 @@ function remoteOAuthClient(
         clientId: options.clientId,
         state: input.state,
         codeChallenge: input.codeChallenge,
+        scopes: input.scopes,
       });
     },
     async exchangeCode(input) {
@@ -74,6 +77,7 @@ function remoteOAuthClient(
         callbackUri: options.redirectUri,
         clientId: options.clientId,
         clientSecret: options.clientSecret,
+        requiredScopes: input.requiredScopes,
       });
       return { accessToken: token.accessToken, scopes: token.grantedScopes };
     },
@@ -95,10 +99,16 @@ function remoteOAuthClient(
         mastodonAccountId: binding.sourceMastodonAccountId,
         visibility: binding.visibility,
       };
-      const status = await remote.resolveAuthoritativeStatus(
-        accessToken,
-        authoritativeBinding,
-      );
+      const status = binding.sourceMastodonStatusId
+        ? await remote.readAuthoritativeStatus(
+            accessToken,
+            binding.sourceMastodonStatusId,
+            authoritativeBinding,
+          )
+        : await remote.resolveAuthoritativeStatus(
+            accessToken,
+            authoritativeBinding,
+          );
       return {
         sourceMastodonStatusId: status.mastodonStatusId,
         sourceMastodonAccountId: status.author.mastodonAccountId,

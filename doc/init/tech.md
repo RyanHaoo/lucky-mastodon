@@ -190,6 +190,11 @@ connection reads its OAuth client ID and secret from the environment; other
 connections decrypt their dynamically registered client secret only at the
 server boundary. Neither route exposes provisioning kind to the browser or
 infers product behavior by comparing an organizer origin with the Bot origin.
+Every attempt also binds its exact required scope set. The base event scopes
+are `read:accounts`, `read:blocks`, `read:favourites`, and `read:statuses`.
+Creation adds `read:search` only when the bound connection has no persisted
+target-status representation and exact URL resolution is therefore required.
+Renewal and creation with a known representation use only the base scopes.
 
 #### Assisted Creation Boundary
 
@@ -356,6 +361,14 @@ server-side transport override; dynamically encountered origins retain guarded
 HTTPS, DNS, redirect, timeout, and response-size enforcement. Masto.js remains
 limited to the Bot notification channel and Bot publication.
 
+The target resolver reads a known connection-scoped status ID directly and
+validates its canonical URI, URL, author, and visibility. It uses
+`/api/v2/search` only when that representation is absent. Dynamic applications
+are registered with the base scopes plus `read:search`; the configured
+application is required to provide only the base scopes for the normal ingested
+path. A configured hoster may grant `read:search` as an additional capability,
+but the application does not request it for direct creation or renewal.
+
 The adapter preserves a qualified account `acct`. When Mastodon returns a bare
 local `acct`, it appends the WebFinger `domain` from `/api/v2/instance`, never
 the Bot's host. Cross-instance target resolution uses canonical status URI
@@ -399,7 +412,11 @@ assistance-attempt count. Prompts and completions are never database fields.
 origin. The configured record does not duplicate its OAuth client secret in
 PostgreSQL; dynamically registered client credentials are encrypted. Every
 creation link, event authorization, and renewal link carries a non-null
-connection ID.
+connection ID. On startup, the configured application is verified against its
+base scopes and exact callback URI. A configured registration-policy change
+updates that connection row in place so existing event and representation
+foreign keys remain valid; dynamic registration replacement retains its
+connection lifecycle.
 
 Global `accounts` and `target_posts` use internal IDs, optional canonical actor
 or status URIs, and non-null stable fallback keys. Their representation tables

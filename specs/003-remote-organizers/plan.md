@@ -91,7 +91,9 @@ business discriminator.
 
 Every creation link, event authorization, renewal link, and authoritative post
 representation has a non-null connection. Browser attempts bind purpose, link
-or event, nonce digest, connection, organizer, and target.
+or event, nonce digest, connection, organizer, target, and exact required scope
+set. The configured application is preflighted and reconciled in place so a
+policy-key change cannot strand existing foreign keys.
 
 ### Global identity and representations
 
@@ -116,12 +118,13 @@ Conflicting URI/representation bindings are terminal identity failures.
    source origin from trusted actor/status data, resolves one connection, and
    stores Bot-observed plus authoritative representations.
 2. Web resolves the same connection for creation OAuth, verifies the returned
-   account, resolves/revalidates the exact target, and atomically confirms the
-   event.
+   account, reads a known target representation directly or adds `read:search`
+   only for exact URL resolution when it is absent, revalidates the exact
+   target, and atomically confirms the event.
 3. Worker schedules authorization health for every qualifying event. Invalid
    credentials create at most one event-bound renewal link.
 4. Renewal uses the same connection and identity rules and atomically replaces
-   only the event credential.
+   only the event credential while requesting only the base event scopes.
 5. Freeze verifies the organizer and authoritative target, then reads
    favorites and organizer blocks through the event client. It stores global
    account identities, applies exclusions by `accountId`, and freezes stable

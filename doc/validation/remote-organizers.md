@@ -47,6 +47,35 @@ The previous two-mode checkpoint (`9d6608f`, 2026-07-21) passed 521 unit tests,
 28 PostgreSQL integration tests, and seven Compose journeys. It is historical
 evidence only and does not satisfy the unified Gate 4 acceptance run.
 
+## Least-privilege OAuth correction
+
+A controlled staging attempt on 2026-07-23 passed the other-origin creation
+path but the configured-origin provider rejected authorization with
+`invalid_scope` before consent. The unified implementation had requested
+`read:search` for every attempt even though direct target lookup did not need
+it, while the configured OAuth application intentionally lacked that
+permission. The deterministic fake previously validated token scopes but did
+not enforce the application's registered-scope ceiling during authorization,
+so the overbroad request passed automated tests.
+
+The correction binds an exact scope set to each OAuth attempt, uses the four
+base event scopes for direct creation and renewal, and adds `read:search` only
+when a creation attempt lacks a target representation and must resolve an exact
+URL. It also adds configured-application callback/scope preflight, reconciles
+configured connection metadata in place, and makes the protocol fake reject
+both overbroad authorization and unauthorized search.
+
+The complete repository gate passed on 2026-07-23:
+
+- 668 coverage tests passed;
+- the PostgreSQL reconciliation suite passed 36 tests;
+- production web and Worker builds, migration verification, and production/test
+  Compose validation passed; and
+- all 12 isolated two-origin system journeys passed with content-free digest
+  `04606a164b39b957b43813c737b6b7394131ce6d033e12a2169c7f61effb1f2e`.
+
+Live confirmation of the corrected configured-origin path remains pending.
+
 ## Dependency review
 
 Planning compared a composed project client using

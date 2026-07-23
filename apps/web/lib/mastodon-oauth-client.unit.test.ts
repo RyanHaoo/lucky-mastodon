@@ -35,7 +35,7 @@ describe("Mastodon OAuth transport", () => {
 
     expect(
       client.createAuthorizationUrl({
-        scopes: ["read:accounts"],
+        scopes: client.requiredScopes,
         state: "state-1",
         codeChallenge: "challenge-1",
         codeChallengeMethod: "S256",
@@ -43,7 +43,11 @@ describe("Mastodon OAuth transport", () => {
     ).toMatch(/^https:\/\/social\.example\/oauth\/authorize\?/);
 
     await expect(
-      client.exchangeCode({ code: "code-1", codeVerifier: "verifier-1" }),
+      client.exchangeCode({
+        code: "code-1",
+        codeVerifier: "verifier-1",
+        requiredScopes: client.requiredScopes,
+      }),
     ).resolves.toMatchObject({ accessToken: "organizer-token" });
     await expect(client.verifyCredentials("organizer-token")).resolves.toEqual({
       id: "account-1",
@@ -61,33 +65,29 @@ describe("Mastodon OAuth transport", () => {
     );
   });
 
-  it("prefers canonical status resolution over a known numeric representation", async () => {
+  it("prefers a bound numeric representation over status search", async () => {
     const request = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.pathname === "/api/v2/instance") {
         return Response.json({ domain: "social.example" });
       }
-      if (url.pathname === "/api/v2/search") {
+      if (url.pathname === "/api/v1/statuses/status-source") {
         return Response.json({
-          statuses: [
-            {
-              id: "status-source",
-              uri: "https://social.example/users/organizer/statuses/1",
-              url: "https://social.example/@organizer/1",
-              visibility: "public",
-              created_at: "2026-07-18T00:00:00.000Z",
-              spoiler_text: "",
-              content: "Giveaway",
-              account: {
-                id: "account-source",
-                uri: "https://social.example/users/organizer",
-                username: "organizer",
-                acct: "organizer",
-                url: "https://social.example/@organizer",
-              },
-              mentions: [],
-            },
-          ],
+          id: "status-source",
+          uri: "https://social.example/users/organizer/statuses/1",
+          url: "https://social.example/@organizer/1",
+          visibility: "public",
+          created_at: "2026-07-18T00:00:00.000Z",
+          spoiler_text: "",
+          content: "Giveaway",
+          account: {
+            id: "account-source",
+            uri: "https://social.example/users/organizer",
+            username: "organizer",
+            acct: "organizer",
+            url: "https://social.example/@organizer",
+          },
+          mentions: [],
         });
       }
       return new Response(null, { status: 404 });
@@ -111,8 +111,12 @@ describe("Mastodon OAuth transport", () => {
       }),
     ).resolves.toMatchObject({ sourceMastodonStatusId: "status-source" });
     expect(
-      request.mock.calls.map(([input]) => new URL(String(input)).pathname),
-    ).toEqual(["/api/v2/instance", "/api/v2/search"]);
+      request.mock.calls.map(
+        ([input]) =>
+          new URL(input instanceof Request ? input.url : String(input))
+            .pathname,
+      ),
+    ).toEqual(["/api/v2/instance", "/api/v1/statuses/status-source"]);
   });
 });
 
@@ -217,7 +221,7 @@ describe("remote Mastodon OAuth transport", () => {
         state: "state-1",
         codeChallenge: "challenge-1",
         codeChallengeMethod: "S256",
-        scopes: client.requiredScopes ?? [],
+        scopes: client.statusResolutionScopes,
       }),
     );
     expect(authorizationUrl.origin).toBe("https://remote.example");
@@ -234,7 +238,11 @@ describe("remote Mastodon OAuth transport", () => {
       "read:statuses",
     ]);
     await expect(
-      client.exchangeCode({ code: "code-1", codeVerifier: "verifier-1" }),
+      client.exchangeCode({
+        code: "code-1",
+        codeVerifier: "verifier-1",
+        requiredScopes: client.statusResolutionScopes,
+      }),
     ).resolves.toMatchObject({ accessToken: "remote-user-token" });
     await expect(
       client.verifyCredentials(

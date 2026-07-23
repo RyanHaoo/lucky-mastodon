@@ -16,10 +16,11 @@ import {
   assertMastodonInstanceOriginAllowed,
   createMastodonInstanceClient,
   createSystemTestRemoteMastodonFetch,
+  MASTODON_EVENT_BASE_SCOPES,
+  MASTODON_EVENT_RESOLUTION_SCOPES,
   parseBlockedMastodonOrigins,
   REMOTE_MASTODON_ERROR_CODES,
   REMOTE_MASTODON_ORIGIN_ERROR_CODES,
-  REMOTE_MASTODON_REQUIRED_SCOPES,
 } from "@lucky-mastodon/mastodon";
 import express from "express";
 import rootPackage from "../../../package.json" with { type: "json" };
@@ -80,6 +81,20 @@ interface WorkerRuntimeConfig {
   readonly systemTestRemoteTransportEnabled: boolean;
 }
 
+async function verifyConfiguredMastodonApplication(
+  config: WorkerRuntimeConfig,
+  redirectUri: string,
+): Promise<void> {
+  const client = createMastodonInstanceClient({
+    origin: config.mastodonOrigin,
+    trustedApiOrigin: config.mastodonApiOrigin,
+  });
+  await client.verifyApplicationRegistration(config.mastodonAccessToken, {
+    callbackUri: redirectUri,
+    requiredScopes: MASTODON_EVENT_BASE_SCOPES,
+  });
+}
+
 async function main(useSystemTestRandomness: boolean): Promise<void> {
   const config = loadRuntimeConfig();
   const server = startHealthServer(config.healthPort);
@@ -134,30 +149,37 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       "/api/auth/mastodon/callback",
       config.appOrigin,
     ).toString();
-    const registrationVersion = "instance-connection-v1";
-    const registrationKeyFor = (origin: string, credentialSource: string) =>
+    const registrationVersion = "instance-connection-v2";
+    const registrationKeyFor = (
+      origin: string,
+      credentialSource: string,
+      scopes: readonly string[],
+    ) =>
       createHash("sha256")
         .update(
           JSON.stringify({
             origin,
             credentialSource,
             redirectUri,
-            scopes: REMOTE_MASTODON_REQUIRED_SCOPES,
+            scopes,
             registrationVersion,
           }),
         )
         .digest("hex");
+    await verifyConfiguredMastodonApplication(config, redirectUri);
     const configuredConnection =
-      await repository.createOrGetMastodonInstanceConnection({
+      await repository.reconcileConfiguredMastodonInstanceConnection({
         instanceOrigin: config.mastodonOrigin,
         credentialSource: "configured",
         registrationKey: registrationKeyFor(
           config.mastodonOrigin,
           "configured",
+          MASTODON_EVENT_BASE_SCOPES,
         ),
         redirectUri,
-        scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+        scopeSet: [...MASTODON_EVENT_BASE_SCOPES],
         registrationVersion,
+        lastValidatedAt: new Date(),
       });
 
     const provisionSourceConnection = async ({
@@ -175,7 +197,11 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         origin,
         config.blockedMastodonOrigins,
       );
-      const registrationKey = registrationKeyFor(allowedOrigin, "dynamic");
+      const registrationKey = registrationKeyFor(
+        allowedOrigin,
+        "dynamic",
+        MASTODON_EVENT_RESOLUTION_SCOPES,
+      );
       const existingConnection =
         await repository.findMastodonInstanceConnectionByKey(registrationKey);
       if (existingConnection?.status === "active") {
@@ -191,10 +217,11 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
           origin: allowedOrigin,
           fetch: systemTestRemoteFetch,
         });
-        await instance.discoverOAuthMetadata();
+        await instance.discoverOAuthMetadata(MASTODON_EVENT_RESOLUTION_SCOPES);
         const registered = await instance.registerApplication({
           callbackUri: redirectUri,
           website: config.appOrigin,
+          scopes: MASTODON_EVENT_RESOLUTION_SCOPES,
         });
         clientId = registered.clientId;
         encryptedClientSecret = JSON.stringify(
@@ -211,7 +238,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
           credentialSource: "dynamic",
           registrationKey,
           redirectUri,
-          scopeSet: [...REMOTE_MASTODON_REQUIRED_SCOPES],
+          scopeSet: [...MASTODON_EVENT_RESOLUTION_SCOPES],
           registrationVersion,
           clientId,
           encryptedClientSecret,
@@ -562,6 +589,28 @@ async function start(): Promise<void> {
       randomness: createQuicknetRandomnessBoundary(),
       logger: console,
     });
+    return;
+  }
+  if (command.mode === "check-configured-mastodon") {
+    const config = loadRuntimeConfig();
+    try {
+      await verifyConfiguredMastodonApplication(
+        config,
+        new URL("/api/auth/mastodon/callback", config.appOrigin).toString(),
+      );
+      console.info("Configured Mastodon application verified.");
+      process.exitCode = 0;
+    } catch (error) {
+      const code =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "string"
+          ? error.code
+          : "configured_mastodon_check_failed";
+      console.error(`Configured Mastodon application check failed: ${code}.`);
+      process.exitCode = 1;
+    }
     return;
   }
   await main(command.useSystemTestRandomness);

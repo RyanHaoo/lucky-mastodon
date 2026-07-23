@@ -246,7 +246,10 @@ cases through setup and renewal and verify no partial mutation or secret leak.
   representation on the bound instance connection.
 - **FR-013**: Before confirmation, the system MUST resolve and revalidate the
   exact authoritative target, author, and supported visibility through the
-  bound connection. It MUST NOT substitute a stale federated copy.
+  bound connection. It MUST read a known connection-scoped status
+  representation directly and request `read:search` only when that
+  representation is absent and exact URL resolution is required. Renewal MUST
+  NOT request `read:search`. It MUST NOT substitute a stale federated copy.
 - **FR-014**: The first valid confirmation MUST atomically create one event,
   consume its creation link, retain the event credential, and schedule required
   work. Concurrent or recovered confirmation MUST return the same event.

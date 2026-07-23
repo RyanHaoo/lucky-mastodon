@@ -39,6 +39,12 @@ operational liveness interface only.
 - The Worker requires `MASTODON_CLIENT_ID` and `MASTODON_CLIENT_SECRET` as well
   as the Bot access token so configured-origin event tokens can use the same
   validation, renewal, freeze, revocation, and cleanup contract.
+- Before connection reconciliation, verify that the configured Bot token's
+  OAuth application contains the base event scopes and exact callback URI.
+  Reconcile configured policy changes on the existing connection ID; never
+  replace it in a way that strands event or representation foreign keys.
+  Dynamically registered applications include the resolution-only
+  `read:search` capability.
 - During supported mention ingestion, map the project-owned target-status DTO
   into one complete immutable source snapshot: upstream status content,
   content warning, and validated publication instant. Persist those values with
@@ -73,6 +79,9 @@ healthy and before starting the long-lived application processes.
 The normal Worker entry point uses the code-pinned, verified drand Quicknet
 boundary. `node dist/index.cjs --check-public-randomness` performs a bounded
 one-shot Quicknet verification without starting application services.
+`node dist/index.cjs --check-configured-mastodon` similarly verifies only the
+configured OAuth application's callback and base event scopes; staging
+deployment runs both checks before installing candidate configuration.
 `--use-system-test-randomness` is reserved for the Compose system-test overlay
 and selects its fixed local fake; production runtime configuration must not
 expose a randomness origin or verification switch.

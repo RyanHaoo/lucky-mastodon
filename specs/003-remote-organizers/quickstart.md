@@ -77,6 +77,10 @@ Run the same Worker and web contract cases with:
 For both placements, verify mention ingestion creates one connection-bound
 link, OAuth verifies the exact organizer, authoritative target revalidation
 succeeds, and the confirmation UI displays a fully qualified handle.
+Creation with the persisted target representation and every renewal must omit
+`read:search`. The missing-representation fallback must add it, and the
+configured fake application must reject an attempt to exceed its registered
+scope ceiling.
 
 Negative cases must include wrong account, same username on another origin,
 missing canonical URI with valid representation fallback, exact target

@@ -50,7 +50,8 @@ The callback:
 2. clears the cookie on every outcome;
 3. derives purpose, link/event, connection, organizer, target, and locale only
    from server-held state;
-4. exchanges the code with the bound gateway and requires all scopes;
+4. exchanges the code with the bound gateway and requires the exact scope set
+   stored with the attempt;
 5. verifies organizer identity by canonical URI when available, otherwise by
    exact connection-scoped account representation;
 6. for setup, resolves and validates the authoritative target by canonical URI,
@@ -68,6 +69,11 @@ purpose, locale route, or redirect route.
 Successful setup creates the existing opaque organizer session and a pending
 grant bound to the creation link, organizer, target, connection,
 authoritative representations, scopes, and token.
+
+Creation with a known target representation and all renewal attempts use the
+base event scope set. Creation adds `read:search` only when the target
+representation is absent and exact URL resolution is required. Scope selection
+is server-owned and immutable after OAuth start.
 
 Before first confirmation, web:
 

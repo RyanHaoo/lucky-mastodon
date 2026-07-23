@@ -43,8 +43,12 @@ timeline.
 - Resolve OAuth destinations only through the persisted opaque instance
   connection. Creation and renewal attempts bind purpose, link or event,
   connection, organizer and target internal IDs, browser nonce, state, and PKCE
-  verifier; never accept an origin from the form or infer a mode from the Bot's
-  origin.
+  verifier; they also bind the exact scope set selected at start. Never accept
+  an origin or scopes from the form or infer a mode from the Bot's origin.
+- Use the base event scopes for renewal and for creation when the bound target
+  representation is known. Add `read:search` only when creation must resolve an
+  exact target URL because that representation is absent. Prefer direct
+  connection-scoped status reads and validate the returned canonical identity.
 - Match the returned organizer by canonical actor URI when available, otherwise
   by the exact account representation on the bound connection. Exact target
   revalidation follows the same canonical-first, representation-second rule.

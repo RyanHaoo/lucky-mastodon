@@ -182,7 +182,13 @@ test-only origin mapping; runtime guards additionally require
 explicit enablement, loopback Bot/application origins, an exact mapped origin,
 and manual redirects. The fake covers success plus unsafe redirect,
 incompatible metadata, missing S256/scopes, denial, malformed response, rate
-limit, outage, invalid authorization, renewal, and cleanup scenarios.
+limit, outage, invalid authorization, renewal, and cleanup scenarios. Its
+configured application intentionally omits `read:search`; authorization rejects
+any scope not registered to that application, and the search endpoint rejects
+tokens that were not granted `read:search`. This makes the configured-origin
+system journey prove direct status lookup rather than passing through an
+over-permissive fake. Dynamically registered applications retain the complete
+resolution scope set.
 
 The code-pinned Quicknet boundary is covered by Worker unit tests for its full
 endpoint, chain identity, signature verification, and one-shot deployment

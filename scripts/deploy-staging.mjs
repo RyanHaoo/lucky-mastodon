@@ -28,6 +28,7 @@ docker load --input "$incoming/images.tar"
 candidate=(docker compose --project-name "$compose_project" --env-file "$incoming/.env.staging" --env-file "$incoming/.env.release" --file "$incoming/compose.yaml")
 "\${candidate[@]}" config --quiet
 "\${candidate[@]}" run --rm --no-deps --interactive=false --no-TTY worker node /app/index.cjs --check-public-randomness
+"\${candidate[@]}" run --rm --no-deps --interactive=false --no-TTY worker node /app/index.cjs --check-configured-mastodon
 
 install -m 600 "$incoming/.env.staging" "$remote_directory/.env"
 install -m 644 "$incoming/.env.release" "$remote_directory/.env.release"

@@ -226,6 +226,81 @@ export class PublicGiveawayRepository {
     });
   }
 
+  async reconcileConfiguredMastodonInstanceConnection(
+    input: typeof schema.mastodonInstanceConnections.$inferInsert,
+  ): Promise<MastodonInstanceConnectionRecord> {
+    assertConnectionCredentialBoundary(input);
+    if (input.credentialSource !== "configured") {
+      throw new Error(
+        "Configured connection reconciliation requires configured credentials.",
+      );
+    }
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `mastodon-instance:${input.instanceOrigin}`,
+      ]);
+
+      const [active] = await transaction
+        .select()
+        .from(schema.mastodonInstanceConnections)
+        .where(
+          and(
+            eq(
+              schema.mastodonInstanceConnections.instanceOrigin,
+              input.instanceOrigin,
+            ),
+            eq(schema.mastodonInstanceConnections.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (!active) {
+        const [created] = await transaction
+          .insert(schema.mastodonInstanceConnections)
+          .values(input)
+          .returning();
+        if (!created) {
+          throw new Error(
+            "Configured instance connection insert returned no row.",
+          );
+        }
+        return created;
+      }
+      if (
+        active.credentialSource !== "configured" ||
+        active.clientId !== null ||
+        active.encryptedClientSecret !== null
+      ) {
+        throw new Error(
+          "Active instance connection cannot be reconciled as configured.",
+        );
+      }
+      const [reconciled] = await transaction
+        .update(schema.mastodonInstanceConnections)
+        .set({
+          registrationKey: input.registrationKey,
+          redirectUri: input.redirectUri,
+          scopeSet: input.scopeSet,
+          registrationVersion: input.registrationVersion,
+          lastValidatedAt: input.lastValidatedAt ?? null,
+          invalidatedAt: null,
+          lastFailureCode: null,
+        })
+        .where(
+          eq(
+            schema.mastodonInstanceConnections.instanceConnectionId,
+            active.instanceConnectionId,
+          ),
+        )
+        .returning();
+      if (!reconciled) {
+        throw new Error(
+          "Configured instance connection reconciliation returned no row.",
+        );
+      }
+      return reconciled;
+    });
+  }
+
   async findMastodonInstanceConnection(
     instanceConnectionId: string,
   ): Promise<MastodonInstanceConnectionRecord | null> {

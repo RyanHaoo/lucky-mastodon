@@ -187,6 +187,7 @@ export interface CreationFlowRepository {
 export interface MastodonOAuthClient {
   readonly origin: string;
   readonly requiredScopes: readonly string[];
+  readonly statusResolutionScopes: readonly string[];
   createAuthorizationUrl(input: {
     state: string;
     codeChallenge: string;
@@ -196,6 +197,7 @@ export interface MastodonOAuthClient {
   exchangeCode(input: {
     code: string;
     codeVerifier: string;
+    requiredScopes: readonly string[];
   }): Promise<{ accessToken: string; scopes: readonly string[] }>;
   verifyCredentials(
     accessToken: string,
@@ -229,6 +231,7 @@ interface OAuthAttemptBase {
   locale: Locale;
   browserNonceDigest: string;
   oauthClient: MastodonOAuthClient;
+  requiredScopes: readonly string[];
   origin: string;
   instanceConnectionId: string;
   organizerAccountId: string;
@@ -721,6 +724,11 @@ export function beginBoundMastodonOAuthAttempt(
     .digest("base64url");
   const browserNonce = randomBytes(32).toString("base64url");
   const expiresAt = new Date(input.now.getTime() + OAUTH_ATTEMPT_TTL_MS);
+  const requiredScopes =
+    input.purpose === "creation" &&
+    input.expectedSourceMastodonStatusId === null
+      ? input.oauthClient.statusResolutionScopes
+      : input.oauthClient.requiredScopes;
   const attemptBase: OAuthAttemptBase = {
     state,
     codeVerifier,
@@ -728,6 +736,7 @@ export function beginBoundMastodonOAuthAttempt(
     locale: input.locale,
     browserNonceDigest: digestBrowserNonce(browserNonce),
     oauthClient: input.oauthClient,
+    requiredScopes,
     origin: input.origin,
     instanceConnectionId: input.instanceConnectionId,
     organizerAccountId: input.organizerAccountId,
@@ -765,7 +774,7 @@ export function beginBoundMastodonOAuthAttempt(
       state,
       codeChallenge,
       codeChallengeMethod: "S256",
-      scopes: input.oauthClient.requiredScopes,
+      scopes: requiredScopes,
     }),
   };
 }
@@ -949,6 +958,7 @@ export async function completeMastodonOAuth(
     grant = await attempt.oauthClient.exchangeCode({
       code: input.code,
       codeVerifier: attempt.codeVerifier,
+      requiredScopes: attempt.requiredScopes,
     });
   } catch {
     return { ok: false, code: "oauth_exchange_failed", redirectPath };
@@ -965,7 +975,7 @@ export async function completeMastodonOAuth(
     return { ok: false, code: "oauth_exchange_failed", redirectPath };
   }
 
-  if (!hasRequiredScopes(grant.scopes, attempt.oauthClient.requiredScopes)) {
+  if (!hasRequiredScopes(grant.scopes, attempt.requiredScopes)) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
     return { ok: false, code: "insufficient_scope", redirectPath };
   }
@@ -1162,6 +1172,7 @@ async function completeRenewalOAuth(
     grant = await attempt.oauthClient.exchangeCode({
       code: input.code,
       codeVerifier: attempt.codeVerifier,
+      requiredScopes: attempt.requiredScopes,
     });
   } catch {
     return { ok: false, code: "oauth_exchange_failed", redirectPath };
@@ -1178,7 +1189,7 @@ async function completeRenewalOAuth(
     if (
       canonicalIdentityConflicts ||
       identity.id !== attempt.expectedSourceMastodonAccountId ||
-      !hasRequiredScopes(grant.scopes, attempt.oauthClient.requiredScopes)
+      !hasRequiredScopes(grant.scopes, attempt.requiredScopes)
     ) {
       await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
       return { ok: false, code: "identity_mismatch", redirectPath };

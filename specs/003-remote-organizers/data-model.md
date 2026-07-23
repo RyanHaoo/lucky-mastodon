@@ -50,9 +50,11 @@ Constraints:
 - configured-origin rows contain no client secret and are resolved from
   `MASTODON_CLIENT_ID` and `MASTODON_CLIENT_SECRET` by the registry;
 - other origins store dynamically registered credentials in encrypted form;
-- replacing callback, scopes, or registration version retires the old
+- replacing dynamic callback, scopes, or registration version retires the old
   connection and creates a new active one; existing events keep their bound
   connection for reads and cleanup;
+- verified configured policy changes update the existing configured connection
+  row in place, preserving every event and representation foreign key;
 - neither application code nor task payloads inspect `credentialSource` or
   nullable credential columns to select business behavior.
 

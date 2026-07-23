@@ -42,6 +42,7 @@ services:
     init: true
     environment:
       EXTERNAL_FAKE_HOST: 0.0.0.0
+      EXTERNAL_FAKE_APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in the test environment}
       EXTERNAL_FAKE_ORIGIN: ${MASTODON_ORIGIN:?Set MASTODON_ORIGIN in the test environment}
       EXTERNAL_FAKE_OTHER_MASTODON_ORIGIN: https://organizer.other.test
       EXTERNAL_FAKE_PORT: 4000

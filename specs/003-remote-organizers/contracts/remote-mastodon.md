@@ -66,19 +66,30 @@ URI, required scope set, and registration version.
   branch on provisioning kind or compare with the Bot origin.
 
 Dynamic compatibility requires authorization-code flow, S256 PKCE, every
-required scope, and same-origin authorization/token/revocation/registration
+resolution scope, and same-origin authorization/token/revocation/registration
 endpoints. Registration uses the exact application callback URI and the
-project registration version.
+project registration version. The configured application is verified against
+its exact callback and base event scopes before startup or deployment proceeds.
 
-Required scopes:
+Base event scopes:
 
 ```text
 read:accounts
-read:statuses
-read:search
-read:favourites
 read:blocks
+read:favourites
+read:statuses
 ```
+
+Resolution additionally requires:
+
+```text
+read:search
+```
+
+OAuth attempts carry one immutable required set. Renewal and creation with a
+known status representation use the base set. Creation without a representation
+uses the resolution set and resolves the exact status URL before binding the
+new representation. The adapter rejects partial or unknown event scope sets.
 
 Refresh tokens are ignored. A user access token is attached to one event and
 used only through that event lifecycle.

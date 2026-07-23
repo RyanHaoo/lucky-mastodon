@@ -72,9 +72,13 @@ state.
 - Dynamic registration requires outbound HTTPS and guarded DNS/socket access.
   Operations may recommend defense-in-depth egress denial for private,
   link-local, and cloud-metadata ranges.
-- Callback, scope, or registration-version changes create a new active
+- Dynamic callback, scope, or registration-version changes create a new active
   connection and retire the prior one. Existing events retain their bound
   connection through cleanup.
+- Configured application policy is environment-owned. After the Bot token
+  proves the exact callback and base event scopes, a policy-key change updates
+  the configured connection in place so existing event and representation
+  foreign keys remain valid.
 
 ## Diagnostics
 

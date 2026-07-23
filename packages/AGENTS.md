@@ -30,6 +30,10 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
   Configured client secrets remain environment-owned, dynamic client secrets
   are encrypted, and every event authorization and renewal link has a non-null
   connection binding. Cleanup always removes event credential ciphertext.
+- Shared Mastodon OAuth adapters accept only the base event scope set or that
+  set plus `read:search`. Business attempts bind the selected set: direct status
+  reads and renewal use base scopes, while exact URL search is permitted only
+  when no bound status representation exists.
 - Public database read models may expose application-neutral view contracts,
   but they must project only persisted public data and enforce redaction before
   app rendering.

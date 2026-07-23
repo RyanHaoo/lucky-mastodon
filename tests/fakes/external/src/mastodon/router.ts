@@ -192,20 +192,30 @@ export function createMastodonRouter(
       return;
     }
 
-    const code = store.issueAuthorization({
+    const authorization = store.issueAuthorization({
       clientId,
       redirectUri,
       scope,
       codeChallenge: getString(request.query.code_challenge),
       codeChallengeMethod: getString(request.query.code_challenge_method),
     });
+    if (authorization.kind !== "ok") {
+      response.status(400).json({
+        error: authorization.kind,
+        error_description:
+          authorization.kind === "invalid_scope"
+            ? "The requested scope is invalid, unknown, or malformed."
+            : "Client authentication failed.",
+      });
+      return;
+    }
     if (store.snapshot().scenario === "oauth-denied") {
       callback.searchParams.set("error", "access_denied");
       if (state) callback.searchParams.set("state", state);
       response.redirect(302, callback.toString());
       return;
     }
-    callback.searchParams.set("code", code);
+    callback.searchParams.set("code", authorization.code);
     if (state) {
       callback.searchParams.set("state", state);
     }
@@ -252,6 +262,22 @@ export function createMastodonRouter(
       return;
     }
     response.status(200).end();
+  });
+
+  router.get("/api/v1/apps/verify_credentials", (request, response) => {
+    if (!store.isBotToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    const appOrigin =
+      process.env.EXTERNAL_FAKE_APP_ORIGIN?.trim() || "https://app.example";
+    response
+      .status(200)
+      .json(
+        store.configuredApplication(
+          new URL("/api/auth/mastodon/callback", appOrigin).toString(),
+        ),
+      );
   });
 
   router.get("/api/v1/accounts/verify_credentials", (request, response) => {
@@ -457,6 +483,12 @@ export function createMastodonRouter(
   router.get("/api/v2/search", (request, response) => {
     if (!store.isOrganizerToken(getBearerToken(request))) {
       sendInvalidToken(response);
+      return;
+    }
+    if (!store.organizerTokenHasScope("read:search")) {
+      response
+        .status(403)
+        .json({ error: "This action is outside the authorized scopes" });
       return;
     }
     const origin = getOrigin(request, options.otherMastodonOrigin);

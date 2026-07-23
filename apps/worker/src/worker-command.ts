@@ -2,7 +2,8 @@ import type { DrandRandomnessBoundary } from "./randomness/drand-randomness.js";
 
 export type WorkerCommand =
   | { readonly mode: "run"; readonly useSystemTestRandomness: boolean }
-  | { readonly mode: "check-public-randomness" };
+  | { readonly mode: "check-public-randomness" }
+  | { readonly mode: "check-configured-mastodon" };
 
 interface PublicRandomnessCheckDependencies {
   readonly randomness: DrandRandomnessBoundary;
@@ -24,6 +25,9 @@ export function parseWorkerCommand(
     }
     if (arguments_[0] === "--check-public-randomness") {
       return { mode: "check-public-randomness" };
+    }
+    if (arguments_[0] === "--check-configured-mastodon") {
+      return { mode: "check-configured-mastodon" };
     }
   }
   throw new Error(`Unsupported Worker arguments: ${arguments_.join(" ")}`);
