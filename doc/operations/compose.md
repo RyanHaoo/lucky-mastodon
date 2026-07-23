@@ -5,10 +5,10 @@ This guide covers the local and self-hosted Compose stack. See the repository [a
 > [!IMPORTANT]
 > The stack implements the narrow public, favorite-only core path, which has
 > deterministic coverage for one organizer lifecycle across two Mastodon
-> origins. Only the earlier configured-origin path has completed a live staging
-> exercise against Mastodon and verified Quicknet randomness. Unified live
-> validation and the broader MVP remain incomplete; process health alone is not
-> a product-readiness signal.
+> origins. The same lifecycle has completed controlled two-origin live staging
+> validation, including renewal through freeze, credential cleanup, and
+> verified Quicknet randomness. The broader MVP remains incomplete; process
+> health alone is not a product-readiness signal.
 
 ## Prerequisites
 

@@ -36,7 +36,7 @@ Required outcomes:
   to T-24, and is scheduled by web for Worker execution.
 - Migration strategy is a fresh baseline with local/staging reset, not data
   conversion or backfill.
-- Gate 5 remains separately authorized and pending.
+- Gate 5 was separately authorized and completed on 2026-07-23.
 
 Run the Speckit requirements checklist and non-destructive cross-artifact
 analysis before the Gate 0 documentation commit.
@@ -167,13 +167,14 @@ only when it describes guarded network mechanics, never organizer behavior.
 
 Review `doc/init/prd.md`, `doc/init/spec.md`, `doc/init/tech.md`,
 `doc/testing.md`, `doc/operations/compose.md`, validation evidence, README, and
-affected AGENTS guides. README may describe the automated implementation but
-must leave the live compatibility gate incomplete.
+affected AGENTS guides. At the Gate 4 checkpoint, README described the
+automated implementation while the separately authorized live gate was still
+outstanding.
 
-## Gate 5 — Live staging evidence (not authorized here)
+## Gate 5 — Live staging evidence (complete)
 
-Stop after Gate 4. Do not reset staging, deploy, run live OAuth, or contact live
-instances without a separate explicit authorization from the user.
+Gate 5 began only after separate explicit authorization from the user. The
+following procedure was completed on 2026-07-23:
 
 After that authorization, the operator procedure is:
 
@@ -188,8 +189,13 @@ After that authorization, the operator procedure is:
    ciphertext cleanup.
 6. Record only version, revision, timestamps, pass/fail, and stable content-free
    failure codes in the validation report.
-7. Only after the user confirms success, update validation status and README
+7. After the user confirmed success, update validation status and README
    roadmap state, then create the Gate 5 documentation commit.
+
+The content-free evidence is recorded in
+`doc/validation/remote-organizers.md`. The staging exercise passed creation on
+both origin placements and invalid-token renewal through freeze, result
+publication, revocation attempt, and ciphertext cleanup.
 
 Never record account names, tokens, OAuth parameters, post content, candidate
 identities, organizer blocks, client credentials, or provider response bodies.

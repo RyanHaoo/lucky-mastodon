@@ -34,9 +34,10 @@ connection-scoped representations bind identity; every event uses one opaque
 instance connection for creation, renewal, freeze, revocation, and cleanup.
 Production-container E2E flows exercise the same product assertions with the
 organizer origin equal to and different from the Bot origin, including guarded
-failure paths. The earlier configured-origin path has completed a live
-Mastodon/Quicknet staging exercise; the unified two-origin live exercise remains
-a release gate.
+failure paths. The unified lifecycle has completed controlled two-origin live
+staging validation, including configured-origin least-privilege OAuth,
+invalid-token renewal through freeze, result publication, credential cleanup,
+and Quicknet verification.
 Private events, boost rules, editing, cancellation, and additional locales are
 deferred.
 

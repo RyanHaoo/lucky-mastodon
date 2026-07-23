@@ -20,9 +20,8 @@ handle.
 
 The migration history is replaced with one fresh baseline. Local and staging
 data are reset rather than converted; no legacy schema compatibility or event
-backfill is implemented. Automated implementation stops after Gate 4. Gate 5
-requires separate staging-deployment authorization and user-reported live
-results.
+backfill is implemented. Automated implementation stopped after Gate 4. Gate 5
+was separately authorized and completed with user-confirmed live results.
 
 ## Technical Context
 
@@ -206,17 +205,17 @@ pass.
 
 **Commit**: `test(federation): prove unified organizer lifecycle`
 
-### Gate 5 — Separately authorized staging evidence
+### Gate 5 — Separately authorized staging evidence (complete)
 
-No staging mutation or deployment is authorized by this implementation plan.
-After separate user authorization, verify the exact staging target before any
-reset, deploy matched web/Worker images, and conduct controlled checks for an
-organizer on the Bot origin, an organizer on another origin, renewal through
-freeze, qualified handles, publication, and credential cleanup. Record only
-revision, version, timestamps, pass/fail, and stable content-free codes.
+The user separately authorized the staging deployment. The exact staging target
+was verified, matched web/Worker images were deployed, and controlled checks
+covered an organizer on the Bot origin, an organizer on another origin,
+renewal through freeze, qualified handles, publication, and credential cleanup.
+Only revision, version, timestamps, pass/fail, and stable content-free codes
+were recorded.
 
-After the user confirms live success, update validation evidence and roadmap
-status.
+The user confirmed live success on 2026-07-23. Validation evidence and roadmap
+status were updated in the Gate 5 documentation checkpoint.
 
 **Commit**: `docs(release): record unified organizer staging validation`
 
@@ -249,5 +248,5 @@ status.
   tests.
 - One fresh migration baseline represents the final schema; local/staging data
   is reset instead of migrated.
-- Automated implementation ends at Gate 4; Gate 5 remains pending separate
-  authorization. No version bump or production release is included.
+- Automated implementation ended at Gate 4; separately authorized Gate 5
+  staging evidence passed. No production deployment or release is included.

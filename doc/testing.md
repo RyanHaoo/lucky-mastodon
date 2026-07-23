@@ -486,19 +486,19 @@ the same check-only commands rather than introducing a separate test contract.
 
 ## Live Compatibility Validation
 
-Real Mastodon compatibility remains outside deterministic CI. The earlier
-configured-origin core path has completed a manual staging exercise covering
-the organizer creation link, OAuth and confirmation, candidate freeze, result
-publication, public details, and verified randomness from the pinned Quicknet
-chain.
+Real Mastodon compatibility remains outside deterministic CI. The unified
+lifecycle completed controlled two-origin staging validation on 2026-07-23.
+The exercise covered creation, OAuth and confirmation on both origin
+placements, fully qualified display, least-privilege configured-origin scopes,
+invalid-token renewal through freeze, favorites, result publication,
+issuer-bound revocation, ciphertext deletion, and verified randomness from the
+pinned Quicknet chain.
 
-The unified two-live-origin exercise remains open. The deterministic suite runs
-the same lifecycle with the organizer origin equal to and different from the Bot
-origin and covers configured/dynamic connection provisioning, PKCE, exact
-actor/status resolution, favorites, blocks, renewal, cleanup, unsafe
-destinations, redirect rejection, malformed metadata, denial, and outages.
-Content-free automated and live evidence is tracked in
-`doc/validation/remote-organizers.md`.
+The deterministic suite remains authoritative for repeatable configured/dynamic
+connection provisioning, PKCE, exact actor/status resolution, organizer blocks,
+wrong-account and replay refusal, unsafe destinations, redirect rejection,
+malformed metadata, denial, and outages. Content-free automated and live
+evidence is tracked in `doc/validation/remote-organizers.md`.
 
 Live validation uses dedicated test accounts and protected credentials. It does
 not replace deterministic unit, integration, or Compose system coverage.
@@ -510,5 +510,5 @@ fresh baseline migration, operational assertions, Playwright, destructive
 lifecycle checks, content-safe diagnostics, and teardown. Its E2E flow verifies
 the public, favorite-only lifecycle through production web and Worker
 containers under both organizer-origin placements. Manual staging validation
-has exercised only the earlier configured-origin path against live Mastodon and
-the pinned, verified Quicknet chain; unified live validation remains open.
+has now exercised the unified lifecycle against two live Mastodon instances and
+the pinned, verified Quicknet chain.

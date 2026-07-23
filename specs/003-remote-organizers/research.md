@@ -1,6 +1,6 @@
 # Research: Unified Mastodon Organizer Lifecycle
 
-Research was completed on 2026-07-21 and revised on 2026-07-22 against the
+Research was completed on 2026-07-21 and revised through 2026-07-23 against the
 current repository, upstream open-source projects, and the Mastodon
 documentation linked below. The `003-remote-organizers` directory remains a
 historical identifier; the resulting design has no local/remote organizer mode.
@@ -349,12 +349,13 @@ instance fail unpredictably.
 
 ## Decision: Apply One Authorization Lifecycle to Every Event
 
-Confirmation schedules exactly one `check_event_authorization` task 24 hours
-before the deadline when the event is created with at least 24 hours remaining.
-The handler resolves the event connection and invokes the same credential
-verification contract for every event. Invalid access creates at most one
-event-bound renewal link and one direct Bot warning. Transient failures use the
-bounded retry policy and do not masquerade as invalid credentials.
+Confirmation schedules exactly one `check_event_authorization` task at the
+configured lead time before the deadline when the event is created with at
+least that much time remaining. The lead time defaults to 24 hours. The handler
+resolves the event connection and invokes the same credential verification
+contract for every event. Invalid access creates at most one event-bound
+renewal link and one direct Bot warning. Transient failures use the bounded
+retry policy and do not masquerade as invalid credentials.
 
 Renewal resolves the same connection, rechecks admission, verifies the bound
 organizer, and atomically replaces the encrypted token at most once. Freeze
@@ -433,10 +434,11 @@ Required automated evidence includes:
 - production/test Compose validation and the repository's complete automated
   gate from a fresh baseline database.
 
-Release evidence remains a bounded manual staging exercise with controlled
-accounts on the configured Bot instance and one other compatible instance. It
-records only versions, revision, timestamps, pass/fail, and stable content-free
-codes—never post content, credentials, callbacks, candidates, or block data.
+Release evidence was completed as a bounded manual staging exercise with
+controlled accounts on the configured Bot instance and one other compatible
+instance. It records only versions, revision, timestamps, pass/fail, and stable
+content-free codes—never post content, credentials, callbacks, candidates, or
+block data.
 
 **Alternatives considered**:
 

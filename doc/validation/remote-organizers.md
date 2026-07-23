@@ -81,7 +81,8 @@ The complete repository gate passed on 2026-07-23:
 - all 12 isolated two-origin system journeys passed with content-free digest
   `2b511c80946cc472f7af0764b2b0db66dc1bf9172d1541a3e43b70d1b6886fdc`.
 
-Live confirmation of the corrected configured-origin path remains pending.
+Live confirmation of the corrected configured-origin path passed in the
+authorized Gate 5 exercise described below.
 
 ## Dependency review
 
@@ -97,24 +98,33 @@ work.
 
 ## Live two-origin compatibility gate
 
-Status: **pending — not authorized by Gate 4**.
+Status: **complete — user confirmed on 2026-07-23**.
 
-The earlier configured-origin core path completed a live staging exercise, but
-the unified schema and lifecycle require a new bounded two-origin exercise.
-Before release, obtain separate staging-deployment/reset authorization, resolve
-and verify the exact Compose and PostgreSQL targets, then follow
-`specs/003-remote-organizers/quickstart.md`.
+Evidence window: `2026-07-23T04:06:00Z` through `2026-07-23T06:45:00Z`.
 
-Record only:
+- Application version: `0.2.0-730e0efa`.
+- Source revision: `730e0efadd622ab020e1a17dd495df4054ac9da1`.
+- Configured organizer-instance Mastodon version: `4.6.3`.
+- Other organizer-instance Mastodon version: `4.5.13`.
+- Matched web and Worker images, configured-application preflight, the pinned
+  Quicknet check, migration state, service health, and zero-restart status
+  passed on the exact staging Compose target.
+- Creation, connection provisioning, PKCE, actor/status resolution,
+  fully-qualified organizer display, confirmation, and result publication
+  passed with the organizer origin equal to and different from the Bot origin.
+- The corrected configured-origin authorization passed without requesting
+  `read:search` for the known target representation.
+- A staging-only 600-second authorization-check lead time was used to exercise
+  an invalid token, direct renewal warning, one-time renewal, successful freeze,
+  favorite collection, result publication, issuer-bound revocation attempt,
+  and ciphertext deletion.
+- Database evidence confirmed the renewed event reached `result_published`,
+  used a replaced credential, attempted revocation, and stored no credential
+  ciphertext after cleanup.
+- No separate live organizer-block fixture was introduced; deterministic
+  two-origin system coverage remains the authoritative block-exclusion proof.
+- The earlier `invalid_scope` result is retained above as correction evidence;
+  the final controlled journeys had no unresolved stable failure code.
 
-- application version, source revision, timestamps, and two Mastodon version
-  strings;
-- pass/fail for an organizer on the Bot's instance and one on another instance;
-- pass/fail for metadata, connection provisioning, PKCE, actor/status
-  resolution, fully qualified display, invalid-token renewal through freeze,
-  favorites, blocks, revocation, credential cleanup, and result publication;
-  and
-- stable content-free failure codes when a check fails.
-
-Until this gate passes, the README roadmap and repository status must not claim
-completed unified live compatibility.
+This evidence completes the unified live compatibility release gate. It does
+not change the broader MVP status or authorize production use.

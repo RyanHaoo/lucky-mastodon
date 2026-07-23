@@ -4,9 +4,9 @@
 
 **Created**: 2026-07-21
 
-**Revised**: 2026-07-22
+**Revised**: 2026-07-23
 
-**Status**: Approved for implementation
+**Status**: Implemented and staging-validated
 
 **Input**: Support organizers on any eligible Mastodon instance without exposing
 or preserving a local-versus-remote product mode.
@@ -42,6 +42,14 @@ or preserving a local-versus-remote product mode.
   eligible Mastodon response omits one, the scoped pair of normalized instance
   origin and Mastodon numeric ID is the permitted fallback. A bare numeric ID is
   never a global identity.
+
+### Session 2026-07-23
+
+- Configured-origin creation requests only the base event scopes when the
+  target representation is known; `read:search` remains resolution-only.
+- Separately authorized staging validation passed for configured-origin and
+  other-origin creation plus invalid-token renewal through freeze, result
+  publication, revocation attempt, and credential deletion.
 
 ## User Scenarios and Testing *(mandatory)*
 
@@ -371,6 +379,9 @@ cases through setup and renewal and verify no partial mutation or secret leak.
 - **SC-007**: The bounded two-controlled-account staging exercise succeeds on
   the configured Bot instance and another instance before release validation is
   marked complete.
+
+SC-007 was satisfied by the user-confirmed, content-free Gate 5 evidence
+recorded on 2026-07-23.
 
 ## Assumptions
 

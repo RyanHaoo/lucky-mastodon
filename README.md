@@ -9,9 +9,9 @@ without manually collecting favorites, boosts, or eligible accounts.
 > the narrow public/unlisted, favorite-only core path against local service
 > fakes, including optional host-configured AI form suggestions and idempotent
 > confirmation. The same organizer lifecycle is exercised with the organizer on
-> the Bot's instance and another instance. An earlier configured-origin path has
-> also completed a live staging exercise against Mastodon and verified Quicknet
-> randomness. The unified live compatibility gate and broader MVP remain
+> the Bot's instance and another instance. That unified lifecycle has completed
+> controlled live staging validation, including renewal through freeze,
+> credential cleanup, and verified Quicknet randomness. The broader MVP remains
 > incomplete, so it must not be used for real giveaways yet.
 
 ## How It Is Intended to Work
@@ -74,14 +74,15 @@ complete user-visible behavior and required verification are available.
 - [x] Report deferred mention paths through reusable localized Bot feedback.
 - [x] Verify the complete path in disposable production containers with local
       Mastodon, model-service, and randomness fakes.
-- [x] Validate the earlier configured-origin core path in staging against live
-      Mastodon and the pinned, verified Quicknet chain.
+- [x] Validate the unified organizer lifecycle in staging across the Bot's
+      instance and another instance, including renewal, result publication,
+      credential cleanup, and the pinned, verified Quicknet chain.
 
 ### MVP
 
-- [ ] Start event creation from a post that directly mentions the Bot and issue
+- [x] Start event creation from a post that directly mentions the Bot and issue
       a private, expiring creation link.
-- [ ] Complete live compatibility validation of the unified event-scoped
+- [x] Complete live compatibility validation of the unified event-scoped
       authorization lifecycle across the Bot's instance and another instance,
       including renewal and credential cleanup.
 - [x] Provide an explicit confirmation flow for title, deadline, winners,

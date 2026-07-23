@@ -5,8 +5,8 @@
 
 **Execution rule**: Complete tasks in ID order within each gate. Write and run
 the listed tests before implementation. Do not create a checkpoint commit until
-the complete gate passes. Automated work stops after Gate 4; Gate 5 requires a
-new explicit staging authorization.
+the complete gate passes. Automated work stopped after Gate 4; Gate 5 proceeded
+only after explicit staging authorization.
 
 ## Gate 0 — Decision-Complete Design
 
@@ -173,22 +173,22 @@ placement without partial state or secret-bearing output.
 - [X] T067 [P] Update product intent, supported behavior, and architecture authority in `doc/init/prd.md`, `doc/init/spec.md`, and `doc/init/tech.md`
 - [X] T068 [P] Update suite boundaries, reset migration, connection configuration, diagnostics, and recovery operations in `doc/testing.md`, `doc/operations/compose.md`, and `doc/validation/remote-organizers.md`
 - [X] T069 [P] Update repository/component ownership and current-state guidance in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, and `packages/AGENTS.md`
-- [X] T070 Update `README.md` to describe the unified organizer lifecycle while leaving live compatibility validation incomplete
+- [X] T070 At the Gate 4 checkpoint, update `README.md` to describe the unified organizer lifecycle while leaving the separately authorized live gate outstanding
 - [X] T071 Run both Compose configuration validations and `npm run test:all`; perform the static removed-symbol scan and secret-free artifact review defined in `specs/003-remote-organizers/quickstart.md`
 
 **Commit checkpoint**: `test(federation): prove unified organizer lifecycle`
 
 ---
 
-## Gate 5 — Separately Authorized Staging Evidence (Pending)
+## Gate 5 — Separately Authorized Staging Evidence (Complete)
 
-**Status**: Not authorized by this task list. Do not reset staging, deploy,
-contact live instances, or run live OAuth as part of T001–T071. The controlled
-procedure and evidence limits are documented in
+**Status**: Separately authorized and user-confirmed on 2026-07-23. No staging
+mutation, live contact, or OAuth was performed as part of T001–T071; the later
+controlled procedure and evidence limits are documented in
 `specs/003-remote-organizers/quickstart.md`.
 
-- [ ] T072 After a separately authorized deployment and user-confirmed live checks, record content-free revision/version/timestamp/pass-fail evidence in `doc/validation/remote-organizers.md`
-- [ ] T073 After T072 is confirmed, mark live validation and roadmap status in `README.md` and `AGENTS.md`
+- [X] T072 After a separately authorized deployment and user-confirmed live checks, record content-free revision/version/timestamp/pass-fail evidence in `doc/validation/remote-organizers.md`
+- [X] T073 After T072 is confirmed, mark live validation and roadmap status in `README.md` and `AGENTS.md`
 
 **Commit checkpoint**: `docs(release): record unified organizer staging validation`
 
@@ -221,7 +221,8 @@ Gate 0 design
    before implementation, then run the full listed gate.
 3. Squash migrations only after lifecycle consumers use the final schema.
 4. Keep each checkpoint commit independently buildable and limited to its gate.
-5. Stop after Gate 4. Gate 5 begins only with separate explicit authorization.
+5. Stop after Gate 4. Gate 5 begins only with separate explicit authorization;
+   this condition was satisfied before the completed live exercise.
 
 ## Safety Notes
 
