@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import {
   decryptCredential,
@@ -25,6 +25,11 @@ import {
 import express from "express";
 import rootPackage from "../../../package.json" with { type: "json" };
 import { parseWorkerHealthPort } from "./health-port.js";
+import {
+  CONFIGURED_INSTANCE_REGISTRATION_VERSION,
+  createInstanceRegistrationKey,
+  DYNAMIC_INSTANCE_REGISTRATION_VERSION,
+} from "./instance-registration-policy.js";
 import { createMastoWorkerAdapter } from "./mastodon/masto-worker-adapter.js";
 import { createNotificationSupervisor } from "./mastodon/notification-supervisor.js";
 import { assertConfiguredMastodonOriginAllowed } from "./mastodon-origin-config.js";
@@ -149,36 +154,21 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       "/api/auth/mastodon/callback",
       config.appOrigin,
     ).toString();
-    const registrationVersion = "instance-connection-v2";
-    const registrationKeyFor = (
-      origin: string,
-      credentialSource: string,
-      scopes: readonly string[],
-    ) =>
-      createHash("sha256")
-        .update(
-          JSON.stringify({
-            origin,
-            credentialSource,
-            redirectUri,
-            scopes,
-            registrationVersion,
-          }),
-        )
-        .digest("hex");
     await verifyConfiguredMastodonApplication(config, redirectUri);
     const configuredConnection =
       await repository.reconcileConfiguredMastodonInstanceConnection({
         instanceOrigin: config.mastodonOrigin,
         credentialSource: "configured",
-        registrationKey: registrationKeyFor(
-          config.mastodonOrigin,
-          "configured",
-          MASTODON_EVENT_BASE_SCOPES,
-        ),
+        registrationKey: createInstanceRegistrationKey({
+          origin: config.mastodonOrigin,
+          credentialSource: "configured",
+          redirectUri,
+          scopes: MASTODON_EVENT_BASE_SCOPES,
+          registrationVersion: CONFIGURED_INSTANCE_REGISTRATION_VERSION,
+        }),
         redirectUri,
         scopeSet: [...MASTODON_EVENT_BASE_SCOPES],
-        registrationVersion,
+        registrationVersion: CONFIGURED_INSTANCE_REGISTRATION_VERSION,
         lastValidatedAt: new Date(),
       });
 
@@ -197,11 +187,13 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         origin,
         config.blockedMastodonOrigins,
       );
-      const registrationKey = registrationKeyFor(
-        allowedOrigin,
-        "dynamic",
-        MASTODON_EVENT_RESOLUTION_SCOPES,
-      );
+      const registrationKey = createInstanceRegistrationKey({
+        origin: allowedOrigin,
+        credentialSource: "dynamic",
+        redirectUri,
+        scopes: MASTODON_EVENT_RESOLUTION_SCOPES,
+        registrationVersion: DYNAMIC_INSTANCE_REGISTRATION_VERSION,
+      });
       const existingConnection =
         await repository.findMastodonInstanceConnectionByKey(registrationKey);
       if (existingConnection?.status === "active") {
@@ -239,7 +231,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
           registrationKey,
           redirectUri,
           scopeSet: [...MASTODON_EVENT_RESOLUTION_SCOPES],
-          registrationVersion,
+          registrationVersion: DYNAMIC_INSTANCE_REGISTRATION_VERSION,
           clientId,
           encryptedClientSecret,
         },

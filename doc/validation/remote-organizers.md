@@ -65,14 +65,21 @@ URL. It also adds configured-application callback/scope preflight, reconciles
 configured connection metadata in place, and makes the protocol fake reject
 both overbroad authorization and unauthorized search.
 
+The first deployment audit also caught an unnecessary registration-version
+advance for preserved dynamic connections. Because their registered scope
+policy did not change, the final implementation retains dynamic
+`instance-connection-v1` keys while advancing only the configured connection to
+`instance-connection-v2`. This avoids attempting a second active connection for
+an existing origin.
+
 The complete repository gate passed on 2026-07-23:
 
-- 668 coverage tests passed;
+- 670 coverage tests passed;
 - the PostgreSQL reconciliation suite passed 36 tests;
 - production web and Worker builds, migration verification, and production/test
   Compose validation passed; and
 - all 12 isolated two-origin system journeys passed with content-free digest
-  `04606a164b39b957b43813c737b6b7394131ce6d033e12a2169c7f61effb1f2e`.
+  `2b511c80946cc472f7af0764b2b0db66dc1bf9172d1541a3e43b70d1b6886fdc`.
 
 Live confirmation of the corrected configured-origin path remains pending.
 
