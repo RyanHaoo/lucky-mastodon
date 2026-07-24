@@ -653,7 +653,17 @@ export const durableTasks = pgTable(
       withTimezone: true,
     }),
     lastErrorCode: text("last_error_code"),
+    migratedJobId: uuid("migrated_job_id"),
+    migratedAt: timestamp("migrated_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     ...timestamps,
   },
-  (table) => [index("durable_tasks_claim_idx").on(table.state, table.runAt)],
+  (table) => [
+    index("durable_tasks_claim_idx").on(table.state, table.runAt),
+    uniqueIndex("durable_tasks_migrated_job_idx")
+      .on(table.migratedJobId)
+      .where(sql`${table.migratedJobId} IS NOT NULL`),
+  ],
 );

@@ -8,6 +8,13 @@
       "when": 1784690742522,
       "tag": "0000_public_giveaway_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1784899936040,
+      "tag": "0001_pg_boss_cutover",
+      "breakpoints": true
     }
   ]
 }

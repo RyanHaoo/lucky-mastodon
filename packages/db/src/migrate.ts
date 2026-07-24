@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
+import { migrateJobQueueSchema } from "./job-queue.js";
 
 export interface MigrateDatabaseOptions {
   connectionString: string;
@@ -18,6 +19,7 @@ export async function migrateDatabase({
 
   try {
     await migrate(drizzle(pool), { migrationsFolder });
+    await migrateJobQueueSchema(connectionString);
 
     const result = await pool.query<{ count: string }>(
       'SELECT COUNT(*) AS count FROM "drizzle"."__drizzle_migrations"',

@@ -72,14 +72,14 @@ classes make zero retries, ambiguous writes never blindly repeat, and a valid
 transactional enqueue, scheduling, singleton keys, dead letters, and one-shot
 schema management.
 
-- [ ] T014 [P] Add failing unit tests for the allowlisted job payload union, payload redaction, deterministic singleton keys, queue constants, retention, and producer/Worker runtime options in `packages/db/src/job-queue.unit.test.ts`
-- [ ] T015 [P] Add failing PostgreSQL tests for commit/rollback atomicity, singleton enforcement, `startAfter`, LISTEN/NOTIFY fallback behavior, expired-job recovery, and dead-letter routing in `packages/db/test/job-queue.integration.test.ts`
-- [ ] T016 [P] Add failing migration tests for pg-boss schema installation/upgrade, queue declaration, compatible restart, schema drift rejection, and content-safe diagnostics in `packages/db/test/job-queue-migration.integration.test.ts`
-- [ ] T017 Add the restart-safe legacy migration receipt columns and indexes for `durable_tasks` in `packages/db/drizzle/0001_pg_boss_cutover.sql` and mirror them in `packages/db/src/schema.ts`
-- [ ] T018 Implement the typed pg-boss producer, Drizzle transaction adapter, queue declarations, singleton options, retention constants, job validator, and count-only diagnostics in `packages/db/src/job-queue.ts`
-- [ ] T019 Extend the DB migration entry point to install/upgrade the `pgboss` schema and declare `lucky_mastodon_work` plus `lucky_mastodon_dead_letter` only during migration in `packages/db/src/migrate.ts`
-- [ ] T020 Export the queue producer, job contracts, transaction adapter, runtime verification, and diagnostics through `packages/db/src/index.ts`
-- [ ] T021 Run the Group C green gate against `packages/db/src/job-queue.unit.test.ts`, `packages/db/test/job-queue.integration.test.ts`, `packages/db/test/job-queue-migration.integration.test.ts`, `packages/db/drizzle/0001_pg_boss_cutover.sql`, and `packages/db/src/migrate.ts`: focused DB unit/integration tests, DB typecheck, `npm run db:migrations:check`, then `npm run precommit`
+- [X] T014 [P] Add failing unit tests for the allowlisted job payload union, payload redaction, deterministic singleton keys, queue constants, retention, and producer/Worker runtime options in `packages/db/src/job-queue.unit.test.ts`
+- [X] T015 [P] Add failing PostgreSQL tests for commit/rollback atomicity, singleton enforcement, `startAfter`, LISTEN/NOTIFY fallback behavior, expired-job recovery, and dead-letter routing in `packages/db/test/job-queue.integration.test.ts`
+- [X] T016 [P] Add failing migration tests for pg-boss schema installation/upgrade, queue declaration, compatible restart, schema drift rejection, and content-safe diagnostics in `packages/db/test/job-queue-migration.integration.test.ts`
+- [X] T017 Add the restart-safe legacy migration receipt columns and indexes for `durable_tasks` in `packages/db/drizzle/0001_pg_boss_cutover.sql` and mirror them in `packages/db/src/schema.ts`
+- [X] T018 Implement the typed pg-boss producer, Drizzle transaction adapter, queue declarations, singleton options, retention constants, job validator, and count-only diagnostics in `packages/db/src/job-queue.ts`
+- [X] T019 Extend the DB migration entry point to install/upgrade the `pgboss` schema and declare `lucky_mastodon_work` plus `lucky_mastodon_dead_letter` only during migration in `packages/db/src/migrate.ts`
+- [X] T020 Export the queue producer, job contracts, transaction adapter, runtime verification, and diagnostics through `packages/db/src/index.ts`
+- [X] T021 Run the Group C green gate against `packages/db/src/job-queue.unit.test.ts`, `packages/db/test/job-queue.integration.test.ts`, `packages/db/test/job-queue-migration.integration.test.ts`, `packages/db/drizzle/0001_pg_boss_cutover.sql`, and `packages/db/src/migrate.ts`: focused DB unit/integration tests, DB typecheck, `npm run db:migrations:check`, then `npm run precommit`
 
 **Testing gate**: T014-T016 fail before T017-T020; T021 passes against
 PostgreSQL; rollback leaves no job, duplicate logical work has one runnable job,
