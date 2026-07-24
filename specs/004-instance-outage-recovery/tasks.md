@@ -29,11 +29,11 @@ proof follows independently testable story increments.
 **Purpose**: Add the selected mature libraries in their owning workspaces and
 establish strict parsing for the two hoster-configurable durations.
 
-- [ ] T001 Add `pg-boss` to `packages/db/package.json`, add Cockatiel to `packages/mastodon/package.json`, and update `package-lock.json` with exact resolved dependency metadata
-- [ ] T002 [P] Add failing default, valid override, whitespace, zero, sign, decimal, overflow, and content-safe error tests for both duration variables in `apps/worker/src/availability-config.unit.test.ts`
-- [ ] T003 Implement strict `CREATION_LINK_VALIDITY_SECONDS` and `FREEZE_RECOVERY_WINDOW_SECONDS` parsing with defaults `172800` and `86400` in `apps/worker/src/availability-config.ts`
-- [ ] T004 Wire the parsed availability configuration into the Worker composition root without yet changing product transitions in `apps/worker/src/index.ts`
-- [ ] T005 Run the Group A green gate against `apps/worker/src/availability-config.unit.test.ts`, `apps/worker/src/index.ts`, `packages/db/package.json`, and `packages/mastodon/package.json`: `npm test -- --run apps/worker/src/availability-config.unit.test.ts`, Worker typecheck, Mastodon package typecheck, DB package typecheck, and `npm run precommit`
+- [X] T001 Add `pg-boss` to `packages/db/package.json`, add Cockatiel to `packages/mastodon/package.json`, and update `package-lock.json` with exact resolved dependency metadata
+- [X] T002 [P] Add failing default, valid override, whitespace, zero, sign, decimal, overflow, and content-safe error tests for both duration variables in `apps/worker/src/availability-config.unit.test.ts`
+- [X] T003 Implement strict `CREATION_LINK_VALIDITY_SECONDS` and `FREEZE_RECOVERY_WINDOW_SECONDS` parsing with defaults `172800` and `86400` in `apps/worker/src/availability-config.ts`
+- [X] T004 Wire the parsed availability configuration into the Worker composition root without yet changing product transitions in `apps/worker/src/index.ts`
+- [X] T005 Run the Group A green gate against `apps/worker/src/availability-config.unit.test.ts`, `apps/worker/src/index.ts`, `packages/db/package.json`, and `packages/mastodon/package.json`: `npm test -- --run apps/worker/src/availability-config.unit.test.ts`, Worker typecheck, Mastodon package typecheck, DB package typecheck, and `npm run precommit`
 
 **Testing gate**: T002 fails before T003-T004; T005 passes; invalid non-empty
 values stop Worker startup and never silently use defaults.

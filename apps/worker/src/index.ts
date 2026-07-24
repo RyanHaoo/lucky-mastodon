@@ -24,6 +24,7 @@ import {
 } from "@lucky-mastodon/mastodon";
 import express from "express";
 import rootPackage from "../../../package.json" with { type: "json" };
+import { parseAvailabilityConfig } from "./availability-config.js";
 import { parseWorkerHealthPort } from "./health-port.js";
 import {
   CONFIGURED_INSTANCE_REGISTRATION_VERSION,
@@ -72,8 +73,10 @@ const host = "0.0.0.0";
 
 interface WorkerRuntimeConfig {
   readonly appOrigin: string;
+  readonly creationLinkValiditySeconds: number;
   readonly credentialEncryptionKey: string;
   readonly databaseUrl: string;
+  readonly freezeRecoveryWindowSeconds: number;
   readonly mastodonAccessToken: string;
   readonly mastodonApiOrigin: string;
   readonly mastodonClientId: string;
@@ -497,10 +500,12 @@ function loadRuntimeConfig(): WorkerRuntimeConfig {
   const blockedMastodonOrigins = parseBlockedMastodonOrigins(
     process.env.MASTODON_BLOCKED_ORIGINS,
   );
+  const availabilityConfig = parseAvailabilityConfig(process.env);
   assertConfiguredMastodonOriginAllowed(mastodonOrigin, blockedMastodonOrigins);
 
   return {
     appOrigin: requiredUrlEnvironment("APP_ORIGIN"),
+    ...availabilityConfig,
     credentialEncryptionKey: requiredEnvironment("CREDENTIAL_ENCRYPTION_KEY"),
     databaseUrl: requiredEnvironment("DATABASE_URL"),
     mastodonAccessToken: requiredEnvironment("MASTODON_BOT_ACCESS_TOKEN"),
