@@ -1,6 +1,7 @@
 export const PUBLIC_GIVEAWAY_STATES = [
   "active",
   "freezing",
+  "freeze_delayed",
   "awaiting_randomness",
   "drawn",
   "result_published",
@@ -122,6 +123,7 @@ export const PUBLIC_GIVEAWAY_RESULT_CODES = {
   invalidDeadline: "invalid_deadline",
   invalidSelectionInput: "invalid_selection_input",
   invalidStateTransition: "invalid_state_transition",
+  freezeUnavailable: "freeze_instance_unavailable",
   resultAlreadyDetermined: "result_already_determined",
   winnerCountOutOfRange: "winner_count_out_of_range",
 } as const;
@@ -247,12 +249,59 @@ const allowedStateTransitions: Readonly<
   Record<PublicGiveawayState, readonly PublicGiveawayState[]>
 > = {
   active: ["freezing", "failed"],
-  freezing: ["awaiting_randomness", "drawn", "failed"],
+  freezing: ["freeze_delayed", "awaiting_randomness", "drawn", "failed"],
+  freeze_delayed: ["freezing", "failed"],
   awaiting_randomness: ["drawn", "failed"],
   drawn: ["result_published", "failed"],
   result_published: [],
   failed: [],
 };
+
+export interface FreezeRecoveryBoundary {
+  readonly freezeBlockedAt: Date;
+  readonly freezeRecoverySecondsApplied: number;
+  readonly freezeRecoveryExpiresAt: Date;
+}
+
+export function captureFreezeRecoveryBoundary(input: {
+  readonly blockedAt: Date;
+  readonly recoveryWindowSeconds: number;
+}): FreezeRecoveryBoundary {
+  const blockedAtMs = input.blockedAt.getTime();
+  if (
+    !Number.isFinite(blockedAtMs) ||
+    !Number.isSafeInteger(input.recoveryWindowSeconds) ||
+    input.recoveryWindowSeconds <= 0
+  ) {
+    throw new RangeError("Freeze recovery boundary input is invalid.");
+  }
+  return Object.freeze({
+    freezeBlockedAt: new Date(blockedAtMs),
+    freezeRecoverySecondsApplied: input.recoveryWindowSeconds,
+    freezeRecoveryExpiresAt: new Date(
+      blockedAtMs + input.recoveryWindowSeconds * 1_000,
+    ),
+  });
+}
+
+export function decideFreezeRecovery(input: {
+  readonly now: Date;
+  readonly freezeRecoveryExpiresAt: Date;
+  readonly eventState: PublicGiveawayState;
+  readonly snapshotState: "collecting" | "complete" | "failed";
+}): "resume" | "expire" | "no_op" {
+  if (
+    input.snapshotState !== "collecting" ||
+    input.eventState === "failed" ||
+    input.eventState === "drawn" ||
+    input.eventState === "result_published"
+  ) {
+    return "no_op";
+  }
+  return input.now.getTime() < input.freezeRecoveryExpiresAt.getTime()
+    ? "resume"
+    : "expire";
+}
 
 export function transitionPublicGiveawayState(
   currentState: PublicGiveawayState,

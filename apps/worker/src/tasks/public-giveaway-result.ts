@@ -10,7 +10,9 @@ import {
 import type { Locale } from "@lucky-mastodon/i18n";
 import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
 import {
+  buildPublicationIdempotencyKey,
   buildResultPublicationRequest,
+  classifyInstanceError,
   MASTODON_DEFAULT_PAGE_LIMIT,
   type MastodonPublicationRequest,
   type NormalizedMastodonAccountPage,
@@ -27,6 +29,7 @@ interface EventReference {
   readonly winnerCount: number;
   readonly state: string;
   readonly latestEventPublicationId?: string | null;
+  readonly failureCode?: string | null;
 }
 
 interface TargetPostReference {
@@ -151,6 +154,33 @@ export interface PublicGiveawayResultRepository {
     failureCode: string;
     now?: Date;
   }): Promise<unknown>;
+  deferCandidateFreeze(input: {
+    eventId: string;
+    instanceConnectionId: string;
+    failureCode: string;
+    recoveryWindowSeconds: number;
+    retryAfterAt?: Date | null;
+    now: Date;
+  }): Promise<
+    | {
+        kind: "deferred";
+        recoveryId: string;
+        freezeRecoveryExpiresAt: Date;
+      }
+    | { kind: "expired" | "no_op" }
+  >;
+  listDelayedCandidateFreezes(instanceConnectionId: string): Promise<
+    {
+      eventId: string;
+      snapshotId: string;
+      freezeRecoveryExpiresAt: Date;
+    }[]
+  >;
+  resumeCandidateFreeze(input: {
+    eventId: string;
+    now: Date;
+    enqueueJob?: boolean;
+  }): Promise<"resumed" | "expired" | "no_op">;
   failEvent(eventId: string, failureCode: string): Promise<unknown>;
   upsertAccountIdentity(input: {
     instanceConnectionId: string;
@@ -192,7 +222,7 @@ export interface PublicGiveawayResultRepository {
   listWinners(resultId: string): Promise<WinnerReference[]>;
   createPublication(input: {
     eventId: string;
-    kind: "result_notification";
+    kind: "result_notification" | "failure_feedback";
     visibility: "public" | "unlisted";
     replyToStatusId: string;
     messageKey: string;
@@ -212,6 +242,79 @@ export interface PublicGiveawayResultRepository {
     eventId: string,
     publicationId: string,
   ): Promise<unknown>;
+}
+
+export function createPublishEventFailureHandler(dependencies: {
+  repository: PublicGiveawayResultRepository;
+  botPublication: BotPublicationService;
+  publicWebOrigin: string;
+  locale: Locale;
+}) {
+  return async ({ eventId }: { eventId: string }) => {
+    const event = await dependencies.repository.findEvent(eventId);
+    if (
+      !event ||
+      event.state !== "failed" ||
+      event.failureCode !== "freeze_instance_unavailable" ||
+      !event.latestEventPublicationId
+    ) {
+      return;
+    }
+    const [targetPost, organizer, eventPublication] = await Promise.all([
+      dependencies.repository.findTargetPost(event.targetPostId),
+      dependencies.repository.findAccount(event.organizerAccountId),
+      dependencies.repository.findPublication(event.latestEventPublicationId),
+    ]);
+    if (
+      (targetPost?.visibility !== "public" &&
+        targetPost?.visibility !== "unlisted") ||
+      !organizer?.acct ||
+      !eventPublication?.mastodonStatusId
+    ) {
+      return;
+    }
+    const detailsUrl = createPublicUrl(dependencies.publicWebOrigin, [
+      dependencies.locale,
+      "giveaways",
+      event.publicId ?? eventId,
+    ]);
+    const message = formatPublicGiveawayWorkerMessage(
+      dependencies.locale,
+      "freezeFailure",
+      {
+        mention: `@${organizer.acct.replace(/^@+/, "")}`,
+        detailsUrl,
+      },
+    );
+    const request: MastodonPublicationRequest = {
+      kind: "failure_feedback",
+      status: message,
+      visibility: targetPost.visibility,
+      inReplyToStatusId: eventPublication.mastodonStatusId,
+      idempotencyKey: buildPublicationIdempotencyKey(
+        "failure_feedback",
+        eventId,
+      ),
+    };
+    const publication = await dependencies.repository.createPublication({
+      eventId,
+      kind: "failure_feedback",
+      visibility: targetPost.visibility,
+      replyToStatusId: eventPublication.mastodonStatusId,
+      messageKey: "PublicGiveaway.freezeFailure",
+      idempotencyKey: request.idempotencyKey,
+    });
+    if (
+      publication.state === "published" ||
+      publication.state === "permanent_failed"
+    ) {
+      return;
+    }
+    await dependencies.botPublication.execute({
+      publicationId: publication.publicationId,
+      request,
+    });
+  };
 }
 
 export interface PublicGiveawayMastodonReader {
@@ -266,6 +369,7 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       organizerRepresentation: AccountRepresentationReference;
     },
   ) => PublicGiveawayMastodonReader | Promise<PublicGiveawayMastodonReader>;
+  freezeRecoveryWindowSeconds?: number;
   clock?: () => Date;
 }) {
   return async ({
@@ -431,7 +535,23 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           now,
         });
       }
-    } catch {
+    } catch (error) {
+      const outcome = classifyInstanceError(error, {
+        operation: "read",
+        now,
+      });
+      if (outcome.classification.startsWith("recoverable")) {
+        await dependencies.repository.deferCandidateFreeze({
+          eventId,
+          instanceConnectionId: authorization.instanceConnectionId,
+          failureCode: outcome.code,
+          recoveryWindowSeconds:
+            dependencies.freezeRecoveryWindowSeconds ?? 86_400,
+          retryAfterAt: outcome.retryAfterAt,
+          now,
+        });
+        return;
+      }
       await dependencies.repository.failCandidateFreeze({
         eventId,
         failureCode:

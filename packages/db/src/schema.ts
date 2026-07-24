@@ -53,6 +53,7 @@ export const instanceRecoveryState = pgEnum("instance_recovery_state", [
 export const giveawayState = pgEnum("giveaway_state", [
   "active",
   "freezing",
+  "freeze_delayed",
   "awaiting_randomness",
   "drawn",
   "result_published",
@@ -574,6 +575,23 @@ export const publicGiveaways = pgTable(
     failureCode: text("failure_code"),
     latestEventPublicationId: uuid("latest_event_publication_id"),
     resultPublicationId: uuid("result_publication_id"),
+    freezeStartedAt: timestamp("freeze_started_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    freezeBlockedAt: timestamp("freeze_blocked_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    freezeRecoverySecondsApplied: integer("freeze_recovery_seconds_applied"),
+    freezeRecoveryExpiresAt: timestamp("freeze_recovery_expires_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    freezeCompletedAt: timestamp("freeze_completed_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     ...timestamps,
   },
   (table) => [
@@ -589,9 +607,25 @@ export const publicGiveaways = pgTable(
       "public_giveaways_failure_code_check",
       sql`(${table.state} = 'failed' AND ${table.failureCode} IS NOT NULL) OR (${table.state} <> 'failed' AND ${table.failureCode} IS NULL)`,
     ),
+    check(
+      "public_giveaways_freeze_recovery_fields_check",
+      sql`(${table.freezeBlockedAt} IS NULL AND ${table.freezeRecoverySecondsApplied} IS NULL AND ${table.freezeRecoveryExpiresAt} IS NULL) OR (${table.freezeBlockedAt} IS NOT NULL AND ${table.freezeRecoverySecondsApplied} IS NOT NULL AND ${table.freezeRecoverySecondsApplied} > 0 AND ${table.freezeRecoveryExpiresAt} IS NOT NULL AND ${table.freezeRecoveryExpiresAt} > ${table.freezeBlockedAt})`,
+    ),
+    check(
+      "public_giveaways_freeze_delayed_boundary_check",
+      sql`${table.state} <> 'freeze_delayed' OR (${table.freezeBlockedAt} IS NOT NULL AND ${table.freezeRecoveryExpiresAt} IS NOT NULL)`,
+    ),
+    check(
+      "public_giveaways_freeze_completion_check",
+      sql`${table.freezeCompletedAt} IS NULL OR (${table.freezeStartedAt} IS NOT NULL AND ${table.freezeCompletedAt} >= ${table.freezeStartedAt})`,
+    ),
     index("public_giveaways_state_deadline_idx").on(
       table.state,
       table.deadlineAt,
+    ),
+    index("public_giveaways_freeze_recovery_idx").on(
+      table.state,
+      table.freezeRecoveryExpiresAt,
     ),
   ],
 );

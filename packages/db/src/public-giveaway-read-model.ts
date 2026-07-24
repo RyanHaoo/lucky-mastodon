@@ -51,6 +51,14 @@ export interface PublicGiveawayDrawingTimelineEntry {
   collectionStartedAt: Date;
 }
 
+export interface PublicGiveawayDrawingDelayedTimelineEntry {
+  kind: "drawing-delayed";
+  occurredAt: Date;
+  collectionStartedAt: Date;
+  freezeBlockedAt: Date;
+  freezeRecoveryExpiresAt: Date;
+}
+
 export interface PublicGiveawayFrozenTimelineEntry {
   kind: "frozen";
   occurredAt: Date;
@@ -79,7 +87,7 @@ export interface PublicGiveawayPublishedTimelineEntry {
 export interface PublicGiveawayFailedTimelineEntry {
   kind: "failed";
   occurredAt: Date;
-  reason: "event_processing_failed";
+  reason: "event_processing_failed" | "freeze_instance_unavailable";
 }
 
 export interface PublicGiveawayCanceledTimelineEntry {
@@ -92,6 +100,7 @@ export type PublicGiveawayTimelineEntry =
   | PublicGiveawayEventUpdateTimelineEntry
   | PublicGiveawayOngoingTimelineEntry
   | PublicGiveawayDrawingTimelineEntry
+  | PublicGiveawayDrawingDelayedTimelineEntry
   | PublicGiveawayFrozenTimelineEntry
   | PublicGiveawayResultTimelineEntry
   | PublicGiveawayPublishedTimelineEntry
@@ -191,6 +200,7 @@ export async function loadGlobalTargetPostIdentity(
 type PublicGiveawayState =
   | "active"
   | "freezing"
+  | "freeze_delayed"
   | "awaiting_randomness"
   | "drawn"
   | "result_published"
@@ -209,6 +219,11 @@ export interface PublicGiveawayTimelineProjectionInput {
     eligibilityRule: "favorite_only";
     visibility: "public" | "unlisted";
     state: PublicGiveawayState;
+    failureCode?: string | null;
+    freezeStartedAt?: Date | null;
+    freezeBlockedAt?: Date | null;
+    freezeRecoveryExpiresAt?: Date | null;
+    freezeCompletedAt?: Date | null;
     createdAt: Date;
     updatedAt: Date;
   };
@@ -286,7 +301,36 @@ export function projectPublicGiveawayTimeline(
   }
 
   if (
+    input.event.freezeBlockedAt &&
+    input.event.freezeRecoveryExpiresAt &&
+    input.snapshot?.status !== "complete"
+  ) {
+    entries.push({
+      kind: "drawing-delayed",
+      occurredAt: input.event.freezeBlockedAt,
+      collectionStartedAt:
+        input.event.freezeStartedAt ??
+        input.snapshot?.collectionStartedAt ??
+        input.event.updatedAt,
+      freezeBlockedAt: input.event.freezeBlockedAt,
+      freezeRecoveryExpiresAt: input.event.freezeRecoveryExpiresAt,
+    });
+    if (input.event.state === "failed") {
+      entries.push({
+        kind: "failed",
+        occurredAt: input.event.updatedAt,
+        reason:
+          input.event.failureCode === "freeze_instance_unavailable"
+            ? "freeze_instance_unavailable"
+            : "event_processing_failed",
+      });
+    }
+    return timeline(input.event, entries);
+  }
+
+  if (
     input.event.state === "freezing" ||
+    input.event.state === "freeze_delayed" ||
     input.event.state === "awaiting_randomness"
   ) {
     const collectionStartedAt =
@@ -388,6 +432,11 @@ export async function loadPublicGiveawayTimeline(
       eligibilityRule: "favorite_only",
       visibility: event.visibility,
       state: event.state,
+      failureCode: event.failureCode,
+      freezeStartedAt: event.freezeStartedAt,
+      freezeBlockedAt: event.freezeBlockedAt,
+      freezeRecoveryExpiresAt: event.freezeRecoveryExpiresAt,
+      freezeCompletedAt: event.freezeCompletedAt,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
     },
@@ -519,6 +568,11 @@ async function loadEvent(database: PublicGiveawayDatabase, publicId: string) {
       displayTimezone: schema.publicGiveaways.displayTimezone,
       winnerCount: schema.publicGiveaways.winnerCount,
       state: schema.publicGiveaways.state,
+      failureCode: schema.publicGiveaways.failureCode,
+      freezeStartedAt: schema.publicGiveaways.freezeStartedAt,
+      freezeBlockedAt: schema.publicGiveaways.freezeBlockedAt,
+      freezeRecoveryExpiresAt: schema.publicGiveaways.freezeRecoveryExpiresAt,
+      freezeCompletedAt: schema.publicGiveaways.freezeCompletedAt,
       resultPublicationId: schema.publicGiveaways.resultPublicationId,
       createdAt: schema.publicGiveaways.createdAt,
       updatedAt: schema.publicGiveaways.updatedAt,

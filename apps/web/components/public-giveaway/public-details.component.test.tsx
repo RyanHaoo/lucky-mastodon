@@ -24,6 +24,8 @@ const messages: PublicDetailsMessages = {
     visibility: "目标嘟文可见性",
     targetSnapshot: "目标嘟文摘要",
     freezeStartedAt: "冻结开始时间",
+    freezeBlockedAt: "首次受阻时间",
+    freezeRecoveryExpiresAt: "恢复期限",
     freezeCompletedAt: "冻结完成时间",
     candidateCount: "候选者数量",
     candidates: "候选者名单",
@@ -45,6 +47,7 @@ const messages: PublicDetailsMessages = {
     selectedWinners: "已选出获奖者",
     randomnessNotRequired: "本次抽奖不需要公开随机数",
     failure: "活动未能完成。公开信息已隐藏。",
+    freezeUnavailable: "实例持续不可用，本次抽奖不会产生获奖者。",
     canceled: "活动已取消。",
   },
   stages: {
@@ -52,6 +55,7 @@ const messages: PublicDetailsMessages = {
     eventUpdate: "活动设置已更新",
     ongoing: "活动进行中",
     drawing: "正在冻结名单并生成结果",
+    drawingDelayed: "抽奖延迟",
     frozen: "候选者名单已冻结",
     result: "结果已生成",
     published: "结果已发布",
@@ -60,6 +64,7 @@ const messages: PublicDetailsMessages = {
   },
   ongoingDescription: "活动尚未到达冻结时间。",
   drawingDescription: "候选者名单尚未完成，不会提前公开。",
+  drawingDelayedDescription: "系统将在恢复期限前自动继续。",
   publishedDescription: "活动生命周期已结束，不会再发生后续变更。",
 };
 
@@ -296,6 +301,39 @@ describe("PublicGiveawayDetails", () => {
     expect(screen.getByText(messages.drawingDescription)).toBeVisible();
     expect(screen.getByText(messages.fields.freezeStartedAt)).toBeVisible();
     expect(screen.queryByText(messages.fields.candidates)).toBeNull();
+  });
+
+  it("renders delayed freeze times in the event timezone without partial data", async () => {
+    const user = userEvent.setup();
+    render(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          publicId: "delayed-1",
+          title: "延迟抽奖",
+          targetPostUrl: "https://mastodon.example/@organizer/1",
+          entries: [
+            completedTimeline.entries[0],
+            {
+              kind: "drawing-delayed",
+              occurredAt: new Date("2026-07-18T13:05:00Z"),
+              collectionStartedAt: new Date("2026-07-18T13:00:00Z"),
+              freezeBlockedAt: new Date("2026-07-18T13:05:00Z"),
+              freezeRecoveryExpiresAt: new Date("2026-07-19T13:05:00Z"),
+            },
+          ],
+        }}
+      />,
+    );
+
+    await user.click(screen.getByText(messages.stages.drawingDelayed));
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(messages.drawingDelayedDescription);
+    expect(status).toHaveTextContent(messages.fields.freezeBlockedAt);
+    expect(status).toHaveTextContent(messages.fields.freezeRecoveryExpiresAt);
+    expect(status).not.toHaveTextContent("@candidate");
+    expect(status).not.toHaveTextContent(messages.fields.candidateCount);
   });
 
   it("renders result variants that do not require public randomness", async () => {

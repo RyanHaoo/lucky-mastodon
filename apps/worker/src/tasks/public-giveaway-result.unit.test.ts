@@ -1,8 +1,13 @@
+import {
+  INSTANCE_FAILURE_CODES,
+  InstanceOperationError,
+} from "@lucky-mastodon/mastodon";
 import { describe, expect, it, vi } from "vitest";
 import {
   createClosePublicGiveawayHandler,
   createFinalizePublicGiveawaySnapshotHandler,
   createFreezeFavoriteCandidatesHandler,
+  createPublishEventFailureHandler,
   createPublishResultNotificationHandler,
   createWaitPublicRandomnessHandler,
   type PublicGiveawayResultRepository,
@@ -24,6 +29,9 @@ function createRepository(): PublicGiveawayResultRepository {
     listEligibleCandidateInputs: vi.fn(),
     completeCandidateSnapshot: vi.fn(),
     failCandidateFreeze: vi.fn(),
+    deferCandidateFreeze: vi.fn(),
+    listDelayedCandidateFreezes: vi.fn(),
+    resumeCandidateFreeze: vi.fn(),
     failEvent: vi.fn(),
     upsertAccountIdentity: vi.fn(),
     findRandomnessRecord: vi.fn(),
@@ -222,7 +230,148 @@ describe("close_public_giveaway", () => {
   });
 });
 
+describe("publish_failure_feedback", () => {
+  it("publishes one localized freeze-boundary failure without raw instance detail", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      publicId: "public-1",
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      winnerCount: 1,
+      state: "failed",
+      failureCode: "freeze_instance_unavailable",
+      latestEventPublicationId: "event-publication-1",
+    });
+    vi.mocked(repository.findTargetPost).mockResolvedValue({
+      targetPostId: "target-1",
+      visibility: "public",
+    });
+    vi.mocked(repository.findAccount).mockResolvedValue({
+      accountId: "organizer-1",
+      acct: "organizer@example.test",
+    });
+    vi.mocked(repository.findPublication).mockResolvedValue({
+      publicationId: "event-publication-1",
+      state: "published",
+      mastodonStatusId: "status-1",
+    });
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "failure-publication-1",
+      state: "pending",
+    });
+    const execute = vi.fn().mockResolvedValue("published");
+    const handler = createPublishEventFailureHandler({
+      repository,
+      botPublication: {
+        execute,
+        reconcile: vi.fn(),
+      },
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(execute).toHaveBeenCalledWith({
+      publicationId: "failure-publication-1",
+      request: expect.objectContaining({
+        kind: "failure_feedback",
+        status: expect.stringContaining(
+          "https://giveaway.test/zh-CN/giveaways/public-1",
+        ),
+      }),
+    });
+    expect(JSON.stringify(execute.mock.calls)).not.toContain(
+      "instance_timeout",
+    );
+  });
+});
+
 describe("freeze_favorite_candidates", () => {
+  it("defers the first target/block read when the organizer connection resets", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "blocks:");
+    vi.mocked(repository.deferCandidateFreeze).mockResolvedValue({
+      kind: "deferred",
+      recoveryId: "recovery-1",
+      freezeRecoveryExpiresAt: new Date("2030-01-01T02:00:01.000Z"),
+    });
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: () => "event-token",
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn().mockRejectedValue(
+          new InstanceOperationError({
+            classification: "recoverable_definite",
+            code: INSTANCE_FAILURE_CODES.connection,
+          }),
+        ),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn(),
+      }),
+      freezeRecoveryWindowSeconds: 3_600,
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.deferCandidateFreeze).toHaveBeenCalledWith(
+      expect.objectContaining({
+        failureCode: INSTANCE_FAILURE_CODES.connection,
+        recoveryWindowSeconds: 3_600,
+      }),
+    );
+    expect(repository.persistFreezePage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    INSTANCE_FAILURE_CODES.timeout,
+    INSTANCE_FAILURE_CODES.connection,
+    INSTANCE_FAILURE_CODES.serverUnavailable,
+    INSTANCE_FAILURE_CODES.rateLimited,
+  ])("defers recoverable %s without failing the snapshot", async (code) => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "favorites:cursor-1");
+    vi.mocked(repository.deferCandidateFreeze).mockResolvedValue({
+      kind: "deferred",
+      recoveryId: "recovery-1",
+      freezeRecoveryExpiresAt: new Date("2030-01-02T01:00:01.000Z"),
+    });
+    const error = new InstanceOperationError({
+      classification: "recoverable_definite",
+      code,
+      ...(code === INSTANCE_FAILURE_CODES.rateLimited
+        ? { retryAfterAt: new Date("2030-01-01T01:02:01.000Z") }
+        : {}),
+    });
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      freezeRecoveryWindowSeconds: 86_400,
+      decryptCredential: () => "event-token",
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn().mockRejectedValue(error),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.deferCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      instanceConnectionId: "connection-1",
+      failureCode: code,
+      recoveryWindowSeconds: 86_400,
+      retryAfterAt:
+        code === INSTANCE_FAILURE_CODES.rateLimited
+          ? new Date("2030-01-01T01:02:01.000Z")
+          : undefined,
+      now,
+    });
+    expect(repository.failCandidateFreeze).not.toHaveBeenCalled();
+  });
   it("persists a block page before collecting favorite accounts", async () => {
     const repository = createRepository();
     vi.mocked(repository.findEvent).mockResolvedValue({

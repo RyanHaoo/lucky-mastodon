@@ -2911,7 +2911,11 @@ export class PublicGiveawayRepository {
       if (event.state === "active") {
         await transaction
           .update(schema.publicGiveaways)
-          .set({ state: "freezing", updatedAt: input.now })
+          .set({
+            state: "freezing",
+            freezeStartedAt: input.now,
+            updatedAt: input.now,
+          })
           .where(eq(schema.publicGiveaways.eventId, input.eventId));
       }
       await this.enqueueInTransaction(
@@ -2997,6 +3001,327 @@ export class PublicGiveawayRepository {
         ),
       };
     });
+  }
+
+  async deferCandidateFreeze(input: {
+    eventId: string;
+    instanceConnectionId: string;
+    failureCode: string;
+    recoveryWindowSeconds: number;
+    retryAfterAt?: Date | null;
+    now: Date;
+    random?: () => number;
+  }): Promise<
+    | {
+        kind: "deferred";
+        recoveryId: string;
+        freezeRecoveryExpiresAt: Date;
+      }
+    | { kind: "expired" | "no_op" }
+  > {
+    if (
+      !Number.isSafeInteger(input.recoveryWindowSeconds) ||
+      input.recoveryWindowSeconds <= 0
+    ) {
+      throw new RangeError("Freeze recovery window must be positive.");
+    }
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `instance-recovery:${input.instanceConnectionId}:organizer_freeze`,
+      ]);
+      const [event] = await transaction
+        .select()
+        .from(schema.publicGiveaways)
+        .where(eq(schema.publicGiveaways.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      const [snapshot] = await transaction
+        .select()
+        .from(schema.candidateSnapshots)
+        .where(eq(schema.candidateSnapshots.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      if (
+        !event ||
+        !snapshot ||
+        snapshot.status !== "collecting" ||
+        !["freezing", "freeze_delayed"].includes(event.state)
+      ) {
+        return { kind: "no_op" };
+      }
+      const freezeBlockedAt = event.freezeBlockedAt ?? input.now;
+      const freezeRecoverySecondsApplied =
+        event.freezeRecoverySecondsApplied ?? input.recoveryWindowSeconds;
+      const freezeRecoveryExpiresAt =
+        event.freezeRecoveryExpiresAt ??
+        new Date(
+          freezeBlockedAt.getTime() + freezeRecoverySecondsApplied * 1_000,
+        );
+      if (input.now.getTime() >= freezeRecoveryExpiresAt.getTime()) {
+        await this.expireCandidateFreezeInTransaction(
+          transaction,
+          input.eventId,
+          input.now,
+        );
+        return { kind: "expired" };
+      }
+
+      await transaction
+        .update(schema.publicGiveaways)
+        .set({
+          state: "freeze_delayed",
+          freezeStartedAt:
+            event.freezeStartedAt ?? snapshot.collectionStartedAt,
+          freezeBlockedAt,
+          freezeRecoverySecondsApplied,
+          freezeRecoveryExpiresAt,
+          updatedAt: input.now,
+        })
+        .where(eq(schema.publicGiveaways.eventId, input.eventId));
+
+      const [active] = await transaction
+        .select()
+        .from(schema.instanceOperationRecoveries)
+        .where(
+          and(
+            eq(
+              schema.instanceOperationRecoveries.instanceConnectionId,
+              input.instanceConnectionId,
+            ),
+            eq(
+              schema.instanceOperationRecoveries.operationFamily,
+              "organizer_freeze",
+            ),
+            inArray(schema.instanceOperationRecoveries.state, [
+              "waiting",
+              "probing",
+            ]),
+          ),
+        )
+        .limit(1);
+      const failureCount = (active?.consecutiveProbeFailures ?? 0) + 1;
+      const calculatedProbeAt = calculateRecoveryProbeAt({
+        now: input.now,
+        failureCount,
+        retryAfterAt: input.retryAfterAt,
+        random: input.random,
+      });
+      const nextProbeAt = [
+        calculatedProbeAt,
+        freezeRecoveryExpiresAt,
+        ...(active?.nextProbeAt &&
+        active.nextProbeAt.getTime() > input.now.getTime()
+          ? [active.nextProbeAt]
+          : []),
+      ].sort((left, right) => left.getTime() - right.getTime())[0];
+      if (!nextProbeAt) {
+        throw new Error("Freeze recovery probe time is missing.");
+      }
+      const [recovery] = active
+        ? await transaction
+            .update(schema.instanceOperationRecoveries)
+            .set({
+              state: "waiting",
+              lastFailureAt: input.now,
+              nextProbeAt,
+              retryAfterAt: input.retryAfterAt ?? null,
+              consecutiveProbeFailures: failureCount,
+              lastFailureCode: input.failureCode,
+              recoveredAt: null,
+              updatedAt: input.now,
+            })
+            .where(
+              eq(
+                schema.instanceOperationRecoveries.recoveryId,
+                active.recoveryId,
+              ),
+            )
+            .returning()
+        : await transaction
+            .insert(schema.instanceOperationRecoveries)
+            .values({
+              instanceConnectionId: input.instanceConnectionId,
+              operationFamily: "organizer_freeze",
+              state: "waiting",
+              firstFailureAt: input.now,
+              lastFailureAt: input.now,
+              nextProbeAt,
+              retryAfterAt: input.retryAfterAt ?? null,
+              consecutiveProbeFailures: failureCount,
+              lastFailureCode: input.failureCode,
+              updatedAt: input.now,
+            })
+            .returning();
+      if (!recovery) {
+        throw new Error("Freeze recovery persistence returned no row.");
+      }
+      await this.enqueueInTransaction(
+        transaction,
+        {
+          taskType: "recover_instance_operation",
+          entityId: recovery.recoveryId,
+        },
+        nextProbeAt,
+      );
+      return {
+        kind: "deferred",
+        recoveryId: recovery.recoveryId,
+        freezeRecoveryExpiresAt,
+      };
+    });
+  }
+
+  async listDelayedCandidateFreezes(instanceConnectionId: string): Promise<
+    {
+      eventId: string;
+      snapshotId: string;
+      freezeRecoveryExpiresAt: Date;
+    }[]
+  > {
+    const rows = await this.database
+      .select({
+        eventId: schema.publicGiveaways.eventId,
+        snapshotId: schema.candidateSnapshots.snapshotId,
+        freezeRecoveryExpiresAt: schema.publicGiveaways.freezeRecoveryExpiresAt,
+      })
+      .from(schema.publicGiveaways)
+      .innerJoin(
+        schema.candidateSnapshots,
+        eq(schema.publicGiveaways.eventId, schema.candidateSnapshots.eventId),
+      )
+      .innerJoin(
+        schema.eventAuthorizations,
+        eq(schema.publicGiveaways.eventId, schema.eventAuthorizations.eventId),
+      )
+      .where(
+        and(
+          eq(schema.publicGiveaways.state, "freeze_delayed"),
+          eq(schema.candidateSnapshots.status, "collecting"),
+          eq(
+            schema.eventAuthorizations.instanceConnectionId,
+            instanceConnectionId,
+          ),
+        ),
+      );
+    return rows.flatMap((row) =>
+      row.freezeRecoveryExpiresAt
+        ? [
+            {
+              eventId: row.eventId,
+              snapshotId: row.snapshotId,
+              freezeRecoveryExpiresAt: row.freezeRecoveryExpiresAt,
+            },
+          ]
+        : [],
+    );
+  }
+
+  async resumeCandidateFreeze(input: {
+    eventId: string;
+    now: Date;
+    enqueueJob?: boolean;
+  }): Promise<"resumed" | "expired" | "no_op"> {
+    return this.database.transaction(async (transaction) => {
+      const [event] = await transaction
+        .select()
+        .from(schema.publicGiveaways)
+        .where(eq(schema.publicGiveaways.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      const [snapshot] = await transaction
+        .select()
+        .from(schema.candidateSnapshots)
+        .where(eq(schema.candidateSnapshots.eventId, input.eventId))
+        .for("update")
+        .limit(1);
+      if (
+        !event ||
+        event.state !== "freeze_delayed" ||
+        !event.freezeRecoveryExpiresAt ||
+        !snapshot ||
+        snapshot.status !== "collecting"
+      ) {
+        return "no_op";
+      }
+      if (input.now.getTime() >= event.freezeRecoveryExpiresAt.getTime()) {
+        await this.expireCandidateFreezeInTransaction(
+          transaction,
+          input.eventId,
+          input.now,
+        );
+        return "expired";
+      }
+      await transaction
+        .update(schema.publicGiveaways)
+        .set({ state: "freezing", updatedAt: input.now })
+        .where(eq(schema.publicGiveaways.eventId, input.eventId));
+      if (input.enqueueJob !== false) {
+        await this.enqueueInTransaction(
+          transaction,
+          {
+            taskType: "freeze_favorite_candidates",
+            entityId: input.eventId,
+            secondaryId: snapshot.snapshotId,
+          },
+          input.now,
+        );
+      }
+      return "resumed";
+    });
+  }
+
+  private async expireCandidateFreezeInTransaction(
+    transaction: PublicGiveawayDatabase,
+    eventId: string,
+    now: Date,
+  ): Promise<boolean> {
+    await transaction
+      .update(schema.candidateSnapshots)
+      .set({
+        status: "failed",
+        failureCode: "freeze_instance_unavailable",
+      })
+      .where(
+        and(
+          eq(schema.candidateSnapshots.eventId, eventId),
+          eq(schema.candidateSnapshots.status, "collecting"),
+        ),
+      );
+    const [event] = await transaction
+      .update(schema.publicGiveaways)
+      .set({
+        state: "failed",
+        failureCode: "freeze_instance_unavailable",
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(schema.publicGiveaways.eventId, eventId),
+          inArray(schema.publicGiveaways.state, ["freezing", "freeze_delayed"]),
+        ),
+      )
+      .returning({ eventId: schema.publicGiveaways.eventId });
+    if (!event) return false;
+    await transaction
+      .update(schema.eventAuthorizations)
+      .set({ credentialState: "cleanup_pending", revokedAt: now })
+      .where(
+        and(
+          eq(schema.eventAuthorizations.eventId, eventId),
+          eq(schema.eventAuthorizations.credentialState, "active"),
+        ),
+      );
+    await this.enqueueInTransaction(
+      transaction,
+      { taskType: "cleanup_event_authorization", entityId: eventId },
+      now,
+    );
+    await this.enqueueInTransaction(
+      transaction,
+      { taskType: "publish_failure_feedback", entityId: eventId },
+      now,
+    );
+    return true;
   }
 
   async listEligibleCandidateInputs(snapshotId: string): Promise<
@@ -3138,6 +3463,13 @@ export class PublicGiveawayRepository {
       if (!completed) {
         throw new Error("Candidate snapshot completion returned no row.");
       }
+      await transaction
+        .update(schema.publicGiveaways)
+        .set({
+          freezeCompletedAt: input.completedAt,
+          updatedAt: input.completedAt,
+        })
+        .where(eq(schema.publicGiveaways.eventId, input.eventId));
       return completed;
     });
   }
@@ -3168,7 +3500,11 @@ export class PublicGiveawayRepository {
         .where(
           and(
             eq(schema.publicGiveaways.eventId, input.eventId),
-            inArray(schema.publicGiveaways.state, ["active", "freezing"]),
+            inArray(schema.publicGiveaways.state, [
+              "active",
+              "freezing",
+              "freeze_delayed",
+            ]),
           ),
         )
         .returning({ eventId: schema.publicGiveaways.eventId });
@@ -3186,6 +3522,14 @@ export class PublicGiveawayRepository {
           transaction,
           {
             taskType: "cleanup_event_authorization",
+            entityId: input.eventId,
+          },
+          now,
+        );
+        await this.enqueueInTransaction(
+          transaction,
+          {
+            taskType: "publish_failure_feedback",
             entityId: input.eventId,
           },
           now,

@@ -171,6 +171,7 @@ export type MastodonPublicationKind =
   | "event_notification"
   | "result_notification"
   | "authorization_renewal"
+  | "failure_feedback"
   | "unsupported_feedback";
 
 export interface MastodonPublicationRequest {

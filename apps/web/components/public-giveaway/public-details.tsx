@@ -30,6 +30,8 @@ export interface PublicDetailsMessages {
     visibility: string;
     targetSnapshot: string;
     freezeStartedAt: string;
+    freezeBlockedAt: string;
+    freezeRecoveryExpiresAt: string;
     freezeCompletedAt: string;
     candidateCount: string;
     candidates: string;
@@ -51,6 +53,7 @@ export interface PublicDetailsMessages {
     selectedWinners: string;
     randomnessNotRequired: string;
     failure: string;
+    freezeUnavailable: string;
     canceled: string;
   };
   stages: Record<
@@ -58,6 +61,7 @@ export interface PublicDetailsMessages {
     | "eventUpdate"
     | "ongoing"
     | "drawing"
+    | "drawingDelayed"
     | "frozen"
     | "result"
     | "published"
@@ -67,6 +71,7 @@ export interface PublicDetailsMessages {
   >;
   ongoingDescription: string;
   drawingDescription: string;
+  drawingDelayedDescription: string;
   publishedDescription: string;
 }
 
@@ -81,6 +86,7 @@ const stageMessageKeys = {
   "event-update": "eventUpdate",
   ongoing: "ongoing",
   drawing: "drawing",
+  "drawing-delayed": "drawingDelayed",
   frozen: "frozen",
   result: "result",
   published: "published",
@@ -193,6 +199,7 @@ function StageIcon({ kind }: { kind: PublicGiveawayTimelineEntry["kind"] }) {
       return <Ban aria-hidden="true" className={className} />;
     case "ongoing":
     case "drawing":
+    case "drawing-delayed":
       return <Clock3 aria-hidden="true" className={className} />;
     default:
       return <Check aria-hidden="true" className={className} />;
@@ -206,7 +213,7 @@ function stageMarkerClassName(
   if (kind === "canceled") {
     return "border-muted-foreground/60 text-muted-foreground";
   }
-  if (kind === "ongoing" || kind === "drawing") {
+  if (kind === "ongoing" || kind === "drawing" || kind === "drawing-delayed") {
     return "border-amber-600 text-amber-600";
   }
   return "border-emerald-600 text-emerald-700";
@@ -305,6 +312,28 @@ function StageContent({
             />
           </DetailsGrid>
         </div>
+      );
+    case "drawing-delayed":
+      return (
+        <output className="block space-y-3">
+          <p className="text-muted-foreground">
+            {messages.drawingDelayedDescription}
+          </p>
+          <DetailsGrid>
+            <DataRow
+              label={messages.fields.freezeStartedAt}
+              value={formatDate(entry.collectionStartedAt)}
+            />
+            <DataRow
+              label={messages.fields.freezeBlockedAt}
+              value={formatDate(entry.freezeBlockedAt)}
+            />
+            <DataRow
+              label={messages.fields.freezeRecoveryExpiresAt}
+              value={formatDate(entry.freezeRecoveryExpiresAt)}
+            />
+          </DetailsGrid>
+        </output>
       );
     case "frozen":
       return (
@@ -410,7 +439,13 @@ function StageContent({
         </ExternalTextLink>
       );
     case "failed":
-      return <p className="text-destructive">{messages.values.failure}</p>;
+      return (
+        <p className="text-destructive" role="alert">
+          {entry.reason === "freeze_instance_unavailable"
+            ? messages.values.freezeUnavailable
+            : messages.values.failure}
+        </p>
+      );
     case "canceled":
       return (
         <p className="text-muted-foreground">{messages.values.canceled}</p>

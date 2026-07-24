@@ -4,8 +4,10 @@ import {
   buildCandidateSnapshotMaterial,
   buildWinnerSelectionMaterial,
   canonicalizeCandidates,
+  captureFreezeRecoveryBoundary,
   createCandidateSnapshotDigest,
   createDrawRuleVersion,
+  decideFreezeRecovery,
   isRetryableMastodonInstanceResultCode,
   MASTODON_INSTANCE_RESULT_CODES,
   PUBLIC_GIVEAWAY_RESULT_CODES,
@@ -71,6 +73,7 @@ describe("public giveaway lifecycle", () => {
     expect(PUBLIC_GIVEAWAY_STATES).toEqual([
       "active",
       "freezing",
+      "freeze_delayed",
       "awaiting_randomness",
       "drawn",
       "result_published",
@@ -80,6 +83,8 @@ describe("public giveaway lifecycle", () => {
 
   it.each([
     ["active", "freezing"],
+    ["freezing", "freeze_delayed"],
+    ["freeze_delayed", "freezing"],
     ["freezing", "awaiting_randomness"],
     ["freezing", "drawn"],
     ["awaiting_randomness", "drawn"],
@@ -91,7 +96,13 @@ describe("public giveaway lifecycle", () => {
     });
   });
 
-  it.each(["active", "freezing", "awaiting_randomness", "drawn"] as const)(
+  it.each([
+    "active",
+    "freezing",
+    "freeze_delayed",
+    "awaiting_randomness",
+    "drawn",
+  ] as const)(
     "allows %s -> failed only with a structured failure code",
     (currentState) => {
       expect(
@@ -125,6 +136,58 @@ describe("public giveaway lifecycle", () => {
       ok: false,
       code: PUBLIC_GIVEAWAY_RESULT_CODES.invalidStateTransition,
     });
+  });
+});
+
+describe("freeze recovery boundary", () => {
+  it("captures the configured window once from the first blocked time", () => {
+    const blockedAt = new Date("2026-07-18T04:00:00.000Z");
+    expect(
+      captureFreezeRecoveryBoundary({
+        blockedAt,
+        recoveryWindowSeconds: 86_400,
+      }),
+    ).toEqual({
+      freezeBlockedAt: blockedAt,
+      freezeRecoverySecondsApplied: 86_400,
+      freezeRecoveryExpiresAt: new Date("2026-07-19T04:00:00.000Z"),
+    });
+    expect(
+      captureFreezeRecoveryBoundary({
+        blockedAt,
+        recoveryWindowSeconds: 3_600,
+      }).freezeRecoveryExpiresAt,
+    ).toEqual(new Date("2026-07-18T05:00:00.000Z"));
+  });
+
+  it("resumes only before the boundary and never reopens terminal state", () => {
+    const expiry = new Date("2026-07-19T04:00:00.000Z");
+    expect(
+      decideFreezeRecovery({
+        now: new Date(expiry.getTime() - 1),
+        freezeRecoveryExpiresAt: expiry,
+        eventState: "freeze_delayed",
+        snapshotState: "collecting",
+      }),
+    ).toBe("resume");
+    for (const now of [expiry, new Date(expiry.getTime() + 1)]) {
+      expect(
+        decideFreezeRecovery({
+          now,
+          freezeRecoveryExpiresAt: expiry,
+          eventState: "freeze_delayed",
+          snapshotState: "collecting",
+        }),
+      ).toBe("expire");
+    }
+    expect(
+      decideFreezeRecovery({
+        now: new Date(expiry.getTime() - 1),
+        freezeRecoveryExpiresAt: expiry,
+        eventState: "failed",
+        snapshotState: "failed",
+      }),
+    ).toBe("no_op");
   });
 });
 

@@ -69,6 +69,7 @@ import {
   createClosePublicGiveawayHandler,
   createFinalizePublicGiveawaySnapshotHandler,
   createFreezeFavoriteCandidatesHandler,
+  createPublishEventFailureHandler,
   createPublishResultNotificationHandler,
   createWaitPublicRandomnessHandler,
   type PublicGiveawayResultRepository,
@@ -360,6 +361,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       }),
       freeze_favorite_candidates: createFreezeFavoriteCandidatesHandler({
         repository: resultRepository,
+        freezeRecoveryWindowSeconds: config.freezeRecoveryWindowSeconds,
         decryptCredential: (encryptedCredential) =>
           decryptStoredCreationToken(
             encryptedCredential,
@@ -407,6 +409,12 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         randomness,
       }),
       publish_result_notification: createPublishResultNotificationHandler({
+        repository: resultRepository,
+        botPublication,
+        publicWebOrigin: config.appOrigin,
+        locale: defaultLocale,
+      }),
+      publish_failure_feedback: createPublishEventFailureHandler({
         repository: resultRepository,
         botPublication,
         publicWebOrigin: config.appOrigin,
@@ -496,34 +504,30 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             publication.publicationId,
           );
           if (link) {
-            await repository.enqueueJob({
-              taskType: "publish_creation_link",
-              entityId: link.creationLinkId,
+            await domainHandlers.publish_creation_link({
+              creationLinkId: link.creationLinkId,
             });
           }
           return;
         }
         case "unsupported_feedback":
           if (publication.inboundNotificationId) {
-            await repository.enqueueJob({
-              taskType: "publish_unsupported_feedback",
-              entityId: publication.inboundNotificationId,
+            await domainHandlers.publish_unsupported_feedback({
+              inboundNotificationId: publication.inboundNotificationId,
             });
           }
           return;
         case "event_notification":
           if (publication.eventId) {
-            await repository.enqueueJob({
-              taskType: "publish_event_notification",
-              entityId: publication.eventId,
+            await domainHandlers.publish_event_notification({
+              eventId: publication.eventId,
             });
           }
           return;
         case "result_notification":
           if (publication.eventId) {
-            await repository.enqueueJob({
-              taskType: "publish_result_notification",
-              entityId: publication.eventId,
+            await domainHandlers.publish_result_notification({
+              eventId: publication.eventId,
             });
           }
           return;
@@ -534,15 +538,52 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
               )
             : null;
           if (link) {
-            await repository.enqueueJob({
-              taskType: "publish_authorization_renewal",
-              entityId: link.renewalLinkId,
+            await domainHandlers.publish_authorization_renewal({
+              renewalLinkId: link.renewalLinkId,
             });
           }
           return;
         }
         case "failure_feedback":
+          if (publication.eventId) {
+            await domainHandlers.publish_failure_feedback({
+              eventId: publication.eventId,
+            });
+          }
           return;
+      }
+    };
+
+    const runFreezeFavoriteCandidates = async (
+      eventId: string,
+      snapshotId: string,
+    ) => {
+      while (true) {
+        const [event, snapshot] = await Promise.all([
+          repository.findEvent(eventId),
+          repository.findCandidateSnapshot(eventId),
+        ]);
+        if (
+          !event ||
+          event.state === "freeze_delayed" ||
+          event.state === "failed" ||
+          !snapshot ||
+          snapshot.snapshotId !== snapshotId
+        ) {
+          return;
+        }
+        if (snapshot.collectionCursor === "ready") {
+          await domainHandlers.finalize_public_giveaway_snapshot({
+            eventId,
+            snapshotId,
+          });
+          return;
+        }
+        if (snapshot.status !== "collecting") return;
+        await domainHandlers.freeze_favorite_candidates({
+          eventId,
+          snapshotId,
+        });
       }
     };
 
@@ -572,22 +613,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         if (!secondaryId) {
           throw new TaskHandlerError("invalid_task_payload");
         }
-        while (true) {
-          const snapshot = await repository.findCandidateSnapshot(entityId);
-          if (!snapshot || snapshot.snapshotId !== secondaryId) return;
-          if (snapshot.collectionCursor === "ready") {
-            await domainHandlers.finalize_public_giveaway_snapshot({
-              eventId: entityId,
-              snapshotId: secondaryId,
-            });
-            return;
-          }
-          if (snapshot.status !== "collecting") return;
-          await domainHandlers.freeze_favorite_candidates({
-            eventId: entityId,
-            snapshotId: secondaryId,
-          });
-        }
+        await runFreezeFavoriteCandidates(entityId, secondaryId);
       },
       finalize_public_giveaway_snapshot: async ({ entityId, secondaryId }) => {
         const snapshot = await repository.findCandidateSnapshotById(entityId);
@@ -604,6 +630,8 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         domainHandlers.wait_public_randomness({ eventId: entityId }),
       publish_result_notification: ({ entityId }) =>
         domainHandlers.publish_result_notification({ eventId: entityId }),
+      publish_failure_feedback: ({ entityId }) =>
+        domainHandlers.publish_failure_feedback({ eventId: entityId }),
       cleanup_event_authorization: ({ entityId }) =>
         domainHandlers.cleanup_event_authorization({ eventId: entityId }),
       recover_instance_operation: async ({ entityId }) => {
@@ -618,13 +646,38 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         }
         if (recovery.operationFamily === "bot_publication") {
           const publications = await repository.listDeferredBotPublications();
-          for (const publication of publications) {
-            await resumeBotPublication(publication);
-          }
           await repository.markInstanceRecoveryRecovered({
             instanceConnectionId: recovery.instanceConnectionId,
             operationFamily: "bot_publication",
           });
+          for (const publication of publications) {
+            await resumeBotPublication(publication);
+          }
+          return;
+        }
+        if (recovery.operationFamily === "organizer_freeze") {
+          const delayed = await repository.listDelayedCandidateFreezes(
+            recovery.instanceConnectionId,
+          );
+          const now = new Date();
+          await repository.markInstanceRecoveryRecovered({
+            instanceConnectionId: recovery.instanceConnectionId,
+            operationFamily: "organizer_freeze",
+            now,
+          });
+          for (const freeze of delayed) {
+            const outcome = await repository.resumeCandidateFreeze({
+              eventId: freeze.eventId,
+              now,
+              enqueueJob: false,
+            });
+            if (outcome === "resumed") {
+              await runFreezeFavoriteCandidates(
+                freeze.eventId,
+                freeze.snapshotId,
+              );
+            }
+          }
         }
       },
       reconcile_bot_publication: async ({ entityId }) => {

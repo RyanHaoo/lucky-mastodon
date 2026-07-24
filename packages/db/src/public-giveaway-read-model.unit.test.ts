@@ -60,6 +60,64 @@ describe("public giveaway timeline projection", () => {
     expect(JSON.stringify(timeline)).not.toContain("candidateCount");
   });
 
+  it("projects a delayed freeze with safe boundary times and no partial candidates", () => {
+    const blockedAt = new Date("2026-07-18T02:05:00.000Z");
+    const recoveryExpiresAt = new Date("2026-07-19T02:05:00.000Z");
+    const input = projectionInput({
+      state: "freeze_delayed",
+      freezeStartedAt: collectionStartedAt,
+      freezeBlockedAt: blockedAt,
+      freezeRecoveryExpiresAt: recoveryExpiresAt,
+    });
+    input.snapshot = {
+      ...completeSnapshot({ candidateCount: 1 }),
+      status: "collecting",
+      collectionCompletedAt: null,
+      candidateCount: null,
+      snapshotDigest: null,
+    };
+    input.candidates = [candidate("account-1", 1, "hidden@example.com")];
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries).toEqual([
+      expect.objectContaining({ kind: "event-start" }),
+      {
+        kind: "drawing-delayed",
+        occurredAt: blockedAt,
+        collectionStartedAt,
+        freezeBlockedAt: blockedAt,
+        freezeRecoveryExpiresAt: recoveryExpiresAt,
+      },
+    ]);
+    expect(JSON.stringify(timeline)).not.toContain("hidden@example.com");
+    expect(JSON.stringify(timeline)).not.toContain("candidateCount");
+  });
+
+  it("projects freeze-boundary failure without a winner", () => {
+    const input = projectionInput({
+      state: "failed",
+      failureCode: "freeze_instance_unavailable",
+      freezeStartedAt: collectionStartedAt,
+      freezeBlockedAt: new Date("2026-07-18T02:05:00.000Z"),
+      freezeRecoveryExpiresAt: new Date("2026-07-19T02:05:00.000Z"),
+    });
+    input.snapshot = {
+      ...completeSnapshot({ candidateCount: 1 }),
+      status: "failed",
+      collectionCompletedAt: null,
+      candidateCount: null,
+      snapshotDigest: null,
+    };
+
+    expect(
+      projectPublicGiveawayTimeline(input).entries.map((entry) => entry.kind),
+    ).toEqual(["event-start", "drawing-delayed", "failed"]);
+    expect(projectPublicGiveawayTimeline(input).entries.at(-1)).toMatchObject({
+      reason: "freeze_instance_unavailable",
+    });
+  });
+
   it("projects completed stages in order with immutable snapshot identities", () => {
     const input = completedProjectionInput();
     input.candidates = [

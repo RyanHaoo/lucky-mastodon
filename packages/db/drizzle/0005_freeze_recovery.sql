@@ -1,0 +1,10 @@
+ALTER TYPE "public"."giveaway_state" ADD VALUE 'freeze_delayed' BEFORE 'awaiting_randomness';--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD COLUMN "freeze_started_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD COLUMN "freeze_blocked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD COLUMN "freeze_recovery_seconds_applied" integer;--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD COLUMN "freeze_recovery_expires_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD COLUMN "freeze_completed_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "public_giveaways_freeze_recovery_idx" ON "public_giveaways" USING btree ("state","freeze_recovery_expires_at");--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD CONSTRAINT "public_giveaways_freeze_recovery_fields_check" CHECK (("public_giveaways"."freeze_blocked_at" IS NULL AND "public_giveaways"."freeze_recovery_seconds_applied" IS NULL AND "public_giveaways"."freeze_recovery_expires_at" IS NULL) OR ("public_giveaways"."freeze_blocked_at" IS NOT NULL AND "public_giveaways"."freeze_recovery_seconds_applied" IS NOT NULL AND "public_giveaways"."freeze_recovery_seconds_applied" > 0 AND "public_giveaways"."freeze_recovery_expires_at" IS NOT NULL AND "public_giveaways"."freeze_recovery_expires_at" > "public_giveaways"."freeze_blocked_at"));--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD CONSTRAINT "public_giveaways_freeze_delayed_boundary_check" CHECK ("public_giveaways"."state" <> 'freeze_delayed' OR ("public_giveaways"."freeze_blocked_at" IS NOT NULL AND "public_giveaways"."freeze_recovery_expires_at" IS NOT NULL));--> statement-breakpoint
+ALTER TABLE "public_giveaways" ADD CONSTRAINT "public_giveaways_freeze_completion_check" CHECK ("public_giveaways"."freeze_completed_at" IS NULL OR ("public_giveaways"."freeze_started_at" IS NOT NULL AND "public_giveaways"."freeze_completed_at" >= "public_giveaways"."freeze_started_at"));

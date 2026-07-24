@@ -197,10 +197,10 @@ async function createEvent(suffix = randomUUID()) {
 }
 
 describe("public giveaway product migration", () => {
-  it("uses all migrations through confirmation draft recovery", async () => {
+  it("uses all migrations through freeze recovery", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(5);
+    ).resolves.toBe(6);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name

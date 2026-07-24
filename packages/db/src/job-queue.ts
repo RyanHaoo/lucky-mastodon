@@ -27,6 +27,7 @@ export const JOB_TASK_TYPES = [
   "finalize_public_giveaway_snapshot",
   "wait_public_randomness",
   "publish_result_notification",
+  "publish_failure_feedback",
   "cleanup_event_authorization",
   "recover_instance_operation",
   "reconcile_bot_publication",

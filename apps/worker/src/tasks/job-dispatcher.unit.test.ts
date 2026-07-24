@@ -44,6 +44,7 @@ function createHandlers(
     finalize_public_giveaway_snapshot: handler,
     wait_public_randomness: handler,
     publish_result_notification: handler,
+    publish_failure_feedback: handler,
     cleanup_event_authorization: handler,
     recover_instance_operation: handler,
     reconcile_bot_publication: handler,

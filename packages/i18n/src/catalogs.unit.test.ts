@@ -101,6 +101,18 @@ describe("catalog accessors", () => {
       instanceTemporarilyUnavailable: expect.any(String),
       authorizationTemporarilyUnavailable: expect.any(String),
     });
+    expect(getWebMessages("zh-CN").PublicGiveaway.details).toMatchObject({
+      drawingDelayedDescription: expect.any(String),
+      fields: {
+        freezeBlockedAt: expect.any(String),
+        freezeRecoveryExpiresAt: expect.any(String),
+      },
+      stages: { drawingDelayed: expect.any(String) },
+      values: { freezeUnavailable: expect.any(String) },
+    });
+    expect(getWorkerMessages("zh-CN").PublicGiveaway).toMatchObject({
+      freezeFailure: expect.any(String),
+    });
   });
 });
 

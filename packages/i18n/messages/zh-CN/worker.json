@@ -7,6 +7,7 @@
     "resultEveryoneWins": "{mentions} 本次抽奖的所有参与者均获奖，无需使用公开随机数。\n详情：{detailsUrl}",
     "resultSelectedWinners": "{mentions} 抽奖结果已产生。\n详情：{detailsUrl}",
     "eventFailure": "抽奖未能完成（{failureCode}）。\n详情：{detailsUrl}",
+    "freezeFailure": "{mention} 发布者实例在候选名单恢复期限内持续不可用，本次抽奖已停止且不会产生获奖者。\n详情：{detailsUrl}",
     "authorizationRenewal": "{mention} 此抽奖的授权已失效。请在截止前重新授权：{renewalUrl}",
     "instanceBlocked": "该站点目前不接受新的抽奖授权。请联系服务运营者。",
     "instanceDenied": "实例授权未完成。请从新的创建链接重新开始。",
