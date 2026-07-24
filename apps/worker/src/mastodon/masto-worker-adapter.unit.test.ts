@@ -1,3 +1,4 @@
+import { InstanceOperationError } from "@lucky-mastodon/mastodon";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mastoMocks = vi.hoisted(() => ({
@@ -213,9 +214,47 @@ describe("Masto Worker adapter", () => {
 
     const unavailable = { response: { status: 503 } };
     rest.notificationFetch.mockRejectedValueOnce(unavailable);
-    await expect(adapter.loadNotification("unavailable")).rejects.toBe(
-      unavailable,
+    await expect(adapter.loadNotification("unavailable")).rejects.toMatchObject(
+      {
+        name: "InstanceOperationError",
+        instanceOutcome: {
+          classification: "recoverable_definite",
+          code: "instance_server_unavailable",
+        },
+      },
     );
+  });
+
+  it("passes cancellation to Bot REST reads", async () => {
+    const rest = createRestFixtures();
+    const controller = new AbortController();
+
+    await createAdapter().getBotAccountId(controller.signal);
+
+    expect(rest.verifyCredentials).toHaveBeenCalledWith(undefined, {
+      requestInit: { signal: controller.signal },
+    });
+  });
+
+  it("classifies an uncertain publication failure as ambiguous", async () => {
+    const rest = createRestFixtures();
+    rest.publish.mockRejectedValueOnce({ response: { status: 503 } });
+
+    const result = createAdapter().publish({
+      kind: "result_notification",
+      status: "Result",
+      visibility: "public",
+      inReplyToStatusId: "status-1",
+      idempotencyKey: "result:event-1",
+    });
+
+    await expect(result).rejects.toBeInstanceOf(InstanceOperationError);
+    await expect(result).rejects.toMatchObject({
+      instanceOutcome: {
+        classification: "recoverable_ambiguous",
+        code: "instance_server_unavailable",
+      },
+    });
   });
 
   it("falls back to the canonical origin and preserves a notification without a status", async () => {

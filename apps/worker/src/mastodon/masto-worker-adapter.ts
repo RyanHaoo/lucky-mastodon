@@ -1,5 +1,7 @@
 import {
+  classifyInstanceError,
   classifyMastodonError,
+  InstanceOperationError,
   MASTODON_ERROR_CODES,
   type MastodonMentionNotificationDto,
   type MastodonPublicationRequest,
@@ -22,14 +24,16 @@ interface MastoWorkerAdapterConfig {
 }
 
 export interface MastoWorkerAdapter {
-  getBotAccountId(): Promise<string>;
+  getBotAccountId(signal?: AbortSignal): Promise<string>;
   loadNotification(
     notificationId: string,
+    signal?: AbortSignal,
   ): Promise<NormalizedMastodonMentionNotification | null>;
   publish(
     request: MastodonPublicationRequest,
+    signal?: AbortSignal,
   ): Promise<MastodonPublicationResult>;
-  connectNotifications(): Promise<NotificationConnection>;
+  connectNotifications(signal?: AbortSignal): Promise<NotificationConnection>;
 }
 
 export function createMastoWorkerAdapter(
@@ -45,41 +49,61 @@ export function createMastoWorkerAdapter(
   });
 
   return {
-    async getBotAccountId(): Promise<string> {
-      const account = await rest.v1.accounts.verifyCredentials();
-      return account.id;
+    async getBotAccountId(signal?: AbortSignal): Promise<string> {
+      return classifyOperation(
+        async () => {
+          const account = signal
+            ? await rest.v1.accounts.verifyCredentials(undefined, {
+                requestInit: { signal },
+              })
+            : await rest.v1.accounts.verifyCredentials();
+          return account.id;
+        },
+        "read",
+        false,
+      );
     },
 
     async loadNotification(
       notificationId: string,
+      signal?: AbortSignal,
     ): Promise<NormalizedMastodonMentionNotification | null> {
+      let notification: mastodon.v1.Notification;
       try {
-        const notification = await rest.v1.notifications
-          .$select(notificationId)
-          .fetch();
-        return normalizeMastoNotification(notification, mastodonOrigin);
+        const selected = rest.v1.notifications.$select(notificationId);
+        notification = signal
+          ? await selected.fetch(undefined, { requestInit: { signal } })
+          : await selected.fetch();
       } catch (error) {
         if (isNotFoundError(error)) {
           return null;
         }
-        throw error;
+        throw toInstanceOperationError(error, "read", false);
       }
+      return normalizeMastoNotification(notification, mastodonOrigin);
     },
 
     async publish(
       request: MastodonPublicationRequest,
+      signal?: AbortSignal,
     ): Promise<MastodonPublicationResult> {
-      const status = await rest.v1.statuses.create(
-        {
-          status: request.status,
-          visibility: request.visibility,
-          inReplyToId: request.inReplyToStatusId,
-        },
-        {
-          requestInit: {
-            headers: { "Idempotency-Key": request.idempotencyKey },
-          },
-        },
+      const status = await classifyOperation(
+        () =>
+          rest.v1.statuses.create(
+            {
+              status: request.status,
+              visibility: request.visibility,
+              inReplyToId: request.inReplyToStatusId,
+            },
+            {
+              requestInit: {
+                headers: { "Idempotency-Key": request.idempotencyKey },
+                ...(signal ? { signal } : {}),
+              },
+            },
+          ),
+        "write",
+        true,
       );
       return normalizeMastodonPublicationResult(
         {
@@ -92,33 +116,83 @@ export function createMastoWorkerAdapter(
       );
     },
 
-    async connectNotifications(): Promise<NotificationConnection> {
-      const instance = await rest.v2.instance.fetch();
-      const client = createStreamingAPIClient({
-        streamingApiUrl: instance.configuration.urls.streaming,
-        accessToken: config.accessToken,
-        retry: false,
-        useInsecureAccessToken: false,
-      });
-      const subscription = client.user.notification.subscribe();
+    async connectNotifications(
+      signal?: AbortSignal,
+    ): Promise<NotificationConnection> {
+      return classifyOperation(
+        async () => {
+          const instance = signal
+            ? await rest.v2.instance.fetch(undefined, {
+                requestInit: { signal },
+              })
+            : await rest.v2.instance.fetch();
+          const client = createStreamingAPIClient({
+            streamingApiUrl: instance.configuration.urls.streaming,
+            accessToken: config.accessToken,
+            retry: false,
+            useInsecureAccessToken: false,
+          });
+          const subscription = client.user.notification.subscribe();
+          const close = () => {
+            subscription.unsubscribe();
+            client.close();
+          };
+          signal?.addEventListener("abort", close, { once: true });
 
-      return {
-        notifications: {
-          async *[Symbol.asyncIterator]() {
-            for await (const event of subscription) {
-              if (event.event === "notification") {
-                yield normalizeMastoNotification(event.payload, mastodonOrigin);
-              }
-            }
-          },
+          return {
+            notifications: {
+              async *[Symbol.asyncIterator]() {
+                try {
+                  for await (const event of subscription) {
+                    if (event.event === "notification") {
+                      yield normalizeMastoNotification(
+                        event.payload,
+                        mastodonOrigin,
+                      );
+                    }
+                  }
+                } catch (error) {
+                  throw toInstanceOperationError(error, "read", false);
+                }
+              },
+            },
+            close,
+          };
         },
-        close() {
-          subscription.unsubscribe();
-          client.close();
-        },
-      };
+        "read",
+        false,
+      );
     },
   };
+}
+
+async function classifyOperation<T>(
+  operation: () => Promise<T>,
+  operationKind: "read" | "write",
+  requestMayHaveSucceeded: boolean,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw toInstanceOperationError(
+      error,
+      operationKind,
+      requestMayHaveSucceeded,
+    );
+  }
+}
+
+function toInstanceOperationError(
+  error: unknown,
+  operation: "read" | "write",
+  requestMayHaveSucceeded: boolean,
+): InstanceOperationError {
+  if (error instanceof InstanceOperationError) {
+    return error;
+  }
+  return new InstanceOperationError(
+    classifyInstanceError(error, { operation, requestMayHaveSucceeded }),
+  );
 }
 
 function normalizeMastoNotification(

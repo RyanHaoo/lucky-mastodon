@@ -51,14 +51,14 @@ values stop Worker startup and never silently use defaults.
 **Purpose**: Separate bounded request retry, durable outage deferral, ambiguous
 writes, and permanent failures before any workflow adopts recovery behavior.
 
-- [ ] T006 [P] Add a failing table-driven classification matrix for success, timeout, abort, DNS/connect/reset, malformed transport response, HTTP 408/425/429/5xx, invalid `Retry-After`, authentication, permission, validation, missing resource, safety, and compatibility outcomes in `packages/mastodon/src/instance-failure.unit.test.ts`
-- [ ] T007 [P] Add failing deterministic-clock tests for idempotent Worker reads, interactive Web operations, ambiguous Bot writes, request budgets, cancellation, exponential jitter, and `Retry-After` lower bounds in `packages/mastodon/src/request-policy.unit.test.ts`
-- [ ] T008 Implement the stable `success`, `recoverable_definite`, `recoverable_ambiguous`, and `permanent` classifier with content-free codes in `packages/mastodon/src/instance-failure.ts`
-- [ ] T009 Implement Cockatiel timeout/retry policy factories and policy-event diagnostics without product-level attempt limits in `packages/mastodon/src/request-policy.ts`
-- [ ] T010 Export the failure and request-policy contracts through `packages/mastodon/src/index.ts`
-- [ ] T011 Adopt the shared classification boundary for connection-scoped REST/OAuth calls while preserving existing identity and SSRF guards in `packages/mastodon/src/remote-instance-client.ts`
-- [ ] T012 Adopt the shared classification boundary for Bot REST calls and expose abortable request operations in `apps/worker/src/mastodon/masto-worker-adapter.ts`
-- [ ] T013 Run the Group B green gate against `packages/mastodon/src/instance-failure.unit.test.ts`, `packages/mastodon/src/request-policy.unit.test.ts`, `packages/mastodon/src/remote-instance-client.unit.test.ts`, and `apps/worker/src/mastodon/masto-worker-adapter.unit.test.ts`: focused unit tests, Mastodon and Worker typechecks, then `npm run precommit`
+- [X] T006 [P] Add a failing table-driven classification matrix for success, timeout, abort, DNS/connect/reset, malformed transport response, HTTP 408/425/429/5xx, invalid `Retry-After`, authentication, permission, validation, missing resource, safety, and compatibility outcomes in `packages/mastodon/src/instance-failure.unit.test.ts`
+- [X] T007 [P] Add failing deterministic-clock tests for idempotent Worker reads, interactive Web operations, ambiguous Bot writes, request budgets, cancellation, exponential jitter, and `Retry-After` lower bounds in `packages/mastodon/src/request-policy.unit.test.ts`
+- [X] T008 Implement the stable `success`, `recoverable_definite`, `recoverable_ambiguous`, and `permanent` classifier with content-free codes in `packages/mastodon/src/instance-failure.ts`
+- [X] T009 Implement Cockatiel timeout/retry policy factories and policy-event diagnostics without product-level attempt limits in `packages/mastodon/src/request-policy.ts`
+- [X] T010 Export the failure and request-policy contracts through `packages/mastodon/src/index.ts`
+- [X] T011 Adopt the shared classification boundary for connection-scoped REST/OAuth calls while preserving existing identity and SSRF guards in `packages/mastodon/src/remote-instance-client.ts`
+- [X] T012 Adopt the shared classification boundary for Bot REST calls and expose abortable request operations in `apps/worker/src/mastodon/masto-worker-adapter.ts`
+- [X] T013 Run the Group B green gate against `packages/mastodon/src/instance-failure.unit.test.ts`, `packages/mastodon/src/request-policy.unit.test.ts`, `packages/mastodon/src/remote-instance-client.unit.test.ts`, and `apps/worker/src/mastodon/masto-worker-adapter.unit.test.ts`: focused unit tests, Mastodon and Worker typechecks, then `npm run precommit`
 
 **Testing gate**: T006-T007 fail before T008-T012; T013 passes; permanent
 classes make zero retries, ambiguous writes never blindly repeat, and a valid

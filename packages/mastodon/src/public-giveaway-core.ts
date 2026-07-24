@@ -861,6 +861,41 @@ function errorStatus(error: unknown): number | undefined {
 }
 
 export function classifyMastodonError(error: unknown): MastodonErrorCode {
+  const instanceOutcome =
+    typeof error === "object" && error !== null && "instanceOutcome" in error
+      ? (
+          error as {
+            readonly instanceOutcome?: {
+              readonly code?: string;
+            };
+          }
+        ).instanceOutcome
+      : undefined;
+  if (instanceOutcome?.code === "instance_authorization_invalid") {
+    return MASTODON_ERROR_CODES.unauthorized;
+  }
+  if (instanceOutcome?.code === "instance_permission_denied") {
+    return MASTODON_ERROR_CODES.forbidden;
+  }
+  if (instanceOutcome?.code === "instance_resource_missing") {
+    return MASTODON_ERROR_CODES.notFound;
+  }
+  if (instanceOutcome?.code === "instance_timeout") {
+    return MASTODON_ERROR_CODES.timeout;
+  }
+  if (instanceOutcome?.code === "instance_rate_limited") {
+    return MASTODON_ERROR_CODES.rateLimited;
+  }
+  if (instanceOutcome?.code === "instance_server_unavailable") {
+    return MASTODON_ERROR_CODES.serverError;
+  }
+  if (instanceOutcome?.code === "instance_response_invalid") {
+    return MASTODON_ERROR_CODES.invalidResponse;
+  }
+  if (instanceOutcome?.code === "instance_connection_failed") {
+    return MASTODON_ERROR_CODES.networkError;
+  }
+
   if (
     typeof error === "object" &&
     error !== null &&

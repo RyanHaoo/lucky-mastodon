@@ -1,6 +1,11 @@
 import type { Fetch } from "@atproto-labs/fetch-node";
 
 import {
+  classifyInstanceError,
+  type InstanceOperation,
+  type InstanceOutcome,
+} from "./instance-failure.js";
+import {
   type MastodonAccountDto,
   type MastodonStatusDto,
   type NormalizedMastodonAccount,
@@ -60,6 +65,7 @@ export type RemoteMastodonErrorCode =
 
 export class RemoteMastodonError extends Error {
   readonly code: RemoteMastodonErrorCode | "remote_cross_origin_redirect";
+  readonly instanceOutcome: InstanceOutcome;
   readonly retryable: boolean;
   readonly statusClass?: number;
 
@@ -68,12 +74,24 @@ export class RemoteMastodonError extends Error {
     options: {
       readonly retryable?: boolean;
       readonly statusClass?: number;
+      readonly instanceOutcome?: InstanceOutcome;
     } = {},
   ) {
     super(code);
     this.name = "RemoteMastodonError";
     this.code = code;
-    this.retryable = options.retryable ?? false;
+    this.instanceOutcome =
+      options.instanceOutcome ??
+      classifyInstanceError(
+        { code },
+        {
+          operation: "read",
+          requestMayHaveSucceeded: false,
+        },
+      );
+    this.retryable =
+      options.retryable ??
+      this.instanceOutcome.classification.startsWith("recoverable_");
     this.statusClass = options.statusClass;
   }
 }
@@ -277,11 +295,18 @@ export function createRemoteMastodonClient(
           typeof error === "object" && error !== null && "name" in error
             ? error.name
             : undefined;
+        const operation = requestOperation(init.method);
         throw new RemoteMastodonError(
           name === "AbortError"
             ? REMOTE_MASTODON_ERROR_CODES.timeout
             : REMOTE_MASTODON_ERROR_CODES.networkError,
-          { retryable: true },
+          {
+            instanceOutcome: classifyInstanceError(error, {
+              operation,
+              requestMayHaveSucceeded: operation === "write",
+            }),
+            retryable: true,
+          },
         );
       }
 
@@ -322,7 +347,11 @@ export function createRemoteMastodonClient(
   ): Promise<{ readonly value: unknown; readonly response: FetchResponse }> {
     const response = await request(pathOrUrl, init, requestOptions);
     if (!response.ok) {
-      throw classifyHttpError(response.status);
+      throw classifyHttpError(
+        response,
+        requestOperation(init.method),
+        init.method !== "GET",
+      );
     }
     const declaredLength = response.headers.get("content-length");
     if (
@@ -979,20 +1008,32 @@ function parseNextCursor(link: string | null, origin: string): string | null {
   return null;
 }
 
-function classifyHttpError(status: number): RemoteMastodonError {
+function classifyHttpError(
+  response: FetchResponse,
+  operation: InstanceOperation,
+  requestMayHaveSucceeded: boolean,
+): RemoteMastodonError {
+  const { status } = response;
   const statusClass = Math.floor(status / 100);
+  const instanceOutcome = classifyInstanceError(
+    { response: { status, headers: response.headers } },
+    { operation, requestMayHaveSucceeded },
+  );
   if (status === 401 || status === 403) {
     return new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.denied, {
+      instanceOutcome,
       statusClass,
     });
   }
   if (status === 404) {
     return new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.notFound, {
+      instanceOutcome,
       statusClass,
     });
   }
   if (status === 429) {
     return new RemoteMastodonError(REMOTE_MASTODON_ERROR_CODES.rateLimited, {
+      instanceOutcome,
       retryable: true,
       statusClass,
     });
@@ -1001,6 +1042,10 @@ function classifyHttpError(status: number): RemoteMastodonError {
     statusClass === 5
       ? REMOTE_MASTODON_ERROR_CODES.serverError
       : REMOTE_MASTODON_ERROR_CODES.responseInvalid,
-    { retryable: statusClass === 5, statusClass },
+    { instanceOutcome, retryable: statusClass === 5, statusClass },
   );
+}
+
+function requestOperation(method: string | undefined): InstanceOperation {
+  return method === undefined || method === "GET" ? "read" : "write";
 }
