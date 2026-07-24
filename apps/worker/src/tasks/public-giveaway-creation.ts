@@ -5,6 +5,7 @@ import {
   encryptCredential,
 } from "@lucky-mastodon/db";
 import {
+  classifyMastodonInstanceFeedback,
   getPublicGiveawayUnsupportedFeedback,
   isMastodonInstanceResultCode,
   MASTODON_INSTANCE_RESULT_CODES,
@@ -111,7 +112,7 @@ export interface PublicGiveawayCreationRepository {
     rawReceivedAt: Date;
     processingState: "accepted" | "ignored" | "failed";
     reasonCode?: string | null;
-  }): Promise<unknown>;
+  }): Promise<{ inboundNotificationId: string }>;
   createCreationLink(input: {
     targetPostId: string;
     organizerAccountId: string;
@@ -134,7 +135,7 @@ export interface PublicGiveawayCreationRepository {
   findEvent(eventId: string): Promise<EventReference | null>;
   createPublication(input: {
     eventId?: string | null;
-    kind: "creation_link" | "event_notification";
+    kind: "creation_link" | "event_notification" | "unsupported_feedback";
     visibility: SupportedTargetVisibility | "direct";
     recipientAccountId?: string | null;
     replyToStatusId: string;
@@ -159,11 +160,10 @@ export interface PublicGiveawayCreationRepository {
     publicationId: string,
   ): Promise<unknown>;
   failEvent(eventId: string, failureCode: string): Promise<unknown>;
-  enqueueTask(input: {
-    taskType: string;
-    idempotencyKey: string;
-    payload: Record<string, unknown>;
-    runAt: Date;
+  enqueueJob(input: {
+    taskType: "publish_creation_link" | "publish_unsupported_feedback";
+    entityId: string;
+    startAfter?: Date;
   }): Promise<unknown>;
 }
 
@@ -263,15 +263,21 @@ export function createProcessMentionNotificationHandler(
           processingState: "ignored",
           reasonCode: feedback.code,
         });
-        await dependencies.repository.enqueueTask({
+        const publication = await dependencies.repository.createPublication({
+          kind: "unsupported_feedback",
+          visibility: "direct",
+          recipientAccountId: organizer.accountId,
+          replyToStatusId: status.mastodonStatusId,
+          messageKey: `PublicGiveaway.${feedback.messageKey}`,
+          idempotencyKey: unsupportedFeedbackPublicationKey(
+            status.mastodonStatusId,
+            feedback.code,
+          ),
+        });
+        await dependencies.repository.enqueueJob({
           taskType: "publish_unsupported_feedback",
-          idempotencyKey: `publish_unsupported_feedback:${notificationId}`,
-          payload: {
-            classification: unsupportedClassification,
-            recipientAccountId: organizer.accountId,
-            replyToStatusId: status.mastodonStatusId,
-          },
-          runAt: receivedAt,
+          entityId: publication.publicationId,
+          startAfter: receivedAt,
         });
         return;
       }
@@ -327,15 +333,24 @@ export function createProcessMentionNotificationHandler(
         reasonCode: preparationError.code,
       });
       if (isMastodonInstanceResultCode(preparationError.code)) {
-        await dependencies.repository.enqueueTask({
+        const feedback = classifyMastodonInstanceFeedback(
+          preparationError.code,
+        );
+        const publication = await dependencies.repository.createPublication({
+          kind: "unsupported_feedback",
+          visibility: "direct",
+          recipientAccountId: organizer.accountId,
+          replyToStatusId: status.mastodonStatusId,
+          messageKey: `PublicGiveaway.${feedback.messageKey}`,
+          idempotencyKey: unsupportedFeedbackPublicationKey(
+            status.mastodonStatusId,
+            preparationError.code,
+          ),
+        });
+        await dependencies.repository.enqueueJob({
           taskType: "publish_unsupported_feedback",
-          idempotencyKey: `publish_instance_feedback:${notificationId}`,
-          payload: {
-            instanceCode: preparationError.code,
-            recipientAccountId: organizer.accountId,
-            replyToStatusId: status.mastodonStatusId,
-          },
-          runAt: receivedAt,
+          entityId: publication.publicationId,
+          startAfter: receivedAt,
         });
       }
       return;
@@ -387,13 +402,21 @@ export function createProcessMentionNotificationHandler(
       encryptedToken: secret.encryptedToken,
       expiresAt: secret.expiresAt,
     });
-    await dependencies.repository.enqueueTask({
+    await dependencies.repository.enqueueJob({
       taskType: "publish_creation_link",
-      idempotencyKey: `publish_creation_link:${creationLink.creationLinkId}`,
-      payload: { creationLinkId: creationLink.creationLinkId },
-      runAt: receivedAt,
+      entityId: creationLink.creationLinkId,
+      startAfter: receivedAt,
     });
   };
+}
+
+function unsupportedFeedbackPublicationKey(
+  replyToStatusId: string,
+  feedbackCode: string,
+): string {
+  return `lucky-mastodon:publication:v1:unsupported_feedback:${encodeURIComponent(
+    `${replyToStatusId}:${feedbackCode}`,
+  )}`;
 }
 
 async function resolveAccountIdentity(

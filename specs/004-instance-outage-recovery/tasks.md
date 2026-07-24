@@ -92,17 +92,17 @@ and runtime never performs queue schema migration.
 **Purpose**: Move every producer and consumer off the handwritten executor,
 bridge runnable legacy work once, and preserve safe shutdown/restart behavior.
 
-- [ ] T022 [P] Add failing payload-validation, handler-registration, expected-outcome completion, unexpected-failure retry/dead-letter, and graceful-stop tests in `apps/worker/src/tasks/job-dispatcher.unit.test.ts`
-- [ ] T023 [P] Add failing PostgreSQL tests proving each existing repository transition commits its domain write and pg-boss enqueue together in `packages/db/test/job-producer-cutover.integration.test.ts`
-- [ ] T024 [P] Add failing restart-safe bridge tests for pending, retry-pending, claimed, succeeded, failed, already-migrated, and unmigrated-runnable legacy rows in `packages/db/test/legacy-task-bridge.integration.test.ts`
-- [ ] T025 Implement the allowlisted handler registry and pg-boss Worker dispatcher, treating classified product outcomes as completed jobs and unexpected failures as queue failures, in `apps/worker/src/tasks/job-dispatcher.ts`
-- [ ] T026 Replace `durable_tasks` inserts in giveaway repositories with transaction-scoped pg-boss sends while retaining deterministic logical keys in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T027 Replace Web task production with a producer-only pg-boss runtime configured with migrations, supervision, and scheduling disabled in `apps/web/lib/public-giveaway-runtime.ts`
-- [ ] T028 Replace Worker claim/poll/lease execution with pg-boss startup, handlers, supervision, and ordered SIGTERM/SIGINT shutdown in `apps/worker/src/index.ts`
-- [ ] T029 Implement the restart-safe runnable legacy-task bridge and fail startup on any missing migration receipt in `packages/db/src/migrate.ts` and `apps/worker/src/index.ts`
-- [ ] T030 Delete the handwritten runtime executor and its obsolete lease tests after parity passes in `apps/worker/src/tasks/durable-task-executor.ts` and `apps/worker/src/tasks/durable-task-executor.unit.test.ts`
-- [ ] T031 Remove obsolete runtime durable-task claim, lease, retry, and write APIs while retaining read-only rollback-window mappings in `packages/db/src/public-giveaway-repositories.ts` and `packages/db/src/index.ts`
-- [ ] T032 Run the Group D green gate against `apps/worker/src/tasks/job-dispatcher.unit.test.ts`, `packages/db/test/job-producer-cutover.integration.test.ts`, `packages/db/test/legacy-task-bridge.integration.test.ts`, `apps/worker/src/index.ts`, and `apps/web/lib/public-giveaway-runtime.ts`: focused tests, Web/Worker/DB typechecks, `npm run db:migrations:check`, `npm run precommit`, and an `rg` check proving no runtime producer, claimer, lease loop, or executor references `durable_tasks`
+- [X] T022 [P] Add failing payload-validation, handler-registration, expected-outcome completion, unexpected-failure retry/dead-letter, and graceful-stop tests in `apps/worker/src/tasks/job-dispatcher.unit.test.ts`
+- [X] T023 [P] Add failing PostgreSQL tests proving each existing repository transition commits its domain write and pg-boss enqueue together in `packages/db/test/job-producer-cutover.integration.test.ts`
+- [X] T024 [P] Add failing restart-safe bridge tests for pending, retry-pending, claimed, succeeded, failed, already-migrated, and unmigrated-runnable legacy rows in `packages/db/test/legacy-task-bridge.integration.test.ts`
+- [X] T025 Implement the allowlisted handler registry and pg-boss Worker dispatcher, treating classified product outcomes as completed jobs and unexpected failures as queue failures, in `apps/worker/src/tasks/job-dispatcher.ts`
+- [X] T026 Replace `durable_tasks` inserts in giveaway repositories with transaction-scoped pg-boss sends while retaining deterministic logical keys in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T027 Replace Web task production with a producer-only pg-boss runtime configured with migrations, supervision, and scheduling disabled in `apps/web/lib/public-giveaway-runtime.ts`
+- [X] T028 Replace Worker claim/poll/lease execution with pg-boss startup, handlers, supervision, and ordered SIGTERM/SIGINT shutdown in `apps/worker/src/index.ts`
+- [X] T029 Implement the restart-safe runnable legacy-task bridge and fail startup on any missing migration receipt in `packages/db/src/migrate.ts` and `apps/worker/src/index.ts`
+- [X] T030 Delete the handwritten runtime executor and its obsolete lease tests after parity passes in `apps/worker/src/tasks/durable-task-executor.ts` and `apps/worker/src/tasks/durable-task-executor.unit.test.ts`
+- [X] T031 Remove obsolete runtime durable-task claim, lease, retry, and write APIs while retaining read-only rollback-window mappings in `packages/db/src/public-giveaway-repositories.ts` and `packages/db/src/index.ts`
+- [X] T032 Run the Group D green gate against `apps/worker/src/tasks/job-dispatcher.unit.test.ts`, `packages/db/test/job-producer-cutover.integration.test.ts`, `packages/db/test/legacy-task-bridge.integration.test.ts`, `apps/worker/src/index.ts`, and `apps/web/lib/public-giveaway-runtime.ts`: focused tests, Web/Worker/DB typechecks, `npm run db:migrations:check`, `npm run precommit`, and an `rg` check proving no runtime producer, claimer, lease loop, or executor references `durable_tasks`
 
 **Testing gate**: T022-T024 fail before T025-T031; T032 passes; a crash cannot
 lose committed domain work, expected outages do not consume queue retries, and

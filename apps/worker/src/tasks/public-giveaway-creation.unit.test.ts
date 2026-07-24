@@ -1,6 +1,5 @@
 import { PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS } from "@lucky-mastodon/domain";
 import { describe, expect, it, vi } from "vitest";
-import { createDurableTaskExecutor } from "./durable-task-executor.js";
 import {
   createProcessMentionNotificationHandler,
   createPublishCreationLinkHandler,
@@ -10,6 +9,7 @@ import {
 } from "./public-giveaway-creation.js";
 
 const now = new Date("2026-07-18T04:00:00.000Z");
+const feedbackPublicationId = "10000000-0000-4000-8000-000000000001";
 
 function createRepository(): PublicGiveawayCreationRepository {
   return {
@@ -24,13 +24,16 @@ function createRepository(): PublicGiveawayCreationRepository {
     }),
     findAccount: vi.fn(),
     findEvent: vi.fn(),
-    createPublication: vi.fn(),
+    createPublication: vi.fn().mockResolvedValue({
+      publicationId: feedbackPublicationId,
+      state: "pending",
+    }),
     markPublicationPublished: vi.fn(),
     markPublicationFailed: vi.fn(),
     markCreationLinkDelivered: vi.fn(),
     markEventPublication: vi.fn(),
     failEvent: vi.fn(),
-    enqueueTask: vi.fn(),
+    enqueueJob: vi.fn(),
   };
 }
 
@@ -138,7 +141,7 @@ describe("process_mention_notification", () => {
           instanceConnectionId,
         }),
       );
-      expect(repository.enqueueTask).toHaveBeenCalledWith(
+      expect(repository.enqueueJob).toHaveBeenCalledWith(
         expect.objectContaining({ taskType: "publish_creation_link" }),
       );
     },
@@ -240,14 +243,13 @@ describe("process_mention_notification", () => {
       processingState: "accepted",
       reasonCode: null,
     });
-    expect(repository.enqueueTask).toHaveBeenCalledWith({
+    expect(repository.enqueueJob).toHaveBeenCalledWith({
       taskType: "publish_creation_link",
-      idempotencyKey: "publish_creation_link:link-1",
-      payload: { creationLinkId: "link-1" },
-      runAt: now,
+      entityId: "link-1",
+      startAfter: now,
     });
     expect(
-      JSON.stringify(vi.mocked(repository.enqueueTask).mock.calls),
+      JSON.stringify(vi.mocked(repository.enqueueJob).mock.calls),
     ).not.toContain("plaintext-token");
   });
 
@@ -429,15 +431,10 @@ describe("process_mention_notification", () => {
         reasonCode: "instance_network_error",
       }),
     );
-    expect(repository.enqueueTask).toHaveBeenCalledWith({
+    expect(repository.enqueueJob).toHaveBeenCalledWith({
       taskType: "publish_unsupported_feedback",
-      idempotencyKey: "publish_instance_feedback:notification-remote-retry",
-      payload: {
-        instanceCode: "instance_network_error",
-        recipientAccountId: "organizer-remote",
-        replyToStatusId: "bot-local-status-retry",
-      },
-      runAt: now,
+      entityId: feedbackPublicationId,
+      startAfter: now,
     });
     expect(repository.createCreationLink).not.toHaveBeenCalled();
   });
@@ -584,15 +581,10 @@ describe("process_mention_notification", () => {
           reasonCode: feedbackCode,
         }),
       );
-      expect(repository.enqueueTask).toHaveBeenCalledWith({
+      expect(repository.enqueueJob).toHaveBeenCalledWith({
         taskType: "publish_unsupported_feedback",
-        idempotencyKey: `publish_unsupported_feedback:notification-${classification}`,
-        payload: {
-          classification,
-          recipientAccountId: "organizer-1",
-          replyToStatusId: `status-${classification}`,
-        },
-        runAt: now,
+        entityId: feedbackPublicationId,
+        startAfter: now,
       });
       expect(repository.upsertTargetPostIdentity).not.toHaveBeenCalled();
       expect(repository.createCreationLink).not.toHaveBeenCalled();
@@ -808,85 +800,5 @@ describe("publish_event_notification", () => {
       "event-1",
       "event_notification_publication_failed",
     );
-  });
-});
-
-describe("durable task polling", () => {
-  it("dispatches a claimed task and records success", async () => {
-    const taskStore = {
-      claimNextTask: vi.fn().mockResolvedValue({
-        taskId: "task-1",
-        taskType: "publish_creation_link",
-        payload: { creationLinkId: "link-1" },
-      }),
-      succeedTask: vi.fn(),
-      failTask: vi.fn(),
-    };
-    const publishCreationLink = vi.fn();
-    const executor = createDurableTaskExecutor({
-      taskStore,
-      leaseOwner: "worker-1",
-      clock: () => now,
-      handlers: {
-        process_mention_notification: vi.fn(),
-        publish_creation_link: publishCreationLink,
-        publish_event_notification: vi.fn(),
-        publish_unsupported_feedback: vi.fn(),
-        close_public_giveaway: vi.fn(),
-        freeze_favorite_candidates: vi.fn(),
-        finalize_public_giveaway_snapshot: vi.fn(),
-        wait_public_randomness: vi.fn(),
-        publish_result_notification: vi.fn(),
-      },
-    });
-
-    expect(await executor.pollOnce()).toBe(true);
-
-    expect(taskStore.claimNextTask).toHaveBeenCalledWith({
-      leaseOwner: "worker-1",
-      now,
-      leaseExpiresAt: new Date("2026-07-18T04:00:30.000Z"),
-    });
-    expect(publishCreationLink).toHaveBeenCalledWith({
-      creationLinkId: "link-1",
-    });
-    expect(taskStore.succeedTask).toHaveBeenCalledWith("task-1");
-    expect(taskStore.failTask).not.toHaveBeenCalled();
-  });
-
-  it("records a stable failure code when payload validation fails", async () => {
-    const taskStore = {
-      claimNextTask: vi.fn().mockResolvedValue({
-        taskId: "task-1",
-        taskType: "publish_event_notification",
-        payload: {},
-      }),
-      succeedTask: vi.fn(),
-      failTask: vi.fn(),
-    };
-    const executor = createDurableTaskExecutor({
-      taskStore,
-      leaseOwner: "worker-1",
-      clock: () => now,
-      handlers: {
-        process_mention_notification: vi.fn(),
-        publish_creation_link: vi.fn(),
-        publish_event_notification: vi.fn(),
-        publish_unsupported_feedback: vi.fn(),
-        close_public_giveaway: vi.fn(),
-        freeze_favorite_candidates: vi.fn(),
-        finalize_public_giveaway_snapshot: vi.fn(),
-        wait_public_randomness: vi.fn(),
-        publish_result_notification: vi.fn(),
-      },
-    });
-
-    expect(await executor.pollOnce()).toBe(true);
-
-    expect(taskStore.failTask).toHaveBeenCalledWith(
-      "task-1",
-      "invalid_task_payload",
-    );
-    expect(taskStore.succeedTask).not.toHaveBeenCalled();
   });
 });

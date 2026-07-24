@@ -1,20 +1,24 @@
-import {
-  classifyMastodonInstanceFeedback,
-  getPublicGiveawayUnsupportedFeedback,
-  type MastodonInstanceResultCode,
-  type PublicGiveawayUnsupportedClassification,
-} from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
-import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
+import {
+  formatPublicGiveawayWorkerMessage,
+  getWorkerMessages,
+  type PublicGiveawayWorkerMessageKey,
+} from "@lucky-mastodon/i18n/worker";
 import type { MastodonPublicationRequest } from "@lucky-mastodon/mastodon";
 import {
   type MastodonPublicationResult,
   TaskHandlerError,
 } from "./public-giveaway-creation.js";
 
-interface PublicationReference {
+interface FeedbackPublicationReference {
   readonly publicationId: string;
   readonly state: string;
+  readonly kind: string;
+  readonly visibility: string;
+  readonly recipientAccountId: string | null;
+  readonly replyToStatusId: string | null;
+  readonly messageKey: string;
+  readonly idempotencyKey: string;
 }
 
 export interface PublicGiveawayFeedbackRepository {
@@ -22,15 +26,9 @@ export interface PublicGiveawayFeedbackRepository {
     readonly accountId: string;
     readonly acct?: string;
   } | null>;
-  createPublication(input: {
-    eventId?: string | null;
-    kind: "unsupported_feedback";
-    visibility: "direct";
-    recipientAccountId: string;
-    replyToStatusId: string;
-    messageKey: string;
-    idempotencyKey: string;
-  }): Promise<PublicationReference>;
+  findPublication(
+    publicationId: string,
+  ): Promise<FeedbackPublicationReference | null>;
   markPublicationPublished(input: {
     publicationId: string;
     mastodonStatusId: string;
@@ -42,19 +40,9 @@ export interface PublicGiveawayFeedbackRepository {
   }): Promise<unknown>;
 }
 
-export type PublishUnsupportedFeedbackPayload = {
-  readonly recipientAccountId: string;
-  readonly replyToStatusId: string;
-} & (
-  | {
-      readonly classification: PublicGiveawayUnsupportedClassification;
-      readonly instanceCode?: never;
-    }
-  | {
-      readonly classification?: never;
-      readonly instanceCode: MastodonInstanceResultCode;
-    }
-);
+export interface PublishUnsupportedFeedbackPayload {
+  readonly publicationId: string;
+}
 
 interface PublishUnsupportedFeedbackDependencies {
   readonly repository: PublicGiveawayFeedbackRepository;
@@ -69,47 +57,44 @@ export function createPublishUnsupportedFeedbackHandler(
   dependencies: PublishUnsupportedFeedbackDependencies,
 ) {
   return async (payload: PublishUnsupportedFeedbackPayload) => {
-    const feedback = payload.instanceCode
-      ? {
-          code: payload.instanceCode,
-          messageKey: classifyMastodonInstanceFeedback(payload.instanceCode)
-            .messageKey,
-        }
-      : getPublicGiveawayUnsupportedFeedback(payload.classification);
-    const idempotencyKey = buildUnsupportedFeedbackPublicationIdempotencyKey(
-      payload.replyToStatusId,
-      feedback.code,
+    const publication = await dependencies.repository.findPublication(
+      payload.publicationId,
     );
-    const publication = await dependencies.repository.createPublication({
-      kind: "unsupported_feedback",
-      visibility: "direct",
-      recipientAccountId: payload.recipientAccountId,
-      replyToStatusId: payload.replyToStatusId,
-      messageKey: `PublicGiveaway.${feedback.messageKey}`,
-      idempotencyKey,
-    });
+    if (
+      !publication ||
+      publication.kind !== "unsupported_feedback" ||
+      publication.visibility !== "direct" ||
+      !publication.recipientAccountId ||
+      !publication.replyToStatusId
+    ) {
+      throw new TaskHandlerError("invalid_task_payload");
+    }
     if (publication.state === "published") {
       return;
     }
 
     const recipient = await dependencies.repository.findAccount(
-      payload.recipientAccountId,
+      publication.recipientAccountId,
     );
     if (!recipient?.acct) {
       throw new TaskHandlerError("feedback_recipient_not_found");
     }
 
+    const messageKey = parseStoredMessageKey(
+      dependencies.locale,
+      publication.messageKey,
+    );
     try {
       const message = formatPublicGiveawayWorkerMessage(
         dependencies.locale,
-        feedback.messageKey,
+        messageKey,
       );
       const request: MastodonPublicationRequest = {
         kind: "unsupported_feedback",
         status: `@${recipient.acct.replace(/^@+/, "")} ${message}`,
         visibility: "direct",
-        inReplyToStatusId: payload.replyToStatusId,
-        idempotencyKey,
+        inReplyToStatusId: publication.replyToStatusId,
+        idempotencyKey: publication.idempotencyKey,
       };
       const result = await dependencies.publish(request);
       await dependencies.repository.markPublicationPublished({
@@ -131,11 +116,13 @@ export function createPublishUnsupportedFeedbackHandler(
   };
 }
 
-function buildUnsupportedFeedbackPublicationIdempotencyKey(
-  replyToStatusId: string,
-  feedbackCode: string,
-): string {
-  return `lucky-mastodon:publication:v1:unsupported_feedback:${encodeURIComponent(
-    `${replyToStatusId}:${feedbackCode}`,
-  )}`;
+function parseStoredMessageKey(
+  locale: Locale,
+  storedKey: string,
+): PublicGiveawayWorkerMessageKey {
+  const key = storedKey.replace(/^PublicGiveaway\./, "");
+  if (!Object.hasOwn(getWorkerMessages(locale).PublicGiveaway, key)) {
+    throw new TaskHandlerError("invalid_task_payload");
+  }
+  return key as PublicGiveawayWorkerMessageKey;
 }

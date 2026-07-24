@@ -1,17 +1,12 @@
-import {
-  and,
-  asc,
-  count,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lte,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, type PoolClient } from "pg";
+import {
+  enqueueJob,
+  type JobTaskType,
+  type LuckyMastodonJobPayload,
+  type LuckyMastodonJobQueue,
+} from "./job-queue.js";
 import * as schema from "./schema.js";
 
 const MAX_AUTHORIZATION_CHECK_LEAD_TIME_MS = 2_147_483_647 * 1_000;
@@ -162,7 +157,24 @@ export function createPublicGiveawayDatabase(
 }
 
 export class PublicGiveawayRepository {
-  constructor(private readonly database: PublicGiveawayDatabase) {}
+  constructor(
+    private readonly database: PublicGiveawayDatabase,
+    private readonly jobQueue?: LuckyMastodonJobQueue,
+    private readonly ensureJobQueueReady: () => Promise<unknown> = () =>
+      Promise.resolve(),
+  ) {}
+
+  private async enqueueInTransaction(
+    transaction: PublicGiveawayDatabase,
+    payload: LuckyMastodonJobPayload,
+    startAfter?: Date,
+  ): Promise<string> {
+    if (!this.jobQueue) {
+      throw new Error("JOB_QUEUE_NOT_CONFIGURED");
+    }
+    await this.ensureJobQueueReady();
+    return enqueueJob(this.jobQueue, transaction, payload, { startAfter });
+  }
 
   async createOrGetMastodonInstanceConnection(
     input: typeof schema.mastodonInstanceConnections.$inferInsert,
@@ -1264,6 +1276,22 @@ export class PublicGiveawayRepository {
     return existing;
   }
 
+  async findInboundNotification(
+    inboundNotificationId: string,
+  ): Promise<typeof schema.inboundNotifications.$inferSelect | null> {
+    const [notification] = await this.database
+      .select()
+      .from(schema.inboundNotifications)
+      .where(
+        eq(
+          schema.inboundNotifications.inboundNotificationId,
+          inboundNotificationId,
+        ),
+      )
+      .limit(1);
+    return notification ?? null;
+  }
+
   async createCreationLink(
     input: typeof schema.creationLinks.$inferInsert,
   ): Promise<CreationLinkRecord> {
@@ -1601,33 +1629,39 @@ export class PublicGiveawayRepository {
         .set({ usedAt: input.now })
         .where(eq(schema.creationLinks.creationLinkId, link.creationLinkId));
 
-      await transaction.insert(schema.durableTasks).values({
-        taskType: "close_public_giveaway",
-        idempotencyKey: input.closeTaskIdempotencyKey,
-        payload: { eventId: event.eventId },
-        runAt: input.deadlineAt,
-      });
+      await this.enqueueInTransaction(
+        transaction,
+        {
+          taskType: "close_public_giveaway",
+          entityId: event.eventId,
+        },
+        input.deadlineAt,
+      );
 
       if (
         input.deadlineAt.getTime() - input.now.getTime() >=
         input.authorizationCheckLeadTimeMs
       ) {
-        await transaction.insert(schema.durableTasks).values({
-          taskType: "check_event_authorization",
-          idempotencyKey: `check_event_authorization:${event.eventId}`,
-          payload: { eventId: event.eventId },
-          runAt: new Date(
+        await this.enqueueInTransaction(
+          transaction,
+          {
+            taskType: "check_event_authorization",
+            entityId: event.eventId,
+          },
+          new Date(
             input.deadlineAt.getTime() - input.authorizationCheckLeadTimeMs,
           ),
-        });
+        );
       }
 
-      await transaction.insert(schema.durableTasks).values({
-        taskType: "publish_event_notification",
-        idempotencyKey: input.eventPublicationTaskIdempotencyKey,
-        payload: { eventId: event.eventId },
-        runAt: input.now,
-      });
+      await this.enqueueInTransaction(
+        transaction,
+        {
+          taskType: "publish_event_notification",
+          entityId: event.eventId,
+        },
+        input.now,
+      );
 
       return { kind: "created", event };
     });
@@ -1690,15 +1724,14 @@ export class PublicGiveawayRepository {
               eq(schema.eventAuthorizations.credentialState, "active"),
             ),
           );
-        await transaction
-          .insert(schema.durableTasks)
-          .values({
+        await this.enqueueInTransaction(
+          transaction,
+          {
             taskType: "cleanup_event_authorization",
-            idempotencyKey: `cleanup_event_authorization:${eventId}`,
-            payload: { eventId },
-            runAt: now,
-          })
-          .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+            entityId: eventId,
+          },
+          now,
+        );
       }
       return event !== undefined;
     });
@@ -1812,12 +1845,14 @@ export class PublicGiveawayRepository {
         throw new Error("AUTHORIZATION_RENEWAL_BINDING_INVALID");
       }
       if (created && input.publicationTaskRunAt) {
-        await transaction.insert(schema.durableTasks).values({
-          taskType: "publish_authorization_renewal",
-          idempotencyKey: `publish_authorization_renewal:${link.renewalLinkId}`,
-          payload: { renewalLinkId: link.renewalLinkId },
-          runAt: input.publicationTaskRunAt,
-        });
+        await this.enqueueInTransaction(
+          transaction,
+          {
+            taskType: "publish_authorization_renewal",
+            entityId: link.renewalLinkId,
+          },
+          input.publicationTaskRunAt,
+        );
       }
       return link;
     });
@@ -1979,6 +2014,17 @@ export class PublicGiveawayRepository {
     return snapshot ?? null;
   }
 
+  async findCandidateSnapshotById(
+    snapshotId: string,
+  ): Promise<CandidateSnapshotRecord | null> {
+    const [snapshot] = await this.database
+      .select()
+      .from(schema.candidateSnapshots)
+      .where(eq(schema.candidateSnapshots.snapshotId, snapshotId))
+      .limit(1);
+    return snapshot ?? null;
+  }
+
   async startCandidateFreeze(input: {
     eventId: string;
     drawRuleVersion: string;
@@ -2025,15 +2071,15 @@ export class PublicGiveawayRepository {
           .set({ state: "freezing", updatedAt: input.now })
           .where(eq(schema.publicGiveaways.eventId, input.eventId));
       }
-      await transaction
-        .insert(schema.durableTasks)
-        .values({
+      await this.enqueueInTransaction(
+        transaction,
+        {
           taskType: "freeze_favorite_candidates",
-          idempotencyKey: `freeze_favorite_candidates:${snapshot.snapshotId}:${input.initialCursor}`,
-          payload: { eventId: input.eventId, snapshotId: snapshot.snapshotId },
-          runAt: input.now,
-        })
-        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+          entityId: input.eventId,
+          secondaryId: snapshot.snapshotId,
+        },
+        input.now,
+      );
       return snapshot;
     });
   }
@@ -2099,23 +2145,6 @@ export class PublicGiveawayRepository {
         .update(schema.candidateSnapshots)
         .set({ collectionCursor: input.nextCursor })
         .where(eq(schema.candidateSnapshots.snapshotId, input.snapshotId));
-
-      const taskType =
-        input.nextCursor === "ready"
-          ? "finalize_public_giveaway_snapshot"
-          : "freeze_favorite_candidates";
-      await transaction
-        .insert(schema.durableTasks)
-        .values({
-          taskType,
-          idempotencyKey: `${taskType}:${snapshot.eventId}:${input.nextCursor}`,
-          payload: {
-            eventId: snapshot.eventId,
-            snapshotId: input.snapshotId,
-          },
-          runAt: input.now,
-        })
-        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
 
       return {
         applied: true,
@@ -2310,15 +2339,14 @@ export class PublicGiveawayRepository {
               eq(schema.eventAuthorizations.credentialState, "active"),
             ),
           );
-        await transaction
-          .insert(schema.durableTasks)
-          .values({
+        await this.enqueueInTransaction(
+          transaction,
+          {
             taskType: "cleanup_event_authorization",
-            idempotencyKey: `cleanup_event_authorization:${input.eventId}`,
-            payload: { eventId: input.eventId },
-            runAt: now,
-          })
-          .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+            entityId: input.eventId,
+          },
+          now,
+        );
       }
       return event !== undefined;
     });
@@ -2423,15 +2451,14 @@ export class PublicGiveawayRepository {
         .update(schema.publicGiveaways)
         .set({ state: "awaiting_randomness", updatedAt: input.lockedAt })
         .where(eq(schema.publicGiveaways.eventId, input.eventId));
-      await transaction
-        .insert(schema.durableTasks)
-        .values({
+      await this.enqueueInTransaction(
+        transaction,
+        {
           taskType: "wait_public_randomness",
-          idempotencyKey: `wait_public_randomness:${input.eventId}:${input.round}`,
-          payload: { eventId: input.eventId },
-          runAt: input.availableAt ?? input.lockedAt,
-        })
-        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+          entityId: input.eventId,
+        },
+        input.availableAt ?? input.lockedAt,
+      );
       return record;
     });
   }
@@ -2572,15 +2599,14 @@ export class PublicGiveawayRepository {
           updatedAt: input.determinedAt,
         })
         .where(eq(schema.publicGiveaways.eventId, input.eventId));
-      await transaction
-        .insert(schema.durableTasks)
-        .values({
+      await this.enqueueInTransaction(
+        transaction,
+        {
           taskType: "publish_result_notification",
-          idempotencyKey: `publish_result_notification:${input.eventId}`,
-          payload: { eventId: input.eventId },
-          runAt: input.determinedAt,
-        })
-        .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+          entityId: input.eventId,
+        },
+        input.determinedAt,
+      );
       return result;
     });
   }
@@ -2615,15 +2641,14 @@ export class PublicGiveawayRepository {
               eq(schema.eventAuthorizations.credentialState, "active"),
             ),
           );
-        await transaction
-          .insert(schema.durableTasks)
-          .values({
+        await this.enqueueInTransaction(
+          transaction,
+          {
             taskType: "cleanup_event_authorization",
-            idempotencyKey: `cleanup_event_authorization:${eventId}`,
-            payload: { eventId },
-            runAt: now,
-          })
-          .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey });
+            entityId: eventId,
+          },
+          now,
+        );
       }
       return event !== undefined;
     });
@@ -2728,121 +2753,23 @@ export class PublicGiveawayRepository {
     return publication ?? null;
   }
 
-  async enqueueTask(
-    input: typeof schema.durableTasks.$inferInsert,
-  ): Promise<DurableTaskRecord> {
-    const [created] = await this.database
-      .insert(schema.durableTasks)
-      .values(input)
-      .onConflictDoNothing({ target: schema.durableTasks.idempotencyKey })
-      .returning();
-
-    if (created) {
-      return created;
-    }
-
-    const [existing] = await this.database
-      .select()
-      .from(schema.durableTasks)
-      .where(eq(schema.durableTasks.idempotencyKey, input.idempotencyKey))
-      .limit(1);
-    if (!existing) {
-      throw new Error("Task conflict returned no existing row.");
-    }
-    return existing;
-  }
-
-  async claimNextTask(input: {
-    leaseOwner: string;
-    now: Date;
-    leaseExpiresAt: Date;
-  }): Promise<DurableTaskRecord | null> {
-    return this.database.transaction(async (transaction) => {
-      const [task] = await transaction
-        .select()
-        .from(schema.durableTasks)
-        .where(
-          and(
-            lte(schema.durableTasks.runAt, input.now),
-            or(
-              inArray(schema.durableTasks.state, ["pending", "retry_pending"]),
-              and(
-                eq(schema.durableTasks.state, "claimed"),
-                lte(schema.durableTasks.leaseExpiresAt, input.now),
-              ),
-            ),
-          ),
-        )
-        .orderBy(asc(schema.durableTasks.runAt))
-        .for("update", { skipLocked: true })
-        .limit(1);
-
-      if (!task) {
-        return null;
-      }
-
-      const [claimed] = await transaction
-        .update(schema.durableTasks)
-        .set({
-          state: "claimed",
-          leaseOwner: input.leaseOwner,
-          leaseExpiresAt: input.leaseExpiresAt,
-          attemptCount: task.attemptCount + 1,
-          updatedAt: input.now,
-        })
-        .where(eq(schema.durableTasks.taskId, task.taskId))
-        .returning();
-
-      return claimed ?? null;
-    });
-  }
-
-  async succeedTask(taskId: string, now = new Date()): Promise<void> {
-    await this.database
-      .update(schema.durableTasks)
-      .set({
-        state: "succeeded",
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        updatedAt: now,
-      })
-      .where(eq(schema.durableTasks.taskId, taskId));
-  }
-
-  async failTask(
-    taskId: string,
-    errorCode: string,
-    now = new Date(),
-  ): Promise<void> {
-    await this.database
-      .update(schema.durableTasks)
-      .set({
-        state: "failed",
-        lastErrorCode: errorCode,
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        updatedAt: now,
-      })
-      .where(eq(schema.durableTasks.taskId, taskId));
-  }
-
-  async retryTask(input: {
-    taskId: string;
-    errorCode: string;
-    retryAt: Date;
-    now?: Date;
-  }): Promise<void> {
-    await this.database
-      .update(schema.durableTasks)
-      .set({
-        state: "retry_pending",
-        runAt: input.retryAt,
-        lastErrorCode: input.errorCode,
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        updatedAt: input.now ?? new Date(),
-      })
-      .where(eq(schema.durableTasks.taskId, input.taskId));
+  async enqueueJob(input: {
+    taskType: JobTaskType;
+    entityId: string;
+    secondaryId?: string;
+    startAfter?: Date;
+  }): Promise<string> {
+    return this.database.transaction((transaction) =>
+      this.enqueueInTransaction(
+        transaction,
+        {
+          taskType: input.taskType,
+          entityId: input.entityId,
+          ...(input.secondaryId ? { secondaryId: input.secondaryId } : {}),
+        },
+        input.startAfter,
+      ),
+    );
   }
 }
 

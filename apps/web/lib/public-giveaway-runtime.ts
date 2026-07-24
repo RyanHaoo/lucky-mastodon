@@ -1,5 +1,6 @@
 import {
   type CredentialEnvelope,
+  createJobQueue,
   decryptCredential,
   loadPublicGiveawayTimeline,
   openPublicGiveawayDatabase,
@@ -47,12 +48,21 @@ function requiredEnvironment(name: string): string {
 }
 
 function createReadRuntime() {
-  const connection = openPublicGiveawayDatabase(
-    requiredEnvironment("DATABASE_URL"),
-  );
+  const databaseUrl = requiredEnvironment("DATABASE_URL");
+  const connection = openPublicGiveawayDatabase(databaseUrl);
+  const jobQueue = createJobQueue(databaseUrl, "producer");
+  let jobQueueReady: Promise<unknown> | undefined;
   return {
     connection,
-    repository: new PublicGiveawayRepository(connection.database),
+    jobQueue,
+    repository: new PublicGiveawayRepository(
+      connection.database,
+      jobQueue,
+      () => {
+        jobQueueReady ??= jobQueue.start();
+        return jobQueueReady;
+      },
+    ),
     source: {
       findByPublicId: (publicId: string) =>
         loadPublicGiveawayTimeline(connection.database, publicId),

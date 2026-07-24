@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   attempts: { kind: "attempts" },
   connection: { database: { kind: "database" }, client: { kind: "client" } },
+  createJobQueue: vi.fn(),
   decryptCredential: vi.fn(() => "remote-client-secret"),
   loadTimeline: vi.fn(),
   oauthClient: { kind: "oauth-client" },
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   remoteOauthFactory: vi.fn(),
   openDatabase: vi.fn(),
   pendingGrants: { kind: "pending-grants" },
+  queue: { start: vi.fn() },
   repository: {
     kind: "repository",
     bindResolvedInstanceRepresentations: vi.fn(),
@@ -19,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@lucky-mastodon/db", () => ({
+  createJobQueue: mocks.createJobQueue,
   decryptCredential: mocks.decryptCredential,
   loadPublicGiveawayTimeline: mocks.loadTimeline,
   openPublicGiveawayDatabase: mocks.openDatabase,
@@ -64,6 +67,10 @@ describe("public giveaway web runtime", () => {
     delete (globalThis as Record<string, unknown>).luckyMastodonWebRuntime;
     delete (globalThis as Record<string, unknown>).luckyMastodonReadRuntime;
     mocks.openDatabase.mockReturnValue(mocks.connection);
+    mocks.createJobQueue.mockReset();
+    mocks.createJobQueue.mockReturnValue(mocks.queue);
+    mocks.queue.start.mockReset();
+    mocks.queue.start.mockResolvedValue(mocks.queue);
     mocks.oauthFactory.mockReturnValue(mocks.oauthClient);
     mocks.remoteOauthFactory.mockReturnValue(mocks.remoteOauthClient);
     mocks.repository.findMastodonInstanceConnection.mockReset();
@@ -122,6 +129,11 @@ describe("public giveaway web runtime", () => {
     });
 
     const readRuntime = getPublicGiveawayReadRuntime();
+    expect(mocks.createJobQueue).toHaveBeenCalledExactlyOnceWith(
+      environment.DATABASE_URL,
+      "producer",
+    );
+    expect(mocks.queue.start).not.toHaveBeenCalled();
     await readRuntime.source.findByPublicId("giveaway-1");
     expect(mocks.openDatabase).toHaveBeenCalledOnce();
     expect(mocks.loadTimeline).toHaveBeenCalledWith(

@@ -3,6 +3,10 @@ import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import {
+  createJobQueue,
+  LUCKY_MASTODON_PRIMARY_QUEUE,
+} from "../src/job-queue.js";
 import { migrateDatabase } from "../src/migrate.js";
 import {
   loadGlobalAccountIdentity,
@@ -19,7 +23,6 @@ import {
   candidateSnapshots,
   candidates,
   creationLinks,
-  durableTasks,
   eventAuthorizations,
   mastodonInstanceConnections,
   publicGiveaways,
@@ -34,14 +37,25 @@ const connectionString = inject("databaseUrl");
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 const pool = new Pool({ connectionString });
 const database = createPublicGiveawayDatabase(pool);
-const repository = new PublicGiveawayRepository(database);
+const jobQueue = createJobQueue(connectionString, "producer");
+const repository = new PublicGiveawayRepository(database, jobQueue);
 const DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS = 24 * 60 * 60 * 1_000;
+
+async function findEventJobs(eventId: string) {
+  const jobs = await jobQueue.findJobs<{
+    taskType: string;
+    entityId: string;
+  }>(LUCKY_MASTODON_PRIMARY_QUEUE);
+  return jobs.filter((job) => job.data.entityId === eventId);
+}
 
 beforeAll(async () => {
   await migrateDatabase({ connectionString, migrationsFolder });
+  await jobQueue.start();
 });
 
 afterAll(async () => {
+  await jobQueue.stop({ graceful: true });
   await pool.end();
 });
 
@@ -810,15 +824,16 @@ describe("connection-bound organizer persistence", () => {
       instanceConnectionId: connection.instanceConnectionId,
       encryptedCredential: "v1.remote-token",
     });
-    const tasks = await database
-      .select()
-      .from(durableTasks)
-      .where(eq(durableTasks.payload, { eventId: created.event.eventId }));
+    const tasks = await jobQueue.findJobs(LUCKY_MASTODON_PRIMARY_QUEUE, {
+      key: `check_event_authorization:${created.event.eventId}`,
+    });
     expect(tasks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          taskType: "check_event_authorization",
-          runAt: new Date("2030-01-01T23:00:00.000Z"),
+          data: expect.objectContaining({
+            taskType: "check_event_authorization",
+          }),
+          startAfter: new Date("2030-01-01T23:00:00.000Z"),
         }),
       ]),
     );
@@ -854,19 +869,15 @@ describe("connection-bound organizer persistence", () => {
     });
 
     await expect(
-      database
-        .select()
-        .from(durableTasks)
-        .where(
-          eq(
-            durableTasks.idempotencyKey,
-            `check_event_authorization:${created.event.eventId}`,
-          ),
-        ),
+      jobQueue.findJobs(LUCKY_MASTODON_PRIMARY_QUEUE, {
+        key: `check_event_authorization:${created.event.eventId}`,
+      }),
     ).resolves.toEqual([
       expect.objectContaining({
-        runAt: now,
-        taskType: "check_event_authorization",
+        data: expect.objectContaining({
+          taskType: "check_event_authorization",
+        }),
+        startAfter: now,
       }),
     ]);
   });
@@ -901,15 +912,9 @@ describe("connection-bound organizer persistence", () => {
     });
 
     await expect(
-      database
-        .select()
-        .from(durableTasks)
-        .where(
-          eq(
-            durableTasks.idempotencyKey,
-            `check_event_authorization:${created.event.eventId}`,
-          ),
-        ),
+      jobQueue.findJobs(LUCKY_MASTODON_PRIMARY_QUEUE, {
+        key: `check_event_authorization:${created.event.eventId}`,
+      }),
     ).resolves.toEqual([]);
   });
 
@@ -968,15 +973,9 @@ describe("connection-bound organizer persistence", () => {
     });
     expect(second.renewalLinkId).toBe(first.renewalLinkId);
     await expect(
-      database
-        .select()
-        .from(durableTasks)
-        .where(
-          eq(
-            durableTasks.idempotencyKey,
-            `publish_authorization_renewal:${first.renewalLinkId}`,
-          ),
-        ),
+      jobQueue.findJobs(LUCKY_MASTODON_PRIMARY_QUEUE, {
+        key: `publish_authorization_renewal:${first.renewalLinkId}`,
+      }),
     ).resolves.toHaveLength(1);
     const replacements = await Promise.all([
       repository.replaceEventAuthorizationFromRenewal({
@@ -1153,12 +1152,7 @@ describe("event creation transaction", () => {
         .select()
         .from(eventAuthorizations)
         .where(eq(eventAuthorizations.eventId, storedEvent.eventId)),
-      database
-        .select()
-        .from(durableTasks)
-        .where(
-          sql`${durableTasks.payload}->>'eventId' = ${storedEvent.eventId}`,
-        ),
+      findEventJobs(storedEvent.eventId),
     ]);
     expect(events).toHaveLength(1);
     expect(authorizations).toHaveLength(1);
@@ -1166,7 +1160,7 @@ describe("event creation transaction", () => {
       encryptedCredential: expectedInput.encryptedCredential,
       scopeSet: expectedInput.scopeSet,
     });
-    expect(tasks.map((task) => task.taskType).sort()).toEqual([
+    expect(tasks.map((task) => task.data.taskType).sort()).toEqual([
       "close_public_giveaway",
       "publish_event_notification",
     ]);
@@ -1308,14 +1302,12 @@ describe("event creation transaction", () => {
       encryptedCredential: "original-credential",
       scopeSet: ["original-scope"],
     });
-    const tasks = await database
-      .select()
-      .from(durableTasks)
-      .where(sql`${durableTasks.payload}->>'eventId' = ${first.event.eventId}`);
+    const tasks = await findEventJobs(first.event.eventId);
     expect(tasks).toHaveLength(2);
-    expect(tasks.map((task) => task.idempotencyKey).sort()).toEqual(
-      [`original-close-${suffix}`, `original-publish-${suffix}`].sort(),
-    );
+    expect(tasks.map((task) => task.data.taskType).sort()).toEqual([
+      "close_public_giveaway",
+      "publish_event_notification",
+    ]);
   });
 
   it("fails closed when a used creation link has no associated event", async () => {
@@ -1714,115 +1706,6 @@ describe("publication persistence", () => {
         errorCode: "missing",
       }),
     ).resolves.toBeNull();
-  });
-});
-
-describe("durable task leases", () => {
-  it("deduplicates logical tasks and reclaims an expired lease", async () => {
-    const suffix = randomUUID();
-    const runAt = new Date("2020-01-01T00:00:00.000Z");
-    const first = await repository.enqueueTask({
-      taskType: "probe",
-      idempotencyKey: `probe-${suffix}`,
-      payload: { suffix },
-      runAt,
-    });
-    const duplicate = await repository.enqueueTask({
-      taskType: "probe",
-      idempotencyKey: `probe-${suffix}`,
-      payload: { ignored: true },
-      runAt,
-    });
-    expect(duplicate.taskId).toBe(first.taskId);
-
-    const claimed = await repository.claimNextTask({
-      leaseOwner: "worker-a",
-      now: runAt,
-      leaseExpiresAt: new Date("2020-01-01T00:01:00.000Z"),
-    });
-    expect(claimed).toMatchObject({
-      taskId: first.taskId,
-      leaseOwner: "worker-a",
-      attemptCount: 1,
-    });
-
-    await expect(
-      repository.claimNextTask({
-        leaseOwner: "worker-b",
-        now: new Date("2020-01-01T00:00:30.000Z"),
-        leaseExpiresAt: new Date("2020-01-01T00:02:00.000Z"),
-      }),
-    ).resolves.toBeNull();
-
-    const reclaimed = await repository.claimNextTask({
-      leaseOwner: "worker-b",
-      now: new Date("2020-01-01T00:01:01.000Z"),
-      leaseExpiresAt: new Date("2020-01-01T00:02:01.000Z"),
-    });
-    expect(reclaimed).toMatchObject({
-      taskId: first.taskId,
-      leaseOwner: "worker-b",
-      attemptCount: 2,
-    });
-  });
-
-  it("persists successful and failed terminal task states", async () => {
-    const suffix = randomUUID();
-    const succeeded = await repository.enqueueTask({
-      taskType: "terminal-probe",
-      idempotencyKey: `succeeded-${suffix}`,
-      payload: { outcome: "succeeded" },
-      state: "claimed",
-      leaseOwner: "worker-a",
-      leaseExpiresAt: new Date("2030-01-01T00:01:00.000Z"),
-      runAt: new Date("2030-01-01T00:00:00.000Z"),
-    });
-    const succeededAt = new Date("2030-01-01T00:00:30.000Z");
-    await repository.succeedTask(succeeded.taskId, succeededAt);
-
-    const failed = await repository.enqueueTask({
-      taskType: "terminal-probe",
-      idempotencyKey: `failed-${suffix}`,
-      payload: { outcome: "failed" },
-      state: "claimed",
-      leaseOwner: "worker-b",
-      leaseExpiresAt: new Date("2030-01-01T00:02:00.000Z"),
-      runAt: new Date("2030-01-01T00:00:00.000Z"),
-    });
-    const failedAt = new Date("2030-01-01T00:01:30.000Z");
-    await repository.failTask(
-      failed.taskId,
-      "external_service_failed",
-      failedAt,
-    );
-
-    await expect(
-      database
-        .select()
-        .from(durableTasks)
-        .where(eq(durableTasks.taskId, succeeded.taskId)),
-    ).resolves.toEqual([
-      expect.objectContaining({
-        state: "succeeded",
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        updatedAt: succeededAt,
-      }),
-    ]);
-    await expect(
-      database
-        .select()
-        .from(durableTasks)
-        .where(eq(durableTasks.taskId, failed.taskId)),
-    ).resolves.toEqual([
-      expect.objectContaining({
-        state: "failed",
-        lastErrorCode: "external_service_failed",
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        updatedAt: failedAt,
-      }),
-    ]);
   });
 });
 

@@ -41,6 +41,7 @@ export interface LuckyMastodonJobPayload {
 }
 
 export type JobQueueRole = "producer" | "worker";
+export type LuckyMastodonJobQueue = PgBoss;
 
 export function parseJobPayload(input: unknown): LuckyMastodonJobPayload {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {

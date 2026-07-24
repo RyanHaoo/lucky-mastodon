@@ -3,6 +3,10 @@ import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import {
+  createJobQueue,
+  LUCKY_MASTODON_PRIMARY_QUEUE,
+} from "../src/job-queue.js";
 import { migrateDatabase } from "../src/migrate.js";
 import {
   createPublicGiveawayDatabase,
@@ -11,7 +15,6 @@ import {
 import {
   candidateSnapshots,
   candidates,
-  durableTasks,
   eventAuthorizations,
   publicGiveaways,
   randomnessRecords,
@@ -23,14 +26,17 @@ const connectionString = inject("databaseUrl");
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 const pool = new Pool({ connectionString });
 const database = createPublicGiveawayDatabase(pool);
-const repository = new PublicGiveawayRepository(database);
+const jobQueue = createJobQueue(connectionString, "producer");
+const repository = new PublicGiveawayRepository(database, jobQueue);
 const DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS = 24 * 60 * 60 * 1_000;
 
 beforeAll(async () => {
   await migrateDatabase({ connectionString, migrationsFolder });
+  await jobQueue.start();
 });
 
 afterAll(async () => {
+  await jobQueue.stop({ graceful: true });
   await pool.end();
 });
 
@@ -358,15 +364,9 @@ describe("immutable randomness and result persistence", () => {
       }),
     ]);
     await expect(
-      database
-        .select()
-        .from(durableTasks)
-        .where(
-          eq(
-            durableTasks.idempotencyKey,
-            `cleanup_event_authorization:${event.eventId}`,
-          ),
-        ),
+      jobQueue.findJobs(LUCKY_MASTODON_PRIMARY_QUEUE, {
+        key: `cleanup_event_authorization:${event.eventId}`,
+      }),
     ).resolves.toHaveLength(1);
   });
 });

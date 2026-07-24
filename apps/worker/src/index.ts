@@ -1,10 +1,12 @@
-import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import {
+  assertLegacyTaskBridgeComplete,
+  createJobQueue,
   decryptCredential,
   encryptCredential,
   openPublicGiveawayDatabase,
   PublicGiveawayRepository,
+  verifyJobQueueRuntime,
 } from "@lucky-mastodon/db";
 import {
   isMastodonInstanceResultCode,
@@ -38,7 +40,11 @@ import {
   createQuicknetRandomnessBoundary,
   createSystemTestRandomnessBoundary,
 } from "./randomness/drand-randomness.js";
-import { createDurableTaskExecutor } from "./tasks/durable-task-executor.js";
+import {
+  createJobDispatcher,
+  type JobDispatcher,
+  type JobHandlerRegistry,
+} from "./tasks/job-dispatcher.js";
 import {
   createCheckEventAuthorizationHandler,
   createCleanupEventAuthorizationHandler,
@@ -51,6 +57,7 @@ import {
   createPublishEventNotificationHandler,
   decryptStoredCreationToken,
   type PublicGiveawayCreationRepository,
+  TaskHandlerError,
 } from "./tasks/public-giveaway-creation.js";
 import {
   createPublishUnsupportedFeedbackHandler,
@@ -108,6 +115,9 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
   const server = startHealthServer(config.healthPort);
   const shutdownController = new AbortController();
   const databaseConnection = openPublicGiveawayDatabase(config.databaseUrl);
+  const jobQueue = createJobQueue(config.databaseUrl, "worker");
+  let jobQueueStarted = false;
+  let dispatcher: JobDispatcher | undefined;
   let shutdownSignal: NodeJS.Signals | undefined;
 
   const requestShutdown = (signal: NodeJS.Signals) => {
@@ -124,8 +134,13 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
   process.on("SIGTERM", onSigterm);
 
   try {
+    await jobQueue.start();
+    jobQueueStarted = true;
+    await verifyJobQueueRuntime(jobQueue);
+    await assertLegacyTaskBridgeComplete(databaseConnection.database);
     const repository = new PublicGiveawayRepository(
       databaseConnection.database,
+      jobQueue,
     );
     const creationRepository: PublicGiveawayCreationRepository = repository;
     const feedbackRepository: PublicGiveawayFeedbackRepository = repository;
@@ -292,7 +307,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       };
     };
 
-    const handlers = {
+    const domainHandlers = {
       process_mention_notification: createProcessMentionNotificationHandler({
         repository: creationRepository,
         botAccountId,
@@ -459,20 +474,97 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         locale: defaultLocale,
       }),
     };
-    const executor = createDurableTaskExecutor({
-      taskStore: repository,
+    const handlers: JobHandlerRegistry = {
+      process_mention_notification: async ({ entityId }) => {
+        const receipt = await repository.findInboundNotification(entityId);
+        if (!receipt) {
+          throw new TaskHandlerError("invalid_task_payload");
+        }
+        await domainHandlers.process_mention_notification({
+          notificationId: receipt.notificationId,
+        });
+      },
+      publish_creation_link: ({ entityId }) =>
+        domainHandlers.publish_creation_link({ creationLinkId: entityId }),
+      publish_event_notification: ({ entityId }) =>
+        domainHandlers.publish_event_notification({ eventId: entityId }),
+      publish_unsupported_feedback: ({ entityId }) =>
+        domainHandlers.publish_unsupported_feedback({
+          publicationId: entityId,
+        }),
+      close_public_giveaway: ({ entityId }) =>
+        domainHandlers.close_public_giveaway({ eventId: entityId }),
+      check_event_authorization: ({ entityId }) =>
+        domainHandlers.check_event_authorization({ eventId: entityId }),
+      publish_authorization_renewal: ({ entityId }) =>
+        domainHandlers.publish_authorization_renewal({
+          renewalLinkId: entityId,
+        }),
+      freeze_favorite_candidates: async ({ entityId, secondaryId }) => {
+        if (!secondaryId) {
+          throw new TaskHandlerError("invalid_task_payload");
+        }
+        while (true) {
+          const snapshot = await repository.findCandidateSnapshot(entityId);
+          if (!snapshot || snapshot.snapshotId !== secondaryId) return;
+          if (snapshot.collectionCursor === "ready") {
+            await domainHandlers.finalize_public_giveaway_snapshot({
+              eventId: entityId,
+              snapshotId: secondaryId,
+            });
+            return;
+          }
+          if (snapshot.status !== "collecting") return;
+          await domainHandlers.freeze_favorite_candidates({
+            eventId: entityId,
+            snapshotId: secondaryId,
+          });
+        }
+      },
+      finalize_public_giveaway_snapshot: async ({ entityId, secondaryId }) => {
+        const snapshot = await repository.findCandidateSnapshotById(entityId);
+        const eventId = snapshot?.eventId ?? secondaryId;
+        if (!eventId) {
+          throw new TaskHandlerError("invalid_task_payload");
+        }
+        await domainHandlers.finalize_public_giveaway_snapshot({
+          eventId,
+          snapshotId: entityId,
+        });
+      },
+      wait_public_randomness: ({ entityId }) =>
+        domainHandlers.wait_public_randomness({ eventId: entityId }),
+      publish_result_notification: ({ entityId }) =>
+        domainHandlers.publish_result_notification({ eventId: entityId }),
+      cleanup_event_authorization: ({ entityId }) =>
+        domainHandlers.cleanup_event_authorization({ eventId: entityId }),
+      recover_instance_operation: async () => {
+        throw new Error("RECOVERY_HANDLER_NOT_IMPLEMENTED");
+      },
+      reconcile_bot_publication: async () => {
+        throw new Error("RECONCILIATION_HANDLER_NOT_IMPLEMENTED");
+      },
+    };
+    dispatcher = createJobDispatcher({
+      queue: jobQueue,
       handlers,
-      leaseOwner: `worker-${randomUUID()}`,
       logger: console,
     });
+    await dispatcher.start();
     const supervisor = createNotificationSupervisor({
       connect: () => mastodon.connectNotifications(),
       onNotification: async (notification) => {
-        await repository.enqueueTask({
+        const receipt = await repository.recordInboundNotification({
+          notificationId: notification.notificationId,
+          notificationType: notification.notificationType,
+          rawReceivedAt: new Date(),
+          processingState: "accepted",
+          reasonCode: "pending_processing",
+        });
+        await repository.enqueueJob({
           taskType: "process_mention_notification",
-          idempotencyKey: `process_mention_notification:${notification.notificationId}`,
-          payload: { notificationId: notification.notificationId },
-          runAt: new Date(),
+          entityId: receipt.inboundNotificationId,
+          startAfter: new Date(),
         });
       },
       logger: console,
@@ -481,14 +573,15 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
     console.info(
       `Worker business runtime started for ${config.mastodonOrigin}.`,
     );
-    await Promise.all([
-      executor.run(shutdownController.signal),
-      supervisor.run(shutdownController.signal),
-    ]);
+    await supervisor.run(shutdownController.signal);
   } finally {
     process.off("SIGINT", onSigint);
     process.off("SIGTERM", onSigterm);
     shutdownController.abort();
+    await dispatcher?.stop();
+    if (jobQueueStarted) {
+      await jobQueue.stop({ graceful: true, timeout: 15_000 });
+    }
     await databaseConnection.close();
     await closeServer(server);
     console.info("Worker stopped.");
