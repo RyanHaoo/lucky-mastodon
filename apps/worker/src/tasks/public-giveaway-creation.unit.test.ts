@@ -224,35 +224,54 @@ describe("process_mention_notification", () => {
     expect(repository.enqueueJob).not.toHaveBeenCalled();
   });
 
-  it("closes a permanent organizer preparation outcome without retry", async () => {
-    const repository = createRepository();
-    storeNotification(repository);
-    const failure = Object.assign(
-      new Error(MASTODON_INSTANCE_RESULT_CODES.identityMismatch),
-      {
-        code: MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
+  it.each([
+    MASTODON_INSTANCE_RESULT_CODES.appRegistrationFailed,
+    MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
+    MASTODON_INSTANCE_RESULT_CODES.crossOriginRedirect,
+    MASTODON_INSTANCE_RESULT_CODES.destinationUnsafe,
+    MASTODON_INSTANCE_RESULT_CODES.denied,
+    MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible,
+    MASTODON_INSTANCE_RESULT_CODES.notFound,
+    MASTODON_INSTANCE_RESULT_CODES.oauthExchangeFailed,
+    MASTODON_INSTANCE_RESULT_CODES.oauthScopeInsufficient,
+    MASTODON_INSTANCE_RESULT_CODES.originBlocked,
+    MASTODON_INSTANCE_RESULT_CODES.originInvalid,
+    MASTODON_INSTANCE_RESULT_CODES.pkceUnsupported,
+    MASTODON_INSTANCE_RESULT_CODES.responseInvalid,
+    MASTODON_INSTANCE_RESULT_CODES.responseTooLarge,
+    MASTODON_INSTANCE_RESULT_CODES.scopeUnsupported,
+    MASTODON_INSTANCE_RESULT_CODES.targetMismatch,
+    MASTODON_INSTANCE_RESULT_CODES.targetUnavailable,
+    MASTODON_INSTANCE_RESULT_CODES.targetUnsupported,
+  ])(
+    "closes permanent organizer preparation outcome %s without retry",
+    async (code) => {
+      const repository = createRepository();
+      storeNotification(repository);
+      const failure = Object.assign(new Error(code), {
+        code,
         retryable: false,
-      },
-    );
+      });
 
-    await createProcessHandler(
-      repository,
-      vi.fn().mockRejectedValue(failure),
-    )({ inboundNotificationId });
+      await createProcessHandler(
+        repository,
+        vi.fn().mockRejectedValue(failure),
+      )({ inboundNotificationId });
 
-    expect(repository.completeInboundNotification).toHaveBeenCalledWith({
-      inboundNotificationId,
-      processingState: "ignored",
-      reasonCode: MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
-      now,
-    });
-    expect(repository.enqueueJob).toHaveBeenCalledWith({
-      taskType: "publish_unsupported_feedback",
-      entityId: inboundNotificationId,
-      startAfter: now,
-    });
-    expect(repository.deferInboundNotification).not.toHaveBeenCalled();
-  });
+      expect(repository.completeInboundNotification).toHaveBeenCalledWith({
+        inboundNotificationId,
+        processingState: "ignored",
+        reasonCode: code,
+        now,
+      });
+      expect(repository.enqueueJob).toHaveBeenCalledWith({
+        taskType: "publish_unsupported_feedback",
+        entityId: inboundNotificationId,
+        startAfter: now,
+      });
+      expect(repository.deferInboundNotification).not.toHaveBeenCalled();
+    },
+  );
 
   it("preserves an existing terminal outcome", async () => {
     const repository = createRepository();

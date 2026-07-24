@@ -74,6 +74,85 @@ async function pendingCreationPublication() {
   return { link, publication };
 }
 
+async function pendingFirstResponsePublication() {
+  const suffix = randomUUID();
+  const origin = `https://${suffix}.first-response.test`;
+  const connection = await repository.createOrGetMastodonInstanceConnection({
+    instanceOrigin: origin,
+    credentialSource: "configured",
+    registrationKey: `configured-${suffix}`,
+    redirectUri: "https://giveaway.test/api/auth/mastodon/callback",
+    scopeSet: ["read:accounts", "read:notifications"],
+    registrationVersion: "v1",
+  });
+  const account = {
+    mastodonAccountId: `account-${suffix}`,
+    canonicalActorUri: `${origin}/users/organizer`,
+    username: "organizer",
+    acct: "organizer",
+    displayName: "Organizer",
+    url: `${origin}/@organizer`,
+    instanceOrigin: origin,
+  };
+  const ingested = await repository.ingestNotification({
+    botInstanceConnectionId: connection.instanceConnectionId,
+    notification: {
+      notificationId: `notification-${suffix}`,
+      notificationType: "mention",
+      account,
+      status: {
+        mastodonStatusId: `status-${suffix}`,
+        uri: `${origin}/users/organizer/statuses/1`,
+        url: `${origin}/@organizer/1`,
+        visibility: "public",
+        contentWarning: "",
+        content: "<p>@lucky draw</p>",
+        publishedAt: new Date("2026-07-18T03:55:00.000Z"),
+        author: account,
+        mentions: [
+          {
+            mastodonAccountId: "bot-1",
+            username: "lucky",
+            acct: "lucky",
+            url: `${origin}/@lucky`,
+            instanceOrigin: origin,
+          },
+        ],
+      },
+    },
+    receivedVia: "stream",
+  });
+  const { organizerAccountId, targetPostId, inboundNotificationId } =
+    ingested.receipt;
+  if (!organizerAccountId || !targetPostId) {
+    throw new Error("test notification identity was not persisted");
+  }
+  const link = await repository.createCreationLink({
+    targetPostId,
+    organizerAccountId,
+    instanceConnectionId: connection.instanceConnectionId,
+    tokenDigest: `digest-${suffix}`,
+    encryptedToken: "encrypted",
+  });
+  const publication = await repository.createPublication({
+    kind: "creation_link",
+    visibility: "direct",
+    recipientAccountId: organizerAccountId,
+    replyToStatusId: `status-${suffix}`,
+    messageKey: "PublicGiveaway.creationLink",
+    idempotencyKey: `creation-link-${suffix}`,
+  });
+  await repository.markCreationLinkDelivered(
+    link.creationLinkId,
+    publication.publicationId,
+  );
+  await repository.completeInboundNotification({
+    inboundNotificationId,
+    processingState: "accepted",
+  });
+  return { inboundNotificationId, publication };
+}
+
 describe("Bot publication persistence", () => {
   it("locks one logical attempt and rejects fingerprint drift", async () => {
     const { publication } = await pendingCreationPublication();
@@ -197,6 +276,30 @@ describe("Bot publication persistence", () => {
       state: "permanent_failed",
       lastErrorCode: "instance_permission_denied",
       mastodonStatusId: null,
+    });
+  });
+
+  it("records a stable operator outcome when the first response is permanently rejected", async () => {
+    const { inboundNotificationId, publication } =
+      await pendingFirstResponsePublication();
+    await repository.markBotPublicationPermanentFailed({
+      publicationId: publication.publicationId,
+      errorCode: "instance_permission_denied",
+      now: new Date("2026-07-18T04:00:00.000Z"),
+    });
+
+    await expect(
+      repository.findInboundNotification(inboundNotificationId),
+    ).resolves.toMatchObject({
+      processingState: "failed",
+      reasonCode: "bot_publication_permanent_failure",
+      lastFailureCode: "instance_permission_denied",
+    });
+    await expect(
+      repository.findPublication(publication.publicationId),
+    ).resolves.toMatchObject({
+      state: "permanent_failed",
+      eventId: null,
     });
   });
 });

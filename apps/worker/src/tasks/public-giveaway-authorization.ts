@@ -148,17 +148,32 @@ export function createCheckEventAuthorizationHandler(dependencies: {
         canonicalActorUri: organizer.canonicalActorUri,
         mastodonAccountId: representation.representation.mastodonAccountId,
       });
-    } catch {
-      const retryCutoff = new Date(event.deadlineAt.getTime() - 1_000);
-      if (retryCutoff.getTime() <= now.getTime()) {
-        throw new TaskHandlerError("authorization_health_check_failed");
-      }
-      throw new TaskHandlerError("authorization_health_check_failed", {
-        retryable: true,
-        retryAt: new Date(
-          Math.min(now.getTime() + 5 * 60_000, retryCutoff.getTime()),
-        ),
+    } catch (error) {
+      const outcome = classifyInstanceError(error, {
+        operation: "read",
+        now,
       });
+      if (outcome.classification === "permanent") {
+        if (
+          outcome.code === INSTANCE_FAILURE_CODES.authorizationInvalid ||
+          outcome.code === INSTANCE_FAILURE_CODES.permissionDenied
+        ) {
+          health = "invalid";
+        } else {
+          throw new TaskHandlerError(outcome.code);
+        }
+      } else {
+        const retryCutoff = new Date(event.deadlineAt.getTime() - 1_000);
+        if (retryCutoff.getTime() <= now.getTime()) {
+          throw new TaskHandlerError(outcome.code);
+        }
+        throw new TaskHandlerError(outcome.code, {
+          retryable: true,
+          retryAt: new Date(
+            Math.min(now.getTime() + 5 * 60_000, retryCutoff.getTime()),
+          ),
+        });
+      }
     }
     if (
       health === "valid" ||
@@ -331,6 +346,10 @@ export function createPublishAuthorizationRenewalHandler(dependencies: {
 
 import type { Locale } from "@lucky-mastodon/i18n";
 import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
-import type { MastodonPublicationRequest } from "@lucky-mastodon/mastodon";
+import {
+  classifyInstanceError,
+  INSTANCE_FAILURE_CODES,
+  type MastodonPublicationRequest,
+} from "@lucky-mastodon/mastodon";
 import type { BotPublicationService } from "./bot-publication.js";
 import { TaskHandlerError } from "./public-giveaway-creation.js";

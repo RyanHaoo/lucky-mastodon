@@ -199,6 +199,7 @@
         "randomnessNotRequired": "本次抽奖不需要公开随机数",
         "failure": "活动未能完成。内部错误信息和私密数据不会公开。",
         "freezeUnavailable": "发布者实例在恢复期限内持续不可用，候选名单未完成冻结，本次抽奖不会产生获奖者。",
+        "publicationFailed": "抽奖记录仍然有效，但实例永久拒绝了对应的机器人嘟文，因此该嘟文未发布。",
         "canceled": "活动已取消。"
       },
       "stages": {
@@ -210,6 +211,7 @@
         "frozen": "候选者名单已冻结",
         "result": "结果已生成",
         "published": "结果已发布",
+        "publicationFailed": "机器人嘟文发布失败",
         "failed": "活动失败",
         "canceled": "活动已取消"
       },

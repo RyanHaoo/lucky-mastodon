@@ -372,6 +372,45 @@ describe("freeze_favorite_candidates", () => {
     });
     expect(repository.failCandidateFreeze).not.toHaveBeenCalled();
   });
+
+  it.each([
+    INSTANCE_FAILURE_CODES.authorizationInvalid,
+    INSTANCE_FAILURE_CODES.permissionDenied,
+    INSTANCE_FAILURE_CODES.requestInvalid,
+    INSTANCE_FAILURE_CODES.resourceMissing,
+    INSTANCE_FAILURE_CODES.identityMismatch,
+    INSTANCE_FAILURE_CODES.unsafe,
+    INSTANCE_FAILURE_CODES.incompatible,
+    INSTANCE_FAILURE_CODES.responseInvalid,
+  ])("fails immediately on permanent freeze outcome %s", async (code) => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "favorites:cursor-1");
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: () => "event-token",
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn().mockRejectedValue(
+          new InstanceOperationError({
+            classification: "permanent",
+            code,
+          }),
+        ),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: code,
+      now,
+    });
+    expect(repository.deferCandidateFreeze).not.toHaveBeenCalled();
+  });
+
   it("persists a block page before collecting favorite accounts", async () => {
     const repository = createRepository();
     vi.mocked(repository.findEvent).mockResolvedValue({
@@ -591,7 +630,7 @@ describe("freeze_favorite_candidates", () => {
 
     expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
       eventId: "event-1",
-      failureCode: "favorite_collection_failed",
+      failureCode: INSTANCE_FAILURE_CODES.unknown,
       now,
     });
   });
@@ -726,7 +765,7 @@ describe("freeze_favorite_candidates", () => {
 
     expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
       eventId: "event-1",
-      failureCode: "block_exclusion_failed",
+      failureCode: INSTANCE_FAILURE_CODES.unknown,
       now,
     });
   });

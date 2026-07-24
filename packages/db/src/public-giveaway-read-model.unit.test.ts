@@ -191,6 +191,47 @@ describe("public giveaway timeline projection", () => {
     ]);
   });
 
+  it("retains the frozen result and exposes a redacted permanent publication failure", () => {
+    const input = completedProjectionInput();
+    input.event.state = "drawn";
+    input.resultPublication = {
+      kind: "result_notification",
+      state: "permanent_failed",
+      mastodonStatusUrl: null,
+      updatedAt: publishedAt,
+    };
+
+    const timeline = projectPublicGiveawayTimeline(input);
+
+    expect(timeline.entries.map((entry) => entry.kind)).toEqual([
+      "event-start",
+      "frozen",
+      "result",
+      "publication-failed",
+    ]);
+    expect(timeline.entries.at(-1)).toEqual({
+      kind: "publication-failed",
+      occurredAt: publishedAt,
+    });
+    expect(input.event.state).toBe("drawn");
+    expect(input.result?.outcome).toBe("selected_winners");
+    expect(JSON.stringify(timeline)).not.toContain("permission");
+  });
+
+  it("exposes a rejected event announcement without replacing event progress", () => {
+    const input = projectionInput({ state: "active" });
+    input.eventPublication = {
+      kind: "event_notification",
+      state: "permanent_failed",
+      mastodonStatusUrl: null,
+      updatedAt: publishedAt,
+    };
+
+    expect(
+      projectPublicGiveawayTimeline(input).entries.map((entry) => entry.kind),
+    ).toEqual(["event-start", "ongoing", "publication-failed"]);
+  });
+
   it("appends one redacted failure after all completed records", () => {
     const input = completedProjectionInput();
     input.event.state = "failed";
@@ -308,11 +349,22 @@ describe("public giveaway timeline projection", () => {
       ];
 
     for (const publication of variants) {
+      if (!publication) throw new Error("test publication is required");
       const input = completedProjectionInput();
       input.resultPublication = publication;
-      expect(
-        projectPublicGiveawayTimeline(input).entries.map((entry) => entry.kind),
-      ).toEqual(["event-start", "frozen", "result"]);
+      const kinds = projectPublicGiveawayTimeline(input).entries.map(
+        (entry) => entry.kind,
+      );
+      if (publication.state === "permanent_failed") {
+        expect(kinds).toEqual([
+          "event-start",
+          "frozen",
+          "result",
+          "publication-failed",
+        ]);
+      } else {
+        expect(kinds).toEqual(["event-start", "frozen", "result"]);
+      }
     }
   });
 });
@@ -342,6 +394,7 @@ function projectionInput(
     result: null,
     winners: [],
     randomness: null,
+    eventPublication: null,
     resultPublication: null,
   };
 }

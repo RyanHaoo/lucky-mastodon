@@ -4020,22 +4020,82 @@ export class PublicGiveawayRepository {
     now?: Date;
   }): Promise<BotPublicationRecord | null> {
     const now = input.now ?? new Date();
-    const [publication] = await this.database
-      .update(schema.botPublications)
-      .set({
-        state: "permanent_failed",
-        lastErrorCode: input.errorCode,
-        permanentFailedAt: now,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(schema.botPublications.publicationId, input.publicationId),
-          sql`${schema.botPublications.state} <> 'published'`,
-        ),
-      )
-      .returning();
-    return publication ?? this.findPublication(input.publicationId);
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `bot-publication:${input.publicationId}`,
+      ]);
+      const [publication] = await transaction
+        .update(schema.botPublications)
+        .set({
+          state: "permanent_failed",
+          lastErrorCode: input.errorCode,
+          permanentFailedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.botPublications.publicationId, input.publicationId),
+            sql`${schema.botPublications.state} <> 'published'`,
+          ),
+        )
+        .returning();
+      if (!publication) {
+        const [existing] = await transaction
+          .select()
+          .from(schema.botPublications)
+          .where(eq(schema.botPublications.publicationId, input.publicationId))
+          .limit(1);
+        return existing ?? null;
+      }
+
+      if (
+        publication.kind === "creation_link" ||
+        publication.kind === "unsupported_feedback"
+      ) {
+        let inboundNotificationId = publication.inboundNotificationId;
+        if (!inboundNotificationId && publication.kind === "creation_link") {
+          const [receipt] = await transaction
+            .select({
+              inboundNotificationId:
+                schema.inboundNotifications.inboundNotificationId,
+            })
+            .from(schema.creationLinks)
+            .innerJoin(
+              schema.inboundNotifications,
+              eq(
+                schema.creationLinks.targetPostId,
+                schema.inboundNotifications.targetPostId,
+              ),
+            )
+            .where(
+              eq(
+                schema.creationLinks.deliveryPublicationId,
+                publication.publicationId,
+              ),
+            )
+            .limit(1);
+          inboundNotificationId = receipt?.inboundNotificationId ?? null;
+        }
+        if (inboundNotificationId) {
+          await transaction
+            .update(schema.inboundNotifications)
+            .set({
+              processingState: "failed",
+              reasonCode: "bot_publication_permanent_failure",
+              lastFailureCode: input.errorCode,
+              processedAt: now,
+            })
+            .where(
+              eq(
+                schema.inboundNotifications.inboundNotificationId,
+                inboundNotificationId,
+              ),
+            );
+        }
+      }
+
+      return publication;
+    });
   }
 
   async acceptBotPublication(input: {

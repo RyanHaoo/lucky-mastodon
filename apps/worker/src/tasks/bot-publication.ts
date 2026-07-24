@@ -67,6 +67,11 @@ export interface BotPublicationRepository {
     readonly recoveryId: string;
     readonly nextProbeAt: Date | null;
   }>;
+  markInstanceRecoveryRecovered(input: {
+    instanceConnectionId: string;
+    operationFamily: "bot_publication";
+    now?: Date;
+  }): Promise<unknown>;
   enqueueJob(input: {
     taskType: "recover_instance_operation" | "reconcile_bot_publication";
     entityId: string;
@@ -110,11 +115,15 @@ export function createBotPublicationService(
 ): BotPublicationService {
   return {
     async execute(input) {
+      const now = dependencies.clock?.() ?? new Date();
       const existing = await requiredPublication(
         dependencies.repository,
         input.publicationId,
       );
-      if (existing.state === "published") return "published";
+      if (existing.state === "published") {
+        await closePublicationRecovery(dependencies, now);
+        return "published";
+      }
       if (existing.state === "permanent_failed") return "permanent_failed";
       if (existing.state === "ambiguous") {
         await dependencies.repository.enqueueJob({
@@ -125,7 +134,6 @@ export function createBotPublicationService(
       }
       assertPublicationBinding(existing, input.request);
       const contentFingerprint = fingerprint(existing, input.request.status);
-      const now = dependencies.clock?.() ?? new Date();
       const attempting =
         await dependencies.repository.prepareBotPublicationAttempt({
           publicationId: input.publicationId,
@@ -133,7 +141,10 @@ export function createBotPublicationService(
           now,
         });
       if (!attempting) throw new Error("PUBLICATION_NOT_FOUND");
-      if (attempting.state === "published") return "published";
+      if (attempting.state === "published") {
+        await closePublicationRecovery(dependencies, now);
+        return "published";
+      }
       if (attempting.state === "permanent_failed") return "permanent_failed";
 
       try {
@@ -145,6 +156,7 @@ export function createBotPublicationService(
           acceptedAt: result.acceptedAt,
           creationLinkValiditySeconds: dependencies.creationLinkValiditySeconds,
         });
+        await closePublicationRecovery(dependencies, now);
         return "published";
       } catch (error) {
         if (!(error instanceof InstanceOperationError)) throw error;
@@ -261,6 +273,7 @@ export function createBotPublicationService(
           reconciledAt: now,
           creationLinkValiditySeconds: dependencies.creationLinkValiditySeconds,
         });
+        await closePublicationRecovery(dependencies, now);
         return "published";
       }
       await dependencies.repository.markBotPublicationReconciled({
@@ -291,6 +304,17 @@ export function createBotPublicationService(
       return "definitive_absence";
     },
   };
+}
+
+function closePublicationRecovery(
+  dependencies: BotPublicationServiceDependencies,
+  now: Date,
+): Promise<unknown> {
+  return dependencies.repository.markInstanceRecoveryRecovered({
+    instanceConnectionId: dependencies.botInstanceConnectionId,
+    operationFamily: "bot_publication",
+    now,
+  });
 }
 
 function fingerprint(

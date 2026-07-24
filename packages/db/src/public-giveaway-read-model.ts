@@ -84,6 +84,11 @@ export interface PublicGiveawayPublishedTimelineEntry {
   resultTootUrl: string;
 }
 
+export interface PublicGiveawayPublicationFailedTimelineEntry {
+  kind: "publication-failed";
+  occurredAt: Date;
+}
+
 export interface PublicGiveawayFailedTimelineEntry {
   kind: "failed";
   occurredAt: Date;
@@ -104,6 +109,7 @@ export type PublicGiveawayTimelineEntry =
   | PublicGiveawayFrozenTimelineEntry
   | PublicGiveawayResultTimelineEntry
   | PublicGiveawayPublishedTimelineEntry
+  | PublicGiveawayPublicationFailedTimelineEntry
   | PublicGiveawayFailedTimelineEntry
   | PublicGiveawayCanceledTimelineEntry;
 
@@ -256,6 +262,7 @@ export interface PublicGiveawayTimelineProjectionInput {
     round: string | null;
     value: string | null;
   } | null;
+  eventPublication: PublicGiveawayTimelinePublication | null;
   resultPublication: {
     kind:
       | "creation_link"
@@ -275,6 +282,9 @@ export interface PublicGiveawayTimelineProjectionInput {
     updatedAt: Date;
   } | null;
 }
+
+type PublicGiveawayTimelinePublication =
+  PublicGiveawayTimelineProjectionInput["resultPublication"];
 
 export function projectPublicGiveawayTimeline(
   input: PublicGiveawayTimelineProjectionInput,
@@ -297,6 +307,7 @@ export function projectPublicGiveawayTimeline(
 
   if (input.event.state === "active") {
     entries.push({ kind: "ongoing", occurredAt: input.event.createdAt });
+    appendPublicationFailure(input, entries);
     return timeline(input.event, entries);
   }
 
@@ -325,6 +336,7 @@ export function projectPublicGiveawayTimeline(
             : "event_processing_failed",
       });
     }
+    appendPublicationFailure(input, entries);
     return timeline(input.event, entries);
   }
 
@@ -340,6 +352,7 @@ export function projectPublicGiveawayTimeline(
       occurredAt: collectionStartedAt,
       collectionStartedAt,
     });
+    appendPublicationFailure(input, entries);
     return timeline(input.event, entries);
   }
 
@@ -362,6 +375,7 @@ export function projectPublicGiveawayTimeline(
       occurredAt: input.event.updatedAt,
       reason: "event_processing_failed",
     });
+    appendPublicationFailure(input, entries);
     return timeline(input.event, entries);
   }
 
@@ -380,6 +394,7 @@ export function projectPublicGiveawayTimeline(
     });
   }
 
+  appendPublicationFailure(input, entries);
   return timeline(input.event, entries);
 }
 
@@ -411,13 +426,18 @@ export async function loadPublicGiveawayTimeline(
   const randomness = result
     ? await loadRandomness(database, event.eventId)
     : null;
-  const resultPublication = event.resultPublicationId
-    ? await loadResultPublication(
-        database,
-        event.eventId,
-        event.resultPublicationId,
-      )
-    : null;
+  const [eventPublication, resultPublication] = await Promise.all([
+    event.latestEventPublicationId
+      ? loadEventPublication(
+          database,
+          event.eventId,
+          event.latestEventPublicationId,
+        )
+      : null,
+    event.resultPublicationId
+      ? loadEventPublication(database, event.eventId, event.resultPublicationId)
+      : null,
+  ]);
 
   return projectPublicGiveawayTimeline({
     event: {
@@ -445,6 +465,7 @@ export async function loadPublicGiveawayTimeline(
     result,
     winners,
     randomness,
+    eventPublication,
     resultPublication,
   });
 }
@@ -558,6 +579,26 @@ function projectPublishedEntry(
   };
 }
 
+function appendPublicationFailure(
+  input: PublicGiveawayTimelineProjectionInput,
+  entries: PublicGiveawayTimelineEntry[],
+): void {
+  const permanentlyFailed = [input.eventPublication, input.resultPublication]
+    .filter(
+      (
+        publication,
+      ): publication is NonNullable<PublicGiveawayTimelinePublication> =>
+        publication?.state === "permanent_failed",
+    )
+    .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
+    .at(0);
+  if (!permanentlyFailed) return;
+  entries.push({
+    kind: "publication-failed",
+    occurredAt: permanentlyFailed.updatedAt,
+  });
+}
+
 async function loadEvent(database: PublicGiveawayDatabase, publicId: string) {
   const [event] = await database
     .select({
@@ -573,6 +614,7 @@ async function loadEvent(database: PublicGiveawayDatabase, publicId: string) {
       freezeBlockedAt: schema.publicGiveaways.freezeBlockedAt,
       freezeRecoveryExpiresAt: schema.publicGiveaways.freezeRecoveryExpiresAt,
       freezeCompletedAt: schema.publicGiveaways.freezeCompletedAt,
+      latestEventPublicationId: schema.publicGiveaways.latestEventPublicationId,
       resultPublicationId: schema.publicGiveaways.resultPublicationId,
       createdAt: schema.publicGiveaways.createdAt,
       updatedAt: schema.publicGiveaways.updatedAt,
@@ -670,7 +712,7 @@ async function loadRandomness(
   return randomness ?? null;
 }
 
-async function loadResultPublication(
+async function loadEventPublication(
   database: PublicGiveawayDatabase,
   eventId: string,
   publicationId: string,

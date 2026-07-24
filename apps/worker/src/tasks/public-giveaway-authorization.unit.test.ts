@@ -1,3 +1,7 @@
+import {
+  INSTANCE_FAILURE_CODES,
+  InstanceOperationError,
+} from "@lucky-mastodon/mastodon";
 import { describe, expect, it, vi } from "vitest";
 import {
   createCheckEventAuthorizationHandler,
@@ -205,12 +209,17 @@ describe("check_event_authorization", () => {
       repository,
       decryptCredential: () => "token",
       createRenewalSecret: vi.fn(),
-      checkAuthorization: vi.fn().mockRejectedValue(new Error("timeout")),
+      checkAuthorization: vi.fn().mockRejectedValue(
+        new InstanceOperationError({
+          classification: "recoverable_definite",
+          code: INSTANCE_FAILURE_CODES.timeout,
+        }),
+      ),
       clock: () => now,
     });
 
     await expect(handler({ eventId: "event-1" })).rejects.toMatchObject({
-      code: "authorization_health_check_failed",
+      code: INSTANCE_FAILURE_CODES.timeout,
       retryable: true,
       retryAt: new Date("2030-01-01T00:05:00.000Z"),
     });
@@ -224,9 +233,70 @@ describe("check_event_authorization", () => {
     const terminal = handler({ eventId: "event-1" });
     await expect(terminal).rejects.toBeInstanceOf(TaskHandlerError);
     await expect(terminal).rejects.toMatchObject({
-      code: "authorization_health_check_failed",
+      code: INSTANCE_FAILURE_CODES.timeout,
       retryable: false,
     });
+  });
+
+  it.each([
+    INSTANCE_FAILURE_CODES.authorizationInvalid,
+    INSTANCE_FAILURE_CODES.permissionDenied,
+  ])(
+    "turns permanent authorization outcome %s into one renewal without retry",
+    async (code) => {
+      const repository = healthRepository();
+      const handler = createCheckEventAuthorizationHandler({
+        repository,
+        decryptCredential: () => "token",
+        createRenewalSecret: () => ({
+          tokenDigest: "digest",
+          encryptedToken: "encrypted-renewal",
+          expiresAt: new Date("2030-01-03T00:00:00.000Z"),
+        }),
+        checkAuthorization: vi.fn().mockRejectedValue(
+          new InstanceOperationError({
+            classification: "permanent",
+            code,
+          }),
+        ),
+        clock: () => new Date("2030-01-01T00:00:00.000Z"),
+      });
+
+      await expect(handler({ eventId: "event-1" })).resolves.toBeUndefined();
+      expect(
+        repository.createOrGetAuthorizationRenewalLink,
+      ).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    INSTANCE_FAILURE_CODES.requestInvalid,
+    INSTANCE_FAILURE_CODES.resourceMissing,
+    INSTANCE_FAILURE_CODES.identityMismatch,
+    INSTANCE_FAILURE_CODES.unsafe,
+    INSTANCE_FAILURE_CODES.incompatible,
+    INSTANCE_FAILURE_CODES.responseInvalid,
+  ])("stops permanent authorization outcome %s without retry", async (code) => {
+    const repository = healthRepository();
+    const handler = createCheckEventAuthorizationHandler({
+      repository,
+      decryptCredential: () => "token",
+      createRenewalSecret: vi.fn(),
+      checkAuthorization: vi.fn().mockRejectedValue(
+        new InstanceOperationError({
+          classification: "permanent",
+          code,
+        }),
+      ),
+    });
+
+    await expect(handler({ eventId: "event-1" })).rejects.toMatchObject({
+      code,
+      retryable: false,
+    });
+    expect(
+      repository.createOrGetAuthorizationRenewalLink,
+    ).not.toHaveBeenCalled();
   });
 });
 

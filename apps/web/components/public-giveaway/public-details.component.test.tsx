@@ -48,6 +48,7 @@ const messages: PublicDetailsMessages = {
     randomnessNotRequired: "本次抽奖不需要公开随机数",
     failure: "活动未能完成。公开信息已隐藏。",
     freezeUnavailable: "实例持续不可用，本次抽奖不会产生获奖者。",
+    publicationFailed: "抽奖记录有效，但机器人嘟文未发布。",
     canceled: "活动已取消。",
   },
   stages: {
@@ -59,6 +60,7 @@ const messages: PublicDetailsMessages = {
     frozen: "候选者名单已冻结",
     result: "结果已生成",
     published: "结果已发布",
+    publicationFailed: "机器人嘟文发布失败",
     failed: "活动失败",
     canceled: "活动已取消",
   },
@@ -116,6 +118,40 @@ const completedTimeline = {
 } satisfies PublicGiveawayTimeline;
 
 describe("PublicGiveawayDetails", () => {
+  it("keeps the completed draw visible beside an accessible publication failure", async () => {
+    const user = userEvent.setup();
+    const timeline: PublicGiveawayTimeline = {
+      ...completedTimeline,
+      entries: [
+        ...completedTimeline.entries.filter(
+          (entry) => entry.kind !== "published",
+        ),
+        {
+          kind: "publication-failed",
+          occurredAt: new Date("2026-07-18T13:03:00Z"),
+        },
+      ],
+    };
+
+    render(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={timeline}
+      />,
+    );
+
+    expect(screen.getByText(messages.stages.frozen)).toBeInTheDocument();
+    expect(screen.getByText(messages.stages.result)).toBeInTheDocument();
+    await user.click(screen.getByText(messages.stages.publicationFailed));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      messages.values.publicationFailed,
+    );
+    expect(
+      screen.queryByText(messages.stages.published),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders a compact, stage-owned, default-collapsed public timeline", async () => {
     const user = userEvent.setup();
     const { container } = render(

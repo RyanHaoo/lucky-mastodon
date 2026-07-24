@@ -554,10 +554,7 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       }
       await dependencies.repository.failCandidateFreeze({
         eventId,
-        failureCode:
-          cursor.phase === "blocks"
-            ? "block_exclusion_failed"
-            : "favorite_collection_failed",
+        failureCode: outcome.code,
         now,
       });
     }

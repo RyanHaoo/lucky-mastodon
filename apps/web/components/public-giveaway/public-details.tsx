@@ -54,6 +54,7 @@ export interface PublicDetailsMessages {
     randomnessNotRequired: string;
     failure: string;
     freezeUnavailable: string;
+    publicationFailed: string;
     canceled: string;
   };
   stages: Record<
@@ -65,6 +66,7 @@ export interface PublicDetailsMessages {
     | "frozen"
     | "result"
     | "published"
+    | "publicationFailed"
     | "failed"
     | "canceled",
     string
@@ -90,6 +92,7 @@ const stageMessageKeys = {
   frozen: "frozen",
   result: "result",
   published: "published",
+  "publication-failed": "publicationFailed",
   failed: "failed",
   canceled: "canceled",
 } as const;
@@ -194,6 +197,7 @@ function StageIcon({ kind }: { kind: PublicGiveawayTimelineEntry["kind"] }) {
   const className = "size-4 shrink-0 sm:size-5";
   switch (kind) {
     case "failed":
+    case "publication-failed":
       return <CircleAlert aria-hidden="true" className={className} />;
     case "canceled":
       return <Ban aria-hidden="true" className={className} />;
@@ -209,7 +213,9 @@ function StageIcon({ kind }: { kind: PublicGiveawayTimelineEntry["kind"] }) {
 function stageMarkerClassName(
   kind: PublicGiveawayTimelineEntry["kind"],
 ): string {
-  if (kind === "failed") return "border-destructive text-destructive";
+  if (kind === "failed" || kind === "publication-failed") {
+    return "border-destructive text-destructive";
+  }
   if (kind === "canceled") {
     return "border-muted-foreground/60 text-muted-foreground";
   }
@@ -437,6 +443,12 @@ function StageContent({
         <ExternalTextLink href={entry.resultTootUrl}>
           {messages.fields.resultPost}
         </ExternalTextLink>
+      );
+    case "publication-failed":
+      return (
+        <p className="text-destructive" role="alert">
+          {messages.values.publicationFailed}
+        </p>
       );
     case "failed":
       return (

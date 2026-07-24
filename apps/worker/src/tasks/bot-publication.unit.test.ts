@@ -45,6 +45,7 @@ function repository(): BotPublicationRepository {
       recoveryId: "10000000-0000-4000-8000-000000000002",
       nextProbeAt: new Date("2026-07-18T04:00:30.000Z"),
     }),
+    markInstanceRecoveryRecovered: vi.fn(),
     enqueueJob: vi.fn(),
   };
 }
@@ -93,6 +94,11 @@ describe("Bot publication service", () => {
       mastodonStatusUrl: "https://mastodon.test/@bot/1",
       acceptedAt: now,
       creationLinkValiditySeconds: 172_800,
+    });
+    expect(repo.markInstanceRecoveryRecovered).toHaveBeenCalledWith({
+      instanceConnectionId: "connection-bot",
+      operationFamily: "bot_publication",
+      now,
     });
   });
 
@@ -156,12 +162,21 @@ describe("Bot publication service", () => {
     });
   });
 
-  it("stops immediately on permanent rejection", async () => {
+  it.each([
+    INSTANCE_FAILURE_CODES.authorizationInvalid,
+    INSTANCE_FAILURE_CODES.permissionDenied,
+    INSTANCE_FAILURE_CODES.requestInvalid,
+    INSTANCE_FAILURE_CODES.resourceMissing,
+    INSTANCE_FAILURE_CODES.identityMismatch,
+    INSTANCE_FAILURE_CODES.unsafe,
+    INSTANCE_FAILURE_CODES.incompatible,
+    INSTANCE_FAILURE_CODES.responseInvalid,
+  ])("stops immediately on permanent rejection %s", async (code) => {
     const repo = repository();
     const publish = vi.fn().mockRejectedValue(
       new InstanceOperationError({
         classification: "permanent",
-        code: INSTANCE_FAILURE_CODES.permissionDenied,
+        code,
       }),
     );
 
@@ -174,10 +189,11 @@ describe("Bot publication service", () => {
 
     expect(repo.markBotPublicationPermanentFailed).toHaveBeenCalledWith({
       publicationId: publication.publicationId,
-      errorCode: INSTANCE_FAILURE_CODES.permissionDenied,
+      errorCode: code,
       now,
     });
     expect(repo.enqueueJob).not.toHaveBeenCalled();
+    expect(repo.markInstanceRecoveryRecovered).not.toHaveBeenCalled();
   });
 
   it("accepts exactly one reconciliation match using its original created_at", async () => {
