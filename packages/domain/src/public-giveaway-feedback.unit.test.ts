@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyMastodonInstanceFeedback,
   classifyMastodonInstanceFeedbackMessage,
+  decideBotPublicationFailure,
   getPublicGiveawayUnsupportedFeedback,
   isPublicGiveawayUnsupportedClassification,
   MASTODON_INSTANCE_RESULT_CODES,
@@ -11,6 +12,14 @@ import {
 } from "./index.js";
 
 describe("public giveaway unsupported feedback", () => {
+  it("maps publication transport outcomes to defer, reconciliation, or permanent rejection", () => {
+    expect(decideBotPublicationFailure("recoverable_definite")).toBe("defer");
+    expect(decideBotPublicationFailure("recoverable_ambiguous")).toBe(
+      "reconcile",
+    );
+    expect(decideBotPublicationFailure("permanent")).toBe("reject");
+  });
+
   it.each([
     ["instance_origin_blocked", "instanceBlocked", "contact_operator", false],
     [

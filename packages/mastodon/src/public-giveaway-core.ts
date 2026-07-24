@@ -231,6 +231,7 @@ export interface NormalizedMastodonAccountPage {
 
 export interface MastodonPublishedStatusDto {
   readonly id: string;
+  readonly created_at: string;
   readonly uri?: string | null;
   readonly url?: string | null;
   readonly visibility: string;
@@ -242,6 +243,7 @@ export interface MastodonPublicationResult {
   readonly url: string | null;
   readonly visibility: MastodonPublicationVisibility;
   readonly idempotencyKey: string;
+  readonly acceptedAt: Date;
 }
 
 /**
@@ -822,6 +824,10 @@ export function normalizeMastodonPublicationResult(
       "Published status visibility does not match the request",
     );
   }
+  const acceptedAt = new Date(status.created_at);
+  if (Number.isNaN(acceptedAt.getTime())) {
+    throw new TypeError("Published status timestamp is invalid");
+  }
 
   return Object.freeze({
     statusId: requireNonEmpty(status.id, "Published status id"),
@@ -832,6 +838,7 @@ export function normalizeMastodonPublicationResult(
       request.idempotencyKey,
       "Publication idempotency key",
     ),
+    acceptedAt,
   });
 }
 

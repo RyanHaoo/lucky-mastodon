@@ -140,7 +140,6 @@ describe("process_mention_notification", () => {
       instanceConnectionId: "connection-source",
       tokenDigest: "digest",
       encryptedToken: "encrypted-token",
-      expiresAt: new Date("2026-07-20T04:00:00.000Z"),
     });
     expect(repository.enqueueJob).toHaveBeenCalledWith({
       taskType: "publish_creation_link",

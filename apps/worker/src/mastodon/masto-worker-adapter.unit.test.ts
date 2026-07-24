@@ -64,13 +64,17 @@ function createRestFixtures() {
   const notificationSelect = vi.fn(() => ({ fetch: notificationFetch }));
   const notificationList = vi.fn().mockResolvedValue([createNotification()]);
   const publish = vi.fn();
+  const accountStatusesList = vi.fn().mockResolvedValue([]);
+  const accountSelect = vi.fn(() => ({
+    statuses: { list: accountStatusesList },
+  }));
   const instanceFetch = vi.fn();
   const statusFetch = vi.fn().mockResolvedValue(createStatus());
   const statusSelect = vi.fn(() => ({ fetch: statusFetch }));
 
   const botRest = {
     v1: {
-      accounts: { verifyCredentials },
+      accounts: { verifyCredentials, $select: accountSelect },
       notifications: {
         $select: notificationSelect,
         list: notificationList,
@@ -90,6 +94,8 @@ function createRestFixtures() {
 
   return {
     botRest,
+    accountSelect,
+    accountStatusesList,
     instanceFetch,
     notificationFetch,
     notificationList,
@@ -341,6 +347,7 @@ describe("Masto Worker adapter", () => {
     const adapter = createAdapter();
     rest.publish.mockResolvedValue({
       id: "published-1",
+      createdAt: "2026-07-18T08:00:00.000Z",
       uri: "https://social.example/users/lucky/statuses/published-1",
       url: "https://social.example/@lucky/published-1",
       visibility: "unlisted",
@@ -359,6 +366,7 @@ describe("Masto Worker adapter", () => {
       uri: "https://social.example/users/lucky/statuses/published-1",
       url: "https://social.example/@lucky/published-1",
       visibility: "unlisted",
+      acceptedAt: new Date("2026-07-18T08:00:00.000Z"),
       idempotencyKey: "result:event-1",
     });
     expect(rest.publish).toHaveBeenCalledWith(
@@ -372,6 +380,45 @@ describe("Masto Worker adapter", () => {
           headers: { "Idempotency-Key": "result:event-1" },
         },
       },
+    );
+  });
+
+  it("pages Bot statuses and normalizes reconciliation fields without link href noise", async () => {
+    const rest = createRestFixtures();
+    rest.accountStatusesList.mockResolvedValue([
+      createStatus({
+        id: "bot-status-1",
+        content:
+          '<p>@organizer Result <a href="https://tracking.invalid">details</a></p>',
+        inReplyToId: "reply-1",
+      }),
+    ]);
+    const controller = new AbortController();
+
+    await expect(
+      createAdapter().listBotPublicationStatusesPage(
+        "bot-1",
+        "opaque-cursor",
+        controller.signal,
+      ),
+    ).resolves.toEqual({
+      statuses: [
+        {
+          statusId: "bot-status-1",
+          uri: "https://social.example/users/organizer/statuses/status-1",
+          url: "https://social.example/@organizer/status-1",
+          visibility: "public",
+          replyToStatusId: "reply-1",
+          normalizedContent: "@organizer Result details",
+          acceptedAt: new Date("2026-07-18T08:00:00.000Z"),
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(rest.accountSelect).toHaveBeenCalledWith("bot-1");
+    expect(rest.accountStatusesList).toHaveBeenCalledWith(
+      { limit: 40, maxId: "opaque-cursor" },
+      { requestInit: { signal: controller.signal } },
     );
   });
 

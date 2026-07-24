@@ -16,10 +16,12 @@
     "@lucky-mastodon/mastodon": "*",
     "drand-client": "^1.4.2",
     "express": "^5.2.1",
+    "html-to-text": "^9.0.5",
     "masto": "^7.12.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/html-to-text": "^9.0.4",
     "@types/node": "^20",
     "tsup": "^8.5.1",
     "tsx": "^4.20.6"

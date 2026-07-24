@@ -197,10 +197,10 @@ async function createEvent(suffix = randomUUID()) {
 }
 
 describe("public giveaway product migration", () => {
-  it("uses the baseline, queue cutover, and notification recovery migrations", async () => {
+  it("uses all migrations through Bot publication recovery", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(3);
+    ).resolves.toBe(4);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -1687,9 +1687,9 @@ describe("publication persistence", () => {
         now: failedAt,
       }),
     ).resolves.toMatchObject({
-      state: "failed",
+      state: "permanent_failed",
       lastErrorCode: "mastodon_unavailable",
-      attemptCount: 1,
+      attemptCount: 0,
       updatedAt: failedAt,
     });
     await expect(repository.findPublication(randomUUID())).resolves.toBeNull();

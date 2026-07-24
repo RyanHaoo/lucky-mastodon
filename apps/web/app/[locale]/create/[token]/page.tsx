@@ -49,7 +49,11 @@ export default async function CreatePage({
     ? messages.failures[oauthFailureKey]
     : undefined;
 
-  if (flow.status === "invalid_link") {
+  if (
+    flow.status === "invalid_link" ||
+    flow.status === "pending_delivery" ||
+    flow.status === "expired_link"
+  ) {
     return (
       <CreateShell>
         <CreateFailureFeedback

@@ -30,7 +30,9 @@ interface CreationLinkView {
   targetPostId: string;
   organizerAccountId: string;
   instanceConnectionId: string;
-  expiresAt: Date;
+  deliveredAt?: Date | null;
+  validitySecondsApplied?: number | null;
+  expiresAt: Date | null;
   usedAt: Date | null;
   aiAssistanceAttemptCount: number;
 }
@@ -339,6 +341,8 @@ export function createMemoryPendingGrantStore(): PendingGrantStore {
 
 export type CreationFlowState =
   | { status: "invalid_link" }
+  | { status: "pending_delivery" }
+  | { status: "expired_link" }
   | {
       status: "authorization_required";
       targetPost: TargetPostView;
@@ -361,11 +365,17 @@ export async function loadCreationFlow(input: {
 }): Promise<CreationFlowState> {
   const link = await findCreationLinkIncludingUsed(
     input.token,
-    input.now,
     input.repository,
   );
   if (!link) {
     return { status: "invalid_link" };
+  }
+  const availability = getCreationLinkAvailability(link, input.now);
+  if (availability === "pending_delivery") {
+    return { status: "pending_delivery" };
+  }
+  if (availability === "expired") {
+    return { status: "expired_link" };
   }
 
   const [targetPost, organizer] = await Promise.all([
@@ -1158,6 +1168,7 @@ async function completeRenewalOAuth(
     return { ok: false, code: "renewal_already_used", redirectPath };
   }
   if (
+    !context.link.expiresAt ||
     context.link.expiresAt.getTime() <= input.now.getTime() ||
     context.event.deadlineAt.getTime() <= input.now.getTime()
   ) {
@@ -1293,7 +1304,6 @@ export async function confirmPublicGiveawayWithDependencies(
   }
   const link = await findCreationLinkIncludingUsed(
     input.token,
-    input.now,
     dependencies.repository,
   );
   if (!link) {
@@ -1545,7 +1555,6 @@ async function findCreationLink(
 
 async function findCreationLinkIncludingUsed(
   token: string,
-  now: Date,
   repository: CreationFlowRepository,
 ): Promise<CreationLinkView | null> {
   if (!token) return null;
@@ -1554,11 +1563,31 @@ async function findCreationLinkIncludingUsed(
       digestCreationToken(token),
     );
     if (!link) return null;
-    if (!link.usedAt && link.expiresAt.getTime() <= now.getTime()) return null;
     return link;
   } catch {
     return null;
   }
+}
+
+export function getCreationLinkAvailability(
+  link: Pick<
+    CreationLinkView,
+    "deliveredAt" | "expiresAt" | "usedAt" | "validitySecondsApplied"
+  >,
+  now: Date,
+): "pending_delivery" | "valid" | "expired" | "used" {
+  if (link.usedAt) return "used";
+  if (
+    link.deliveredAt === undefined &&
+    link.validitySecondsApplied === undefined &&
+    link.expiresAt
+  ) {
+    return now >= link.expiresAt ? "expired" : "valid";
+  }
+  if (!link.deliveredAt || !link.expiresAt || !link.validitySecondsApplied) {
+    return "pending_delivery";
+  }
+  return now >= link.expiresAt ? "expired" : "valid";
 }
 
 function createRedirectPath(locale: Locale, creationToken: string): string {

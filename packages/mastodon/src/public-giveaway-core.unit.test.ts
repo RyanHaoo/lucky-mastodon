@@ -628,6 +628,7 @@ describe("Mastodon publication result normalization", () => {
         normalizeMastodonPublicationResult(
           {
             id: "result-status-1",
+            created_at: "2026-07-18T04:00:00.000Z",
             uri: "https://social.example/users/lucky/statuses/result-status-1",
             url: "https://social.example/@lucky/result-status-1",
             visibility: targetVisibility,
@@ -640,6 +641,7 @@ describe("Mastodon publication result normalization", () => {
         url: "https://social.example/@lucky/result-status-1",
         visibility: targetVisibility,
         idempotencyKey: request.idempotencyKey,
+        acceptedAt: new Date("2026-07-18T04:00:00.000Z"),
       });
     },
   );
@@ -654,7 +656,11 @@ describe("Mastodon publication result normalization", () => {
 
     expect(() =>
       normalizeMastodonPublicationResult(
-        { id: "result-status-1", visibility: "public" },
+        {
+          id: "result-status-1",
+          created_at: "2026-07-18T04:00:00.000Z",
+          visibility: "public",
+        },
         request,
       ),
     ).toThrowError("Published status visibility does not match the request");

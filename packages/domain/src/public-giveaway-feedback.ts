@@ -67,6 +67,19 @@ export interface MastodonInstanceFeedback {
   readonly retryable: boolean;
 }
 
+export type BotPublicationFailureDecision = "defer" | "reconcile" | "reject";
+
+export function decideBotPublicationFailure(
+  classification:
+    | "recoverable_definite"
+    | "recoverable_ambiguous"
+    | "permanent",
+): BotPublicationFailureDecision {
+  if (classification === "recoverable_ambiguous") return "reconcile";
+  if (classification === "recoverable_definite") return "defer";
+  return "reject";
+}
+
 const instanceFeedbackByCode: Readonly<
   Record<
     MastodonInstanceResultCode,

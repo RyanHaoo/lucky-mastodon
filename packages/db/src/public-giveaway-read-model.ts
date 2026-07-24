@@ -249,7 +249,13 @@ export interface PublicGiveawayTimelineProjectionInput {
       | "unsupported_feedback"
       | "failure_feedback"
       | "authorization_renewal";
-    state: "pending" | "published" | "retry_pending" | "failed";
+    state:
+      | "pending"
+      | "attempting"
+      | "ambiguous"
+      | "deferred"
+      | "published"
+      | "permanent_failed";
     mastodonStatusUrl: string | null;
     updatedAt: Date;
   } | null;

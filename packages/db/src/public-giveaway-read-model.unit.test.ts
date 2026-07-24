@@ -237,7 +237,7 @@ describe("public giveaway timeline projection", () => {
         },
         {
           kind: "result_notification",
-          state: "failed",
+          state: "permanent_failed",
           mastodonStatusUrl: "https://social.example/@bot/200",
           updatedAt: publishedAt,
         },

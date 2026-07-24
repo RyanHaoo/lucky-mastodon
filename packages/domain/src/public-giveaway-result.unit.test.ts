@@ -1,14 +1,65 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  createBotPublicationFingerprintMaterial,
   createMastodonAccountDrawMaterial,
   createPublicGiveawayCandidateSnapshot,
   determinePublicGiveawayResult,
   MAX_PUBLIC_GIVEAWAY_CANDIDATES,
   PUBLIC_GIVEAWAY_RESULT_CODES,
+  transitionBotPublicationState,
 } from "./index.js";
 
 const hash = (material: string) => `digest:${material}`;
+
+describe("Bot publication state", () => {
+  it("keeps fingerprint material stable and content-sensitive", () => {
+    const input = {
+      kind: "result_notification",
+      replyToStatusId: "status-1",
+      visibility: "public",
+      normalizedContent: "  Result\r\nWinner  ",
+      linkIdentity: "event-1",
+    };
+    expect(createBotPublicationFingerprintMaterial(input)).toBe(
+      createBotPublicationFingerprintMaterial({
+        ...input,
+        normalizedContent: "Result\nWinner",
+      }),
+    );
+    expect(
+      createBotPublicationFingerprintMaterial({
+        ...input,
+        replyToStatusId: "status-2",
+      }),
+    ).not.toBe(createBotPublicationFingerprintMaterial(input));
+  });
+
+  it("makes accepted and permanently rejected publications terminal", () => {
+    expect(transitionBotPublicationState("pending", "attempting")).toEqual({
+      ok: true,
+      state: "attempting",
+    });
+    expect(transitionBotPublicationState("attempting", "ambiguous")).toEqual({
+      ok: true,
+      state: "ambiguous",
+    });
+    expect(transitionBotPublicationState("ambiguous", "published")).toEqual({
+      ok: true,
+      state: "published",
+    });
+    expect(transitionBotPublicationState("published", "attempting")).toEqual({
+      ok: false,
+      code: "invalid_publication_state_transition",
+    });
+    expect(
+      transitionBotPublicationState("permanent_failed", "attempting"),
+    ).toEqual({
+      ok: false,
+      code: "invalid_publication_state_transition",
+    });
+  });
+});
 
 describe("public giveaway candidate freezing", () => {
   it("uses canonical actor identity when available and a stable instance fallback otherwise", () => {

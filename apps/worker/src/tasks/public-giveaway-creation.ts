@@ -28,6 +28,7 @@ import {
   type NormalizedMastodonMentionNotification,
   type SupportedPublicGiveawayVisibility,
 } from "@lucky-mastodon/mastodon";
+import type { BotPublicationService } from "./bot-publication.js";
 
 export type SupportedTargetVisibility = SupportedPublicGiveawayVisibility;
 export type MastodonStatusVisibility =
@@ -40,6 +41,7 @@ export type WorkerMastodonNotification = NormalizedMastodonMentionNotification;
 export interface MastodonPublicationResult {
   readonly statusId: string;
   readonly url: string | null;
+  readonly acceptedAt: Date;
 }
 
 interface AccountReference {
@@ -103,7 +105,7 @@ export interface PublicGiveawayCreationRepository {
     instanceConnectionId: string;
     tokenDigest: string;
     encryptedToken: string;
-    expiresAt: Date;
+    expiresAt?: Date | null;
   }): Promise<CreationLinkReference>;
   findCreationLink(
     creationLinkId: string,
@@ -386,7 +388,6 @@ export function createProcessMentionNotificationHandler(
       instanceConnectionId: sourceConnection.instanceConnectionId,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
-      expiresAt: secret.expiresAt,
     });
     await dependencies.repository.enqueueJob({
       taskType: "publish_creation_link",
@@ -475,7 +476,8 @@ function classifyUnsupportedMentionFeedback(
 interface PublicationDependencies {
   readonly repository: PublicGiveawayCreationRepository;
   readonly botObservationConnectionId: string;
-  readonly publish: (
+  readonly botPublication?: Pick<BotPublicationService, "execute">;
+  readonly publish?: (
     request: MastodonPublicationRequest,
   ) => Promise<MastodonPublicationResult>;
   readonly publicWebOrigin: string;
@@ -532,41 +534,43 @@ export function createPublishCreationLinkHandler(
       );
       return;
     }
-
-    try {
-      const token = dependencies.decryptCreationToken(
-        creationLink.encryptedToken,
-      );
-      const creationUrl = createPublicUrl(dependencies.publicWebOrigin, [
+    if (publication.state === "permanent_failed") return;
+    await dependencies.repository.markCreationLinkDelivered(
+      creationLinkId,
+      publication.publicationId,
+    );
+    const token = dependencies.decryptCreationToken(
+      creationLink.encryptedToken,
+    );
+    const creationUrl = createPublicUrl(dependencies.publicWebOrigin, [
+      dependencies.locale,
+      "create",
+      token,
+    ]);
+    const request = buildCreationLinkPublicationRequest({
+      targetStatusId,
+      organizerAcct: organizer.acct,
+      message: formatPublicGiveawayWorkerMessage(
         dependencies.locale,
-        "create",
-        token,
-      ]);
-      const request = buildCreationLinkPublicationRequest({
-        targetStatusId,
-        organizerAcct: organizer.acct,
-        message: formatPublicGiveawayWorkerMessage(
-          dependencies.locale,
-          "creationLink",
-          { creationUrl },
-        ),
-      });
-      const result = await dependencies.publish(request);
-      await dependencies.repository.markPublicationPublished({
-        publicationId: publication.publicationId,
-        mastodonStatusId: result.statusId,
-        mastodonStatusUrl: result.url,
-      });
+        "creationLink",
+        { creationUrl },
+      ),
+    });
+    const outcome = dependencies.botPublication
+      ? await dependencies.botPublication.execute({
+          publicationId: publication.publicationId,
+          request,
+        })
+      : await executeLegacyPublication(
+          dependencies,
+          publication.publicationId,
+          request,
+        );
+    if (outcome === "published") {
       await dependencies.repository.markCreationLinkDelivered(
         creationLinkId,
         publication.publicationId,
       );
-    } catch (error) {
-      await dependencies.repository.markPublicationFailed({
-        publicationId: publication.publicationId,
-        errorCode: "mastodon_publication_failed",
-      });
-      throw error;
     }
   };
 }
@@ -620,52 +624,64 @@ export function createPublishEventNotificationHandler(
       return;
     }
 
-    try {
-      const detailsUrl = createPublicUrl(dependencies.publicWebOrigin, [
+    if (publication.state === "permanent_failed") return;
+    const detailsUrl = createPublicUrl(dependencies.publicWebOrigin, [
+      dependencies.locale,
+      "giveaways",
+      event.publicId,
+    ]);
+    const title =
+      event.title ??
+      getWorkerMessages(dependencies.locale).PublicGiveaway.defaultTitle;
+    const deadline = new Intl.DateTimeFormat(dependencies.locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: event.displayTimezone,
+    }).format(event.deadlineAt);
+    const request = buildEventPublicationRequest({
+      eventId,
+      targetStatusId,
+      targetVisibility: targetPost.visibility,
+      message: formatPublicGiveawayWorkerMessage(
         dependencies.locale,
-        "giveaways",
-        event.publicId,
-      ]);
-      const title =
-        event.title ??
-        getWorkerMessages(dependencies.locale).PublicGiveaway.defaultTitle;
-      const deadline = new Intl.DateTimeFormat(dependencies.locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: event.displayTimezone,
-      }).format(event.deadlineAt);
-      const request = buildEventPublicationRequest({
-        eventId,
-        targetStatusId,
-        targetVisibility: targetPost.visibility,
-        message: formatPublicGiveawayWorkerMessage(
-          dependencies.locale,
-          "eventNotification",
-          { title, deadline, detailsUrl },
-        ),
-      });
-      const result = await dependencies.publish(request);
-      await dependencies.repository.markPublicationPublished({
-        publicationId: publication.publicationId,
-        mastodonStatusId: result.statusId,
-        mastodonStatusUrl: result.url,
-      });
+        "eventNotification",
+        { title, deadline, detailsUrl },
+      ),
+    });
+    const outcome = dependencies.botPublication
+      ? await dependencies.botPublication.execute({
+          publicationId: publication.publicationId,
+          request,
+        })
+      : await executeLegacyPublication(
+          dependencies,
+          publication.publicationId,
+          request,
+        );
+    if (outcome === "published") {
       await dependencies.repository.markEventPublication(
         eventId,
         publication.publicationId,
       );
-    } catch (error) {
-      await dependencies.repository.markPublicationFailed({
-        publicationId: publication.publicationId,
-        errorCode: "mastodon_publication_failed",
-      });
-      await dependencies.repository.failEvent(
-        eventId,
-        "event_notification_publication_failed",
-      );
-      throw error;
     }
   };
+}
+
+async function executeLegacyPublication(
+  dependencies: PublicationDependencies,
+  publicationId: string,
+  request: MastodonPublicationRequest,
+): Promise<"published"> {
+  if (!dependencies.publish) {
+    throw new Error("BOT_PUBLICATION_SERVICE_REQUIRED");
+  }
+  const result = await dependencies.publish(request);
+  await dependencies.repository.markPublicationPublished({
+    publicationId,
+    mastodonStatusId: result.statusId,
+    mastodonStatusUrl: result.url,
+  });
+  return "published";
 }
 
 function createPublicUrl(origin: string, segments: readonly string[]): string {

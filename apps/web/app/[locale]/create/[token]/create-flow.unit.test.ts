@@ -7,6 +7,7 @@ import {
   confirmPublicGiveawayWithDependencies,
   createMemoryOAuthAttemptStore,
   createMemoryPendingGrantStore,
+  getCreationLinkAvailability,
   loadCreationFlow,
   type MastodonOAuthClient,
   requestGiveawayAssistanceWithDependencies,
@@ -17,6 +18,55 @@ const NOW = new Date("2026-07-18T02:00:00.000Z");
 const TOKEN = "creation-token";
 const SESSION_REFERENCE = "session-reference";
 const AUTHORIZATION_CHECK_LEAD_TIME_MS = 24 * 60 * 60 * 1_000;
+
+describe("creation-link availability", () => {
+  it("distinguishes pending delivery, validity, expiry, and use from persisted acceptance time", () => {
+    expect(
+      getCreationLinkAvailability(
+        {
+          deliveredAt: null,
+          validitySecondsApplied: null,
+          expiresAt: null,
+          usedAt: null,
+        },
+        NOW,
+      ),
+    ).toBe("pending_delivery");
+    expect(
+      getCreationLinkAvailability(
+        {
+          deliveredAt: new Date("2026-07-18T01:00:00.000Z"),
+          validitySecondsApplied: 172_800,
+          expiresAt: new Date("2026-07-20T01:00:00.000Z"),
+          usedAt: null,
+        },
+        NOW,
+      ),
+    ).toBe("valid");
+    expect(
+      getCreationLinkAvailability(
+        {
+          deliveredAt: new Date("2026-07-17T01:00:00.000Z"),
+          validitySecondsApplied: 3_600,
+          expiresAt: NOW,
+          usedAt: null,
+        },
+        NOW,
+      ),
+    ).toBe("expired");
+    expect(
+      getCreationLinkAvailability(
+        {
+          deliveredAt: new Date("2026-07-17T01:00:00.000Z"),
+          validitySecondsApplied: 3_600,
+          expiresAt: NOW,
+          usedAt: NOW,
+        },
+        NOW,
+      ),
+    ).toBe("used");
+  });
+});
 
 const acceptPendingGrant = async () => undefined;
 const discardPendingGrant = async () => undefined;

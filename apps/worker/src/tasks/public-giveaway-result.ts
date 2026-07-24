@@ -16,6 +16,7 @@ import {
   type NormalizedMastodonAccountPage,
   type NormalizedMastodonStatus,
 } from "@lucky-mastodon/mastodon";
+import type { BotPublicationService } from "./bot-publication.js";
 import type { MastodonPublicationResult } from "./public-giveaway-creation.js";
 
 interface EventReference {
@@ -622,7 +623,8 @@ export function createWaitPublicRandomnessHandler(dependencies: {
 
 export function createPublishResultNotificationHandler(dependencies: {
   repository: PublicGiveawayResultRepository;
-  publish: (
+  botPublication?: Pick<BotPublicationService, "execute">;
+  publish?: (
     request: MastodonPublicationRequest,
   ) => Promise<MastodonPublicationResult>;
   publicWebOrigin: string;
@@ -711,31 +713,51 @@ export function createPublishResultNotificationHandler(dependencies: {
       );
       return;
     }
-
-    try {
-      const published = await dependencies.publish(request);
-      const mastodonStatusUrl = requireCanonicalPublishedStatusUrl(
-        published.url,
-      );
-      await dependencies.repository.markPublicationPublished({
+    if (publication.state === "permanent_failed") return;
+    let outcome: string;
+    if (dependencies.botPublication) {
+      outcome = await dependencies.botPublication.execute({
         publicationId: publication.publicationId,
-        mastodonStatusId: published.statusId,
-        mastodonStatusUrl,
+        request,
       });
+    } else {
+      if (!dependencies.publish) {
+        throw new Error("BOT_PUBLICATION_SERVICE_REQUIRED");
+      }
+      try {
+        const published = await dependencies.publish(request);
+        const mastodonStatusUrl = requireCanonicalPublishedStatusUrl(
+          published.url,
+        );
+        await dependencies.repository.markPublicationPublished({
+          publicationId: publication.publicationId,
+          mastodonStatusId: published.statusId,
+          mastodonStatusUrl,
+        });
+        outcome = "published";
+      } catch (error) {
+        await dependencies.repository.markPublicationFailed({
+          publicationId: publication.publicationId,
+          errorCode: "mastodon_publication_failed",
+        });
+        await dependencies.repository.failEvent(
+          eventId,
+          "result_notification_publication_failed",
+        );
+        throw error;
+      }
+    }
+    if (outcome === "published") {
+      if (dependencies.botPublication) {
+        const accepted = await dependencies.repository.findPublication(
+          publication.publicationId,
+        );
+        requireCanonicalPublishedStatusUrl(accepted?.mastodonStatusUrl);
+      }
       await dependencies.repository.markResultPublication(
         eventId,
         publication.publicationId,
       );
-    } catch (error) {
-      await dependencies.repository.markPublicationFailed({
-        publicationId: publication.publicationId,
-        errorCode: "mastodon_publication_failed",
-      });
-      await dependencies.repository.failEvent(
-        eventId,
-        "result_notification_publication_failed",
-      );
-      throw error;
     }
   };
 }

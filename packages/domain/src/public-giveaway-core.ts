@@ -33,6 +33,58 @@ export const MASTODON_INSTANCE_RESULT_CODES = {
   timeout: "instance_timeout",
 } as const;
 
+export const BOT_PUBLICATION_STATES = [
+  "pending",
+  "attempting",
+  "ambiguous",
+  "deferred",
+  "published",
+  "permanent_failed",
+] as const;
+
+export type BotPublicationState = (typeof BOT_PUBLICATION_STATES)[number];
+
+export function transitionBotPublicationState(
+  current: BotPublicationState,
+  next: BotPublicationState,
+):
+  | { readonly ok: true; readonly state: BotPublicationState }
+  | {
+      readonly ok: false;
+      readonly code: "invalid_publication_state_transition";
+    } {
+  if (current === next) return { ok: true, state: current };
+  const allowed: Readonly<
+    Record<BotPublicationState, readonly BotPublicationState[]>
+  > = {
+    pending: ["attempting", "permanent_failed"],
+    attempting: ["published", "ambiguous", "deferred", "permanent_failed"],
+    ambiguous: ["published", "attempting", "deferred", "permanent_failed"],
+    deferred: ["attempting", "permanent_failed"],
+    published: [],
+    permanent_failed: [],
+  };
+  return allowed[current].includes(next)
+    ? { ok: true, state: next }
+    : { ok: false, code: "invalid_publication_state_transition" };
+}
+
+export function createBotPublicationFingerprintMaterial(input: {
+  readonly kind: string;
+  readonly replyToStatusId: string;
+  readonly visibility: string;
+  readonly normalizedContent: string;
+  readonly linkIdentity?: string | null;
+}): string {
+  return JSON.stringify([
+    input.kind,
+    input.replyToStatusId,
+    input.visibility,
+    input.normalizedContent.replace(/\r\n?/g, "\n").trim(),
+    input.linkIdentity ?? null,
+  ]);
+}
+
 export type MastodonInstanceResultCode =
   (typeof MASTODON_INSTANCE_RESULT_CODES)[keyof typeof MASTODON_INSTANCE_RESULT_CODES];
 

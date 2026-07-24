@@ -9,6 +9,7 @@ import {
   normalizeMastodonMentionNotification,
   normalizeMastodonPublicationResult,
 } from "@lucky-mastodon/mastodon";
+import { convert } from "html-to-text";
 import {
   createRestAPIClient,
   createStreamingAPIClient,
@@ -38,7 +39,27 @@ export interface MastoWorkerAdapter {
     request: MastodonPublicationRequest,
     signal?: AbortSignal,
   ): Promise<MastodonPublicationResult>;
+  listBotPublicationStatusesPage(
+    botAccountId: string,
+    cursor: string | null,
+    signal?: AbortSignal,
+  ): Promise<BotPublicationStatusPage>;
   connectNotifications(signal?: AbortSignal): Promise<NotificationConnection>;
+}
+
+export interface BotPublicationStatus {
+  readonly statusId: string;
+  readonly uri: string | null;
+  readonly url: string | null;
+  readonly visibility: string;
+  readonly replyToStatusId: string | null;
+  readonly normalizedContent: string;
+  readonly acceptedAt: Date;
+}
+
+export interface BotPublicationStatusPage {
+  readonly statuses: readonly BotPublicationStatus[];
+  readonly nextCursor: string | null;
 }
 
 export function createMastoWorkerAdapter(
@@ -152,12 +173,38 @@ export function createMastoWorkerAdapter(
       return normalizeMastodonPublicationResult(
         {
           id: status.id,
+          created_at: status.createdAt,
           uri: status.uri,
           url: status.url,
           visibility: status.visibility,
         },
         request,
       );
+    },
+
+    async listBotPublicationStatusesPage(
+      botAccountId: string,
+      cursor: string | null,
+      signal?: AbortSignal,
+    ): Promise<BotPublicationStatusPage> {
+      const statuses = await classifyOperation(
+        async () =>
+          await rest.v1.accounts.$select(botAccountId).statuses.list(
+            {
+              limit: 40,
+              ...(cursor ? { maxId: cursor } : {}),
+            },
+            signal ? { requestInit: { signal } } : undefined,
+          ),
+        "read",
+        false,
+      );
+      const normalized = statuses.map(normalizePublicationStatus);
+      return {
+        statuses: normalized,
+        nextCursor:
+          statuses.length === 40 ? (statuses.at(-1)?.id ?? null) : null,
+      };
     },
 
     async connectNotifications(
@@ -297,6 +344,30 @@ function toAccountDto(account: mastodon.v1.Account) {
     acct: account.acct,
     display_name: account.displayName,
     url: account.url,
+  };
+}
+
+function normalizePublicationStatus(
+  status: mastodon.v1.Status,
+): BotPublicationStatus {
+  const acceptedAt = new Date(status.createdAt);
+  if (Number.isNaN(acceptedAt.getTime())) {
+    throw new TypeError("Published status timestamp is invalid");
+  }
+  return {
+    statusId: status.id,
+    uri: canonicalUriOrNull(status.uri),
+    url: status.url ?? null,
+    visibility: status.visibility,
+    replyToStatusId: status.inReplyToId ?? null,
+    normalizedContent: convert(status.content, {
+      wordwrap: false,
+      selectors: [
+        { selector: "a", options: { ignoreHref: true } },
+        { selector: "img", format: "skip" },
+      ],
+    }).trim(),
+    acceptedAt,
   };
 }
 

@@ -41,6 +41,7 @@ import {
   createQuicknetRandomnessBoundary,
   createSystemTestRandomnessBoundary,
 } from "./randomness/drand-randomness.js";
+import { createBotPublicationService } from "./tasks/bot-publication.js";
 import {
   createJobDispatcher,
   type JobDispatcher,
@@ -308,6 +309,16 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       };
     };
 
+    const botPublication = createBotPublicationService({
+      repository,
+      botAccountId,
+      botInstanceConnectionId: configuredConnection.instanceConnectionId,
+      creationLinkValiditySeconds: config.creationLinkValiditySeconds,
+      publish: (request) => mastodon.publish(request),
+      listStatusesPage: (cursor) =>
+        mastodon.listBotPublicationStatusesPage(botAccountId, cursor),
+    });
+
     const domainHandlers = {
       process_mention_notification: createProcessMentionNotificationHandler({
         repository: creationRepository,
@@ -322,7 +333,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       publish_creation_link: createPublishCreationLinkHandler({
         repository: creationRepository,
         botObservationConnectionId: configuredConnection.instanceConnectionId,
-        publish: (request) => mastodon.publish(request),
+        botPublication,
         decryptCreationToken: (encryptedToken) =>
           decryptStoredCreationToken(
             encryptedToken,
@@ -334,13 +345,13 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       publish_event_notification: createPublishEventNotificationHandler({
         repository: creationRepository,
         botObservationConnectionId: configuredConnection.instanceConnectionId,
-        publish: (request) => mastodon.publish(request),
+        botPublication,
         publicWebOrigin: config.appOrigin,
         locale: defaultLocale,
       }),
       publish_unsupported_feedback: createPublishUnsupportedFeedbackHandler({
         repository: feedbackRepository,
-        publish: (request) => mastodon.publish(request),
+        botPublication,
         locale: defaultLocale,
       }),
       close_public_giveaway: createClosePublicGiveawayHandler({
@@ -397,7 +408,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       }),
       publish_result_notification: createPublishResultNotificationHandler({
         repository: resultRepository,
-        publish: (request) => mastodon.publish(request),
+        botPublication,
         publicWebOrigin: config.appOrigin,
         locale: defaultLocale,
       }),
@@ -467,11 +478,74 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
             encryptedToken,
             config.credentialEncryptionKey,
           ),
-        publish: (request) => mastodon.publish(request),
+        botPublication,
         publicWebOrigin: config.appOrigin,
         locale: defaultLocale,
       }),
     };
+
+    const resumeBotPublication = async (
+      publication: Awaited<
+        ReturnType<PublicGiveawayRepository["findPublication"]>
+      >,
+    ) => {
+      if (!publication) return;
+      switch (publication.kind) {
+        case "creation_link": {
+          const link = await repository.findCreationLinkByDeliveryPublication(
+            publication.publicationId,
+          );
+          if (link) {
+            await repository.enqueueJob({
+              taskType: "publish_creation_link",
+              entityId: link.creationLinkId,
+            });
+          }
+          return;
+        }
+        case "unsupported_feedback":
+          if (publication.inboundNotificationId) {
+            await repository.enqueueJob({
+              taskType: "publish_unsupported_feedback",
+              entityId: publication.inboundNotificationId,
+            });
+          }
+          return;
+        case "event_notification":
+          if (publication.eventId) {
+            await repository.enqueueJob({
+              taskType: "publish_event_notification",
+              entityId: publication.eventId,
+            });
+          }
+          return;
+        case "result_notification":
+          if (publication.eventId) {
+            await repository.enqueueJob({
+              taskType: "publish_result_notification",
+              entityId: publication.eventId,
+            });
+          }
+          return;
+        case "authorization_renewal": {
+          const link = publication.eventId
+            ? await repository.findAuthorizationRenewalLinkByEventId(
+                publication.eventId,
+              )
+            : null;
+          if (link) {
+            await repository.enqueueJob({
+              taskType: "publish_authorization_renewal",
+              entityId: link.renewalLinkId,
+            });
+          }
+          return;
+        }
+        case "failure_feedback":
+          return;
+      }
+    };
+
     const handlers: JobHandlerRegistry = {
       process_mention_notification: async ({ entityId }) => {
         await domainHandlers.process_mention_notification({
@@ -532,11 +606,34 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         domainHandlers.publish_result_notification({ eventId: entityId }),
       cleanup_event_authorization: ({ entityId }) =>
         domainHandlers.cleanup_event_authorization({ eventId: entityId }),
-      recover_instance_operation: async () => {
-        throw new Error("RECOVERY_HANDLER_NOT_IMPLEMENTED");
+      recover_instance_operation: async ({ entityId }) => {
+        const recovery =
+          await repository.findInstanceOperationRecovery(entityId);
+        if (
+          !recovery ||
+          recovery.state === "recovered" ||
+          recovery.state === "permanent_failure"
+        ) {
+          return;
+        }
+        if (recovery.operationFamily === "bot_publication") {
+          const publications = await repository.listDeferredBotPublications();
+          for (const publication of publications) {
+            await resumeBotPublication(publication);
+          }
+          await repository.markInstanceRecoveryRecovered({
+            instanceConnectionId: recovery.instanceConnectionId,
+            operationFamily: "bot_publication",
+          });
+        }
       },
-      reconcile_bot_publication: async () => {
-        throw new Error("RECONCILIATION_HANDLER_NOT_IMPLEMENTED");
+      reconcile_bot_publication: async ({ entityId }) => {
+        const outcome = await botPublication.reconcile(entityId);
+        if (outcome === "definitive_absence") {
+          await resumeBotPublication(
+            await repository.findPublication(entityId),
+          );
+        }
       },
     };
     dispatcher = createJobDispatcher({

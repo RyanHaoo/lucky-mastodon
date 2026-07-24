@@ -228,9 +228,10 @@ interface RenewalPublicationRepository {
 export function createPublishAuthorizationRenewalHandler(dependencies: {
   repository: RenewalPublicationRepository;
   decryptRenewalToken: (encryptedToken: string) => string;
-  publish: (
+  botPublication?: Pick<BotPublicationService, "execute">;
+  publish?: (
     request: MastodonPublicationRequest,
-  ) => Promise<MastodonPublicationResult>;
+  ) => Promise<{ statusId: string; url: string | null }>;
   publicWebOrigin: string;
   locale: Locale;
   clock?: () => Date;
@@ -285,6 +286,7 @@ export function createPublishAuthorizationRenewalHandler(dependencies: {
       );
       return;
     }
+    if (publication.state === "permanent_failed") return;
     const request: MastodonPublicationRequest = {
       kind: "authorization_renewal",
       status: message,
@@ -292,22 +294,37 @@ export function createPublishAuthorizationRenewalHandler(dependencies: {
       inReplyToStatusId: eventPublication.mastodonStatusId,
       idempotencyKey,
     };
-    try {
-      const published = await dependencies.publish(request);
-      await dependencies.repository.markPublicationPublished({
+    let outcome: string;
+    if (dependencies.botPublication) {
+      outcome = await dependencies.botPublication.execute({
         publicationId: publication.publicationId,
-        mastodonStatusId: published.statusId,
-        mastodonStatusUrl: published.url,
+        request,
       });
+    } else {
+      if (!dependencies.publish) {
+        throw new Error("BOT_PUBLICATION_SERVICE_REQUIRED");
+      }
+      try {
+        const published = await dependencies.publish(request);
+        await dependencies.repository.markPublicationPublished({
+          publicationId: publication.publicationId,
+          mastodonStatusId: published.statusId,
+          mastodonStatusUrl: published.url,
+        });
+        outcome = "published";
+      } catch {
+        await dependencies.repository.markPublicationFailed({
+          publicationId: publication.publicationId,
+          errorCode: "authorization_renewal_publication_failed",
+        });
+        return;
+      }
+    }
+    if (outcome === "published") {
       await dependencies.repository.markAuthorizationRenewalLinkDelivered(
         link.renewalLinkId,
         publication.publicationId,
       );
-    } catch {
-      await dependencies.repository.markPublicationFailed({
-        publicationId: publication.publicationId,
-        errorCode: "authorization_renewal_publication_failed",
-      });
     }
   };
 }
@@ -315,7 +332,5 @@ export function createPublishAuthorizationRenewalHandler(dependencies: {
 import type { Locale } from "@lucky-mastodon/i18n";
 import { formatPublicGiveawayWorkerMessage } from "@lucky-mastodon/i18n/worker";
 import type { MastodonPublicationRequest } from "@lucky-mastodon/mastodon";
-import {
-  type MastodonPublicationResult,
-  TaskHandlerError,
-} from "./public-giveaway-creation.js";
+import type { BotPublicationService } from "./bot-publication.js";
+import { TaskHandlerError } from "./public-giveaway-creation.js";

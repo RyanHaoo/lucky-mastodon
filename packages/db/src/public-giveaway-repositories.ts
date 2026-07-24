@@ -1933,6 +1933,24 @@ export class PublicGiveawayRepository {
       );
   }
 
+  async findInstanceOperationRecovery(
+    recoveryId: string,
+  ): Promise<InstanceOperationRecoveryRecord | null> {
+    const [recovery] = await this.database
+      .select()
+      .from(schema.instanceOperationRecoveries)
+      .where(eq(schema.instanceOperationRecoveries.recoveryId, recoveryId))
+      .limit(1);
+    return recovery ?? null;
+  }
+
+  async listDeferredBotPublications(): Promise<BotPublicationRecord[]> {
+    return this.database
+      .select()
+      .from(schema.botPublications)
+      .where(eq(schema.botPublications.state, "deferred"));
+  }
+
   async findInboundNotification(
     inboundNotificationId: string,
   ): Promise<typeof schema.inboundNotifications.$inferSelect | null> {
@@ -1952,6 +1970,20 @@ export class PublicGiveawayRepository {
   async createCreationLink(
     input: typeof schema.creationLinks.$inferInsert,
   ): Promise<CreationLinkRecord> {
+    const preparedAt = input.createdAt ?? new Date();
+    const values =
+      input.expiresAt && !input.deliveredAt
+        ? {
+            ...input,
+            deliveredAt: preparedAt,
+            validitySecondsApplied: Math.max(
+              1,
+              Math.ceil(
+                (input.expiresAt.getTime() - preparedAt.getTime()) / 1_000,
+              ),
+            ),
+          }
+        : input;
     return this.database.transaction(async (transaction) => {
       await takeIdentityLocks(transaction, [`target:${input.targetPostId}`]);
       const [binding] = await transaction
@@ -1979,7 +2011,7 @@ export class PublicGiveawayRepository {
 
       const [created] = await transaction
         .insert(schema.creationLinks)
-        .values(input)
+        .values(values)
         .onConflictDoNothing({ target: schema.creationLinks.targetPostId })
         .returning();
       if (created) {
@@ -2030,6 +2062,17 @@ export class PublicGiveawayRepository {
       .select()
       .from(schema.creationLinks)
       .where(eq(schema.creationLinks.creationLinkId, creationLinkId))
+      .limit(1);
+    return link ?? null;
+  }
+
+  async findCreationLinkByDeliveryPublication(
+    publicationId: string,
+  ): Promise<CreationLinkRecord | null> {
+    const [link] = await this.database
+      .select()
+      .from(schema.creationLinks)
+      .where(eq(schema.creationLinks.deliveryPublicationId, publicationId))
       .limit(1);
     return link ?? null;
   }
@@ -2087,6 +2130,7 @@ export class PublicGiveawayRepository {
     if (
       !link ||
       link.usedAt !== null ||
+      link.expiresAt === null ||
       link.expiresAt.getTime() <= now.getTime()
     ) {
       return { kind: "invalid_link" };
@@ -2175,7 +2219,11 @@ export class PublicGiveawayRepository {
         return { kind: "already_created", event: existingEvent };
       }
 
-      if (link.expiresAt.getTime() <= input.now.getTime()) {
+      if (
+        link.expiresAt === null ||
+        link.deliveredAt === null ||
+        link.expiresAt.getTime() <= input.now.getTime()
+      ) {
         throw new Error("CREATION_LINK_INVALID");
       }
       if (!input.encryptedCredential || input.scopeSet.length === 0) {
@@ -2522,6 +2570,22 @@ export class PublicGiveawayRepository {
       .select()
       .from(schema.authorizationRenewalLinks)
       .where(eq(schema.authorizationRenewalLinks.renewalLinkId, renewalLinkId))
+      .limit(1);
+    return link ?? null;
+  }
+
+  async findAuthorizationRenewalLinkByDeliveryPublication(
+    publicationId: string,
+  ): Promise<AuthorizationRenewalLinkRecord | null> {
+    const [link] = await this.database
+      .select()
+      .from(schema.authorizationRenewalLinks)
+      .where(
+        eq(
+          schema.authorizationRenewalLinks.deliveryPublicationId,
+          publicationId,
+        ),
+      )
       .limit(1);
     return link ?? null;
   }
@@ -3385,20 +3449,255 @@ export class PublicGiveawayRepository {
     return publication ?? null;
   }
 
+  async prepareBotPublicationAttempt(input: {
+    publicationId: string;
+    contentFingerprint: string;
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    if (input.contentFingerprint.length === 0) {
+      throw new Error("PUBLICATION_FINGERPRINT_INVALID");
+    }
+    const now = input.now ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `bot-publication:${input.publicationId}`,
+      ]);
+      const [publication] = await transaction
+        .select()
+        .from(schema.botPublications)
+        .where(eq(schema.botPublications.publicationId, input.publicationId))
+        .for("update")
+        .limit(1);
+      if (!publication) return null;
+      if (
+        publication.state === "published" ||
+        publication.state === "permanent_failed"
+      ) {
+        return publication;
+      }
+      if (
+        publication.contentFingerprint &&
+        publication.contentFingerprint !== input.contentFingerprint
+      ) {
+        throw new Error("PUBLICATION_FINGERPRINT_MISMATCH");
+      }
+      const [attempting] = await transaction
+        .update(schema.botPublications)
+        .set({
+          contentFingerprint: input.contentFingerprint,
+          state: "attempting",
+          firstAttemptAt: publication.firstAttemptAt ?? now,
+          lastAttemptAt: now,
+          attemptCount: sql`${schema.botPublications.attemptCount} + 1`,
+          lastErrorCode: null,
+          updatedAt: now,
+        })
+        .where(eq(schema.botPublications.publicationId, input.publicationId))
+        .returning();
+      return attempting ?? null;
+    });
+  }
+
+  async markBotPublicationAmbiguous(input: {
+    publicationId: string;
+    errorCode: string;
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    return this.transitionRecoverablePublication({
+      ...input,
+      state: "ambiguous",
+    });
+  }
+
+  async markBotPublicationDeferred(input: {
+    publicationId: string;
+    errorCode: string;
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    return this.transitionRecoverablePublication({
+      ...input,
+      state: "deferred",
+    });
+  }
+
+  private async transitionRecoverablePublication(input: {
+    publicationId: string;
+    errorCode: string;
+    state: "ambiguous" | "deferred";
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    const [publication] = await this.database
+      .update(schema.botPublications)
+      .set({
+        state: input.state,
+        lastErrorCode: input.errorCode,
+        updatedAt: input.now ?? new Date(),
+      })
+      .where(
+        and(
+          eq(schema.botPublications.publicationId, input.publicationId),
+          inArray(schema.botPublications.state, [
+            "pending",
+            "attempting",
+            "ambiguous",
+            "deferred",
+          ]),
+        ),
+      )
+      .returning();
+    return publication ?? this.findPublication(input.publicationId);
+  }
+
+  async markBotPublicationPermanentFailed(input: {
+    publicationId: string;
+    errorCode: string;
+    now?: Date;
+  }): Promise<BotPublicationRecord | null> {
+    const now = input.now ?? new Date();
+    const [publication] = await this.database
+      .update(schema.botPublications)
+      .set({
+        state: "permanent_failed",
+        lastErrorCode: input.errorCode,
+        permanentFailedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(schema.botPublications.publicationId, input.publicationId),
+          sql`${schema.botPublications.state} <> 'published'`,
+        ),
+      )
+      .returning();
+    return publication ?? this.findPublication(input.publicationId);
+  }
+
+  async acceptBotPublication(input: {
+    publicationId: string;
+    mastodonStatusId: string;
+    mastodonStatusUrl: string | null;
+    acceptedAt: Date;
+    reconciledAt?: Date | null;
+    creationLinkValiditySeconds: number;
+  }): Promise<BotPublicationRecord | null> {
+    if (
+      !Number.isSafeInteger(input.creationLinkValiditySeconds) ||
+      input.creationLinkValiditySeconds <= 0
+    ) {
+      throw new Error("CREATION_LINK_VALIDITY_INVALID");
+    }
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `bot-publication:${input.publicationId}`,
+      ]);
+      const [publication] = await transaction
+        .select()
+        .from(schema.botPublications)
+        .where(eq(schema.botPublications.publicationId, input.publicationId))
+        .for("update")
+        .limit(1);
+      if (!publication) return null;
+      if (publication.state === "permanent_failed") return publication;
+      if (publication.state === "published") {
+        if (
+          publication.mastodonStatusId !== input.mastodonStatusId ||
+          publication.acceptedAt?.getTime() !== input.acceptedAt.getTime()
+        ) {
+          throw new Error("PUBLICATION_ACCEPTANCE_CONFLICT");
+        }
+        return publication;
+      }
+
+      const now = input.reconciledAt ?? input.acceptedAt;
+      const [accepted] = await transaction
+        .update(schema.botPublications)
+        .set({
+          state: "published",
+          mastodonStatusId: input.mastodonStatusId,
+          mastodonStatusUrl: input.mastodonStatusUrl,
+          acceptedAt: input.acceptedAt,
+          reconciledAt: input.reconciledAt ?? null,
+          lastErrorCode: null,
+          updatedAt: now,
+        })
+        .where(eq(schema.botPublications.publicationId, input.publicationId))
+        .returning();
+      if (!accepted) {
+        throw new Error("Publication acceptance returned no row.");
+      }
+
+      if (publication.kind === "creation_link") {
+        const [link] = await transaction
+          .select()
+          .from(schema.creationLinks)
+          .where(
+            eq(
+              schema.creationLinks.deliveryPublicationId,
+              publication.publicationId,
+            ),
+          )
+          .for("update")
+          .limit(1);
+        if (!link) {
+          throw new Error("CREATION_LINK_DELIVERY_BINDING_MISSING");
+        }
+        const expiresAt = new Date(
+          input.acceptedAt.getTime() +
+            input.creationLinkValiditySeconds * 1_000,
+        );
+        if (link.deliveredAt) {
+          if (
+            link.deliveredAt.getTime() !== input.acceptedAt.getTime() ||
+            link.validitySecondsApplied !== input.creationLinkValiditySeconds ||
+            link.expiresAt?.getTime() !== expiresAt.getTime()
+          ) {
+            throw new Error("CREATION_LINK_DELIVERY_CONFLICT");
+          }
+        } else {
+          await transaction
+            .update(schema.creationLinks)
+            .set({
+              deliveredAt: input.acceptedAt,
+              validitySecondsApplied: input.creationLinkValiditySeconds,
+              expiresAt,
+            })
+            .where(
+              eq(schema.creationLinks.creationLinkId, link.creationLinkId),
+            );
+        }
+      }
+      return accepted;
+    });
+  }
+
+  async markBotPublicationReconciled(input: {
+    publicationId: string;
+    now?: Date;
+  }): Promise<void> {
+    await this.database
+      .update(schema.botPublications)
+      .set({
+        reconciledAt: input.now ?? new Date(),
+        updatedAt: input.now ?? new Date(),
+      })
+      .where(eq(schema.botPublications.publicationId, input.publicationId));
+  }
+
   async markPublicationPublished(input: {
     publicationId: string;
     mastodonStatusId: string;
     mastodonStatusUrl: string | null;
     now?: Date;
   }): Promise<BotPublicationRecord | null> {
+    const now = input.now ?? new Date();
     const [publication] = await this.database
       .update(schema.botPublications)
       .set({
         state: "published",
         mastodonStatusId: input.mastodonStatusId,
         mastodonStatusUrl: input.mastodonStatusUrl,
-        attemptCount: 1,
-        updatedAt: input.now ?? new Date(),
+        acceptedAt: now,
+        updatedAt: now,
       })
       .where(eq(schema.botPublications.publicationId, input.publicationId))
       .returning();
@@ -3410,13 +3709,14 @@ export class PublicGiveawayRepository {
     errorCode: string;
     now?: Date;
   }): Promise<BotPublicationRecord | null> {
+    const now = input.now ?? new Date();
     const [publication] = await this.database
       .update(schema.botPublications)
       .set({
-        state: "failed",
+        state: "permanent_failed",
         lastErrorCode: input.errorCode,
-        attemptCount: 1,
-        updatedAt: input.now ?? new Date(),
+        permanentFailedAt: now,
+        updatedAt: now,
       })
       .where(eq(schema.botPublications.publicationId, input.publicationId))
       .returning();

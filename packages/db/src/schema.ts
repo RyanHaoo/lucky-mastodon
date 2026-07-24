@@ -84,9 +84,11 @@ export const publicationKind = pgEnum("publication_kind", [
 ]);
 export const publicationState = pgEnum("publication_state", [
   "pending",
+  "attempting",
+  "ambiguous",
+  "deferred",
   "published",
-  "retry_pending",
-  "failed",
+  "permanent_failed",
 ]);
 export const taskState = pgEnum("task_state", [
   "pending",
@@ -425,7 +427,12 @@ export const creationLinks = pgTable(
     expiresAt: timestamp("expires_at", {
       mode: "date",
       withTimezone: true,
-    }).notNull(),
+    }),
+    deliveredAt: timestamp("delivered_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    validitySecondsApplied: integer("validity_seconds_applied"),
     usedAt: timestamp("used_at", { mode: "date", withTimezone: true }),
     aiAssistanceAttemptCount: integer("ai_assistance_attempt_count")
       .default(0)
@@ -437,6 +444,22 @@ export const creationLinks = pgTable(
     check(
       "creation_links_ai_assistance_attempt_count_check",
       sql`${table.aiAssistanceAttemptCount} >= 0`,
+    ),
+    check(
+      "creation_links_delivery_fields_check",
+      sql`(${table.deliveredAt} IS NULL AND ${table.validitySecondsApplied} IS NULL AND ${table.expiresAt} IS NULL) OR (${table.deliveredAt} IS NOT NULL AND ${table.validitySecondsApplied} IS NOT NULL AND ${table.expiresAt} IS NOT NULL)`,
+    ),
+    check(
+      "creation_links_validity_positive_check",
+      sql`${table.validitySecondsApplied} IS NULL OR ${table.validitySecondsApplied} > 0`,
+    ),
+    check(
+      "creation_links_expiry_after_delivery_check",
+      sql`${table.expiresAt} IS NULL OR ${table.deliveredAt} IS NULL OR ${table.expiresAt} > ${table.deliveredAt}`,
+    ),
+    check(
+      "creation_links_use_after_delivery_check",
+      sql`${table.usedAt} IS NULL OR (${table.deliveredAt} IS NOT NULL AND ${table.usedAt} >= ${table.deliveredAt})`,
     ),
     index("creation_links_target_idx").on(table.targetPostId),
   ],
@@ -748,9 +771,30 @@ export const botPublications = pgTable(
     replyToStatusId: text("reply_to_status_id"),
     messageKey: text("message_key").notNull(),
     idempotencyKey: text("idempotency_key").notNull().unique(),
+    contentFingerprint: text("content_fingerprint").default("").notNull(),
     mastodonStatusId: text("mastodon_status_id"),
     mastodonStatusUrl: text("mastodon_status_url"),
     state: publicationState("state").default("pending").notNull(),
+    firstAttemptAt: timestamp("first_attempt_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    lastAttemptAt: timestamp("last_attempt_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    acceptedAt: timestamp("accepted_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    reconciledAt: timestamp("reconciled_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    permanentFailedAt: timestamp("permanent_failed_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     attemptCount: integer("attempt_count").default(0).notNull(),
     lastErrorCode: text("last_error_code"),
     ...timestamps,
@@ -760,6 +804,18 @@ export const botPublications = pgTable(
     uniqueIndex("bot_publications_inbound_unique")
       .on(table.inboundNotificationId)
       .where(sql`${table.inboundNotificationId} IS NOT NULL`),
+    check(
+      "bot_publications_attempt_count_check",
+      sql`${table.attemptCount} >= 0`,
+    ),
+    check(
+      "bot_publications_published_check",
+      sql`${table.state} <> 'published' OR (${table.mastodonStatusId} IS NOT NULL AND ${table.acceptedAt} IS NOT NULL)`,
+    ),
+    check(
+      "bot_publications_permanent_failure_check",
+      sql`${table.state} <> 'permanent_failed' OR (${table.lastErrorCode} IS NOT NULL AND ${table.permanentFailedAt} IS NOT NULL)`,
+    ),
   ],
 );
 

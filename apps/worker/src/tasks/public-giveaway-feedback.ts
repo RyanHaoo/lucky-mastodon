@@ -5,10 +5,8 @@ import {
   type PublicGiveawayWorkerMessageKey,
 } from "@lucky-mastodon/i18n/worker";
 import type { MastodonPublicationRequest } from "@lucky-mastodon/mastodon";
-import {
-  type MastodonPublicationResult,
-  TaskHandlerError,
-} from "./public-giveaway-creation.js";
+import type { BotPublicationService } from "./bot-publication.js";
+import { TaskHandlerError } from "./public-giveaway-creation.js";
 
 interface FeedbackPublicationReference {
   readonly publicationId: string;
@@ -46,9 +44,10 @@ export interface PublishUnsupportedFeedbackPayload {
 
 interface PublishUnsupportedFeedbackDependencies {
   readonly repository: PublicGiveawayFeedbackRepository;
-  readonly publish: (
+  readonly botPublication?: Pick<BotPublicationService, "execute">;
+  readonly publish?: (
     request: MastodonPublicationRequest,
-  ) => Promise<MastodonPublicationResult>;
+  ) => Promise<{ statusId: string; url: string | null }>;
   readonly locale: Locale;
   readonly clock?: () => Date;
 }
@@ -85,18 +84,29 @@ export function createPublishUnsupportedFeedbackHandler(
       dependencies.locale,
       publication.messageKey,
     );
+    if (publication.state === "permanent_failed") return;
+    const message = formatPublicGiveawayWorkerMessage(
+      dependencies.locale,
+      messageKey,
+    );
+    const request: MastodonPublicationRequest = {
+      kind: "unsupported_feedback",
+      status: `@${recipient.acct.replace(/^@+/, "")} ${message}`,
+      visibility: "direct",
+      inReplyToStatusId: publication.replyToStatusId,
+      idempotencyKey: publication.idempotencyKey,
+    };
+    if (dependencies.botPublication) {
+      await dependencies.botPublication.execute({
+        publicationId: publication.publicationId,
+        request,
+      });
+      return;
+    }
+    if (!dependencies.publish) {
+      throw new Error("BOT_PUBLICATION_SERVICE_REQUIRED");
+    }
     try {
-      const message = formatPublicGiveawayWorkerMessage(
-        dependencies.locale,
-        messageKey,
-      );
-      const request: MastodonPublicationRequest = {
-        kind: "unsupported_feedback",
-        status: `@${recipient.acct.replace(/^@+/, "")} ${message}`,
-        visibility: "direct",
-        inReplyToStatusId: publication.replyToStatusId,
-        idempotencyKey: publication.idempotencyKey,
-      };
       const result = await dependencies.publish(request);
       await dependencies.repository.markPublicationPublished({
         publicationId: publication.publicationId,
