@@ -78,6 +78,12 @@ timeline.
   state. After validating the protected token and matching organizer session,
   a used link may return its stored event without a pending OAuth grant; it must
   not create a second authorization, event, or durable task.
+- Keep the Lucky Mastodon creation page available when an organizer instance is
+  unreachable. Recoverable authorization or confirmation failures retain only
+  allowlisted raw form values and present localized retry or reauthorization
+  guidance; never expose provider responses, origins, tokens, or internal
+  recovery state. A committed event returned after response loss must resolve
+  to the existing event instead of creating another.
 - Use the shared web timezone helper for catalog membership, offset-first
   labels, browser fallback, strict calendar parsing, DST gap/overlap rejection,
   and the five-minute deadline boundary. Do not parse civil time independently

@@ -38,12 +38,12 @@ describe("public giveaway bearer tokens", () => {
     );
   });
 
-  it("sets creation-link expiry exactly 24 hours after creation", () => {
+  it("uses the 48-hour default for a prepared creation token", () => {
     const createdAt = new Date("2026-07-18T04:30:00.000Z");
 
-    expect(CREATION_LINK_TTL_MS).toBe(24 * 60 * 60 * 1_000);
+    expect(CREATION_LINK_TTL_MS).toBe(48 * 60 * 60 * 1_000);
     expect(getCreationTokenExpiresAt(createdAt)).toEqual(
-      new Date("2026-07-19T04:30:00.000Z"),
+      new Date("2026-07-20T04:30:00.000Z"),
     );
   });
 

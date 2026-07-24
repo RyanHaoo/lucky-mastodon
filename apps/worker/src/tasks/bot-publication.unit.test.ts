@@ -73,6 +73,99 @@ function service(
 }
 
 describe("Bot publication service", () => {
+  it.each(["published", "permanent_failed"] as const)(
+    "returns an existing terminal %s publication without posting again",
+    async (state) => {
+      const repo = repository();
+      vi.mocked(repo.findPublication).mockResolvedValue({
+        ...publication,
+        state,
+      });
+      const publish = vi.fn();
+
+      await expect(
+        service(repo, { publish }).execute({
+          publicationId: publication.publicationId,
+          request,
+        }),
+      ).resolves.toBe(state);
+
+      expect(publish).not.toHaveBeenCalled();
+      expect(repo.prepareBotPublicationAttempt).not.toHaveBeenCalled();
+      if (state === "published") {
+        expect(repo.markInstanceRecoveryRecovered).toHaveBeenCalled();
+      } else {
+        expect(repo.markInstanceRecoveryRecovered).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(["published", "permanent_failed"] as const)(
+    "honors a concurrent transition to %s while preparing an attempt",
+    async (state) => {
+      const repo = repository();
+      vi.mocked(repo.prepareBotPublicationAttempt).mockResolvedValue({
+        ...publication,
+        state,
+      });
+      const publish = vi.fn();
+
+      await expect(
+        service(repo, { publish }).execute({
+          publicationId: publication.publicationId,
+          request,
+        }),
+      ).resolves.toBe(state);
+
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects missing publications before and during attempt preparation", async () => {
+    const missingRepo = repository();
+    vi.mocked(missingRepo.findPublication).mockResolvedValue(null);
+    await expect(
+      service(missingRepo).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).rejects.toThrow("PUBLICATION_NOT_FOUND");
+    await expect(
+      service(missingRepo).reconcile(publication.publicationId),
+    ).rejects.toThrow("PUBLICATION_NOT_FOUND");
+
+    const concurrentlyMissingRepo = repository();
+    vi.mocked(
+      concurrentlyMissingRepo.prepareBotPublicationAttempt,
+    ).mockResolvedValue(null);
+    await expect(
+      service(concurrentlyMissingRepo).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).rejects.toThrow("PUBLICATION_NOT_FOUND");
+  });
+
+  it.each([
+    { kind: "result" },
+    { visibility: "public" },
+    { replyToStatusId: "different-status" },
+    { idempotencyKey: "different-key" },
+  ])("rejects a publication binding mismatch %#", async (change) => {
+    const repo = repository();
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      ...change,
+    });
+
+    await expect(
+      service(repo).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).rejects.toThrow("PUBLICATION_BINDING_MISMATCH");
+  });
+
   it("records one accepted POST with its original acceptance timestamp", async () => {
     const repo = repository();
 
@@ -124,6 +217,60 @@ describe("Bot publication service", () => {
       entityId: "10000000-0000-4000-8000-000000000002",
       startAfter: new Date("2026-07-18T04:00:30.000Z"),
     });
+  });
+
+  it("enqueues an immediate recovery probe when no deferred time is returned", async () => {
+    const repo = repository();
+    vi.mocked(repo.recordInstanceRecoveryFailure).mockResolvedValue({
+      recoveryId: "10000000-0000-4000-8000-000000000002",
+      nextProbeAt: null,
+    });
+    const publish = vi.fn().mockRejectedValue(
+      new InstanceOperationError({
+        classification: "recoverable_definite",
+        code: INSTANCE_FAILURE_CODES.connection,
+      }),
+    );
+
+    await expect(
+      service(repo, { publish }).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).resolves.toBe("deferred");
+
+    expect(repo.enqueueJob).toHaveBeenCalledWith({
+      taskType: "recover_instance_operation",
+      entityId: "10000000-0000-4000-8000-000000000002",
+      startAfter: undefined,
+    });
+  });
+
+  it("propagates errors outside the classified failure boundary", async () => {
+    const genericRepo = repository();
+    const genericError = new Error("programming defect");
+    await expect(
+      service(genericRepo, {
+        publish: vi.fn().mockRejectedValue(genericError),
+      }).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).rejects.toBe(genericError);
+
+    const successRepo = repository();
+    const invalidSuccessError = new InstanceOperationError({
+      classification: "success",
+      code: INSTANCE_FAILURE_CODES.success,
+    });
+    await expect(
+      service(successRepo, {
+        publish: vi.fn().mockRejectedValue(invalidSuccessError),
+      }).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).rejects.toBe(invalidSuccessError);
   });
 
   it("never blindly reposts an ambiguous publication", async () => {
@@ -238,6 +385,200 @@ describe("Bot publication service", () => {
       reconciledAt: now,
       creationLinkValiditySeconds: 172_800,
     });
+  });
+
+  it("returns an already-published reconciliation without searching", async () => {
+    const repo = repository();
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      state: "published",
+    });
+    const listStatusesPage = vi.fn();
+
+    await expect(
+      service(repo, { listStatusesPage }).reconcile(publication.publicationId),
+    ).resolves.toBe("published");
+
+    expect(listStatusesPage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { state: "pending", firstAttemptAt: now, contentFingerprint: "expected" },
+    {
+      state: "ambiguous",
+      firstAttemptAt: null,
+      contentFingerprint: "expected",
+    },
+    { state: "ambiguous", firstAttemptAt: now, contentFingerprint: "" },
+  ])("rejects an invalid reconciliation state %#", async (change) => {
+    const repo = repository();
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      ...change,
+    });
+
+    await expect(
+      service(repo).reconcile(publication.publicationId),
+    ).rejects.toThrow("PUBLICATION_RECONCILIATION_INVALID");
+  });
+
+  it("treats statuses older than the attempt boundary as definitive absence", async () => {
+    const repo = repository();
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      state: "ambiguous",
+      contentFingerprint: "expected",
+      firstAttemptAt: now,
+    });
+    const listStatusesPage = vi.fn().mockResolvedValue({
+      statuses: [
+        {
+          statusId: "older",
+          uri: null,
+          url: null,
+          visibility: "direct",
+          replyToStatusId: "status-1",
+          normalizedContent: request.status,
+          acceptedAt: new Date("2026-07-18T03:59:59.000Z"),
+        },
+      ],
+      nextCursor: "unused-after-boundary",
+    });
+
+    await expect(
+      service(repo, { listStatusesPage }).reconcile(publication.publicationId),
+    ).resolves.toBe("definitive_absence");
+
+    expect(listStatusesPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("defers classified reconciliation transport failures", async () => {
+    const repo = repository();
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      state: "ambiguous",
+      contentFingerprint: "expected",
+      firstAttemptAt: now,
+    });
+    const error = new InstanceOperationError({
+      classification: "recoverable_definite",
+      code: INSTANCE_FAILURE_CODES.timeout,
+    });
+
+    await expect(
+      service(repo, {
+        listStatusesPage: vi.fn().mockRejectedValue(error),
+      }).reconcile(publication.publicationId),
+    ).resolves.toBe("deferred");
+
+    expect(repo.markBotPublicationDeferred).toHaveBeenCalledWith({
+      publicationId: publication.publicationId,
+      errorCode: INSTANCE_FAILURE_CODES.timeout,
+      now,
+    });
+  });
+
+  it("propagates unclassified reconciliation failures", async () => {
+    const repo = repository();
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      state: "ambiguous",
+      contentFingerprint: "expected",
+      firstAttemptAt: now,
+    });
+    const error = new Error("unexpected parser defect");
+
+    await expect(
+      service(repo, {
+        listStatusesPage: vi.fn().mockRejectedValue(error),
+      }).reconcile(publication.publicationId),
+    ).rejects.toBe(error);
+  });
+
+  it("keeps multiple reconciliation matches operator-visible", async () => {
+    const repo = repository();
+    await service(repo).execute({
+      publicationId: publication.publicationId,
+      request,
+    });
+    const fingerprintCall = vi.mocked(repo.prepareBotPublicationAttempt).mock
+      .calls[0]?.[0];
+    vi.mocked(repo.findPublication).mockResolvedValue({
+      ...publication,
+      state: "ambiguous",
+      contentFingerprint: fingerprintCall?.contentFingerprint ?? "",
+      firstAttemptAt: now,
+    });
+    const matchingStatus = {
+      statusId: "matched-1",
+      uri: null,
+      url: null,
+      visibility: "direct",
+      replyToStatusId: "status-1",
+      normalizedContent: request.status,
+      acceptedAt: now,
+    };
+
+    await expect(
+      service(repo, {
+        listStatusesPage: vi.fn().mockResolvedValue({
+          statuses: [
+            matchingStatus,
+            { ...matchingStatus, statusId: "matched-2" },
+          ],
+          nextCursor: null,
+        }),
+      }).reconcile(publication.publicationId),
+    ).resolves.toBe("uncertain");
+
+    expect(repo.markBotPublicationAmbiguous).toHaveBeenCalledWith({
+      publicationId: publication.publicationId,
+      errorCode: "publication_multiple_matches",
+      now,
+    });
+  });
+
+  it("supports the system clock and reconciles fingerprints without a reply target", async () => {
+    const repo = repository();
+    await expect(
+      service(repo, { clock: undefined }).execute({
+        publicationId: publication.publicationId,
+        request,
+      }),
+    ).resolves.toBe("published");
+
+    expect(repo.prepareBotPublicationAttempt).toHaveBeenCalledWith({
+      publicationId: publication.publicationId,
+      contentFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      now: expect.any(Date),
+    });
+
+    const reconciliationRepo = repository();
+    vi.mocked(reconciliationRepo.findPublication).mockResolvedValue({
+      ...publication,
+      state: "ambiguous",
+      replyToStatusId: null,
+      contentFingerprint: "different-fingerprint",
+      firstAttemptAt: now,
+    });
+    await expect(
+      service(reconciliationRepo, {
+        listStatusesPage: vi.fn().mockResolvedValue({
+          statuses: [
+            {
+              statusId: "unrelated",
+              uri: null,
+              url: null,
+              visibility: "direct",
+              replyToStatusId: null,
+              normalizedContent: request.status,
+              acceptedAt: now,
+            },
+          ],
+          nextCursor: null,
+        }),
+      }).reconcile(publication.publicationId),
+    ).resolves.toBe("definitive_absence");
   });
 
   it("requires definitive absence before allowing the owning handler to retry", async () => {

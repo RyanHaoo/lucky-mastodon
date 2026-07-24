@@ -3,6 +3,7 @@ import { defineProject } from "vitest/config";
 export default defineProject({
   test: {
     environment: "node",
+    fileParallelism: false,
     globals: false,
     globalSetup: ["./test/global-setup.ts"],
     hookTimeout: 120_000,

@@ -649,6 +649,10 @@ export class MastodonScenarioStore {
     return recipients;
   }
 
+  hasEmittedNotification(): boolean {
+    return this.notificationEmissions > 0;
+  }
+
   capturePublication(
     input: PublicationInput,
     origin: string,
@@ -663,6 +667,7 @@ export class MastodonScenarioStore {
       existing ??
       ({
         id: String(5_000 + this.publications.length),
+        createdAt: new Date().toISOString(),
         status: input.status,
         inReplyToId: input.inReplyToId,
         visibility: input.visibility,
@@ -682,6 +687,7 @@ export class MastodonScenarioStore {
       status: {
         ...status,
         id: capture.id,
+        created_at: capture.createdAt,
         in_reply_to_id: capture.inReplyToId,
         in_reply_to_account_id: capture.inReplyToId
           ? mastodonFakeIds.organizerAccount
@@ -702,6 +708,7 @@ export class MastodonScenarioStore {
       return {
         ...status,
         id: publication.id,
+        created_at: publication.createdAt,
         in_reply_to_id: publication.inReplyToId,
         in_reply_to_account_id: publication.inReplyToId
           ? mastodonFakeIds.organizerAccount

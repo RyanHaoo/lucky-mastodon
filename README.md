@@ -105,7 +105,7 @@ complete user-visible behavior and required verification are available.
       actionable.
 - [ ] Deliver visibility-appropriate winner, no-winner, and failure notifications
       without redrawing after a result is determined.
-- [ ] Recover missed notifications and durable work after disconnects or restarts
+- [x] Recover missed notifications and durable work after disconnects or restarts
       without duplicate events or Bot posts.
 - [ ] Enforce organizer and Bot-wide outbound publication safety limits.
 - [ ] Provide responsive, accessible pending, success, failure, loading, and

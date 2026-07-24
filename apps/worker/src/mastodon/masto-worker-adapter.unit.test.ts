@@ -1,9 +1,9 @@
+import { EventEmitter } from "node:events";
 import { InstanceOperationError } from "@lucky-mastodon/mastodon";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mastoMocks = vi.hoisted(() => ({
   createRestAPIClient: vi.fn(),
-  createStreamingAPIClient: vi.fn(),
 }));
 
 vi.mock("masto", () => mastoMocks);
@@ -58,6 +58,39 @@ function createNotification(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function createStreamingNotification() {
+  const account = {
+    id: organizerAccount.id,
+    username: organizerAccount.username,
+    acct: organizerAccount.acct,
+    display_name: organizerAccount.displayName,
+    url: organizerAccount.url,
+  };
+  return {
+    id: "notification-1",
+    type: "mention",
+    account,
+    status: {
+      id: "status-1",
+      created_at: "2026-07-18T08:00:00.000Z",
+      uri: "https://social.example/users/organizer/statuses/status-1",
+      url: "https://social.example/@organizer/status-1",
+      visibility: "public",
+      spoiler_text: "Prize details",
+      content: "<p>Giveaway</p>",
+      account,
+      mentions: [
+        {
+          id: botAccount.id,
+          username: botAccount.username,
+          acct: botAccount.acct,
+          url: botAccount.url,
+        },
+      ],
+    },
+  };
+}
+
 function createRestFixtures() {
   const verifyCredentials = vi.fn().mockResolvedValue(botAccount);
   const notificationFetch = vi.fn().mockResolvedValue(createNotification());
@@ -108,18 +141,20 @@ function createRestFixtures() {
   };
 }
 
-function createAdapter() {
+function createAdapter(
+  overrides: Partial<Parameters<typeof createMastoWorkerAdapter>[0]> = {},
+) {
   return createMastoWorkerAdapter({
     mastodonOrigin: "https://social.example/some/path",
     mastodonApiOrigin: "http://mastodon-transport:4000/api",
     accessToken: "bot-token",
+    ...overrides,
   });
 }
 
 describe("Masto Worker adapter", () => {
   beforeEach(() => {
     mastoMocks.createRestAPIClient.mockReset();
-    mastoMocks.createStreamingAPIClient.mockReset();
   });
 
   afterEach(() => {
@@ -289,6 +324,21 @@ describe("Masto Worker adapter", () => {
     );
   });
 
+  it("handles an empty first-start baseline and an uncursored catch-up request", async () => {
+    const rest = createRestFixtures();
+    rest.notificationList.mockResolvedValue([]);
+    const adapter = createAdapter();
+
+    await expect(adapter.findNewestMentionNotificationId()).resolves.toBeNull();
+    await expect(adapter.listMentionNotificationsPage(null)).resolves.toEqual(
+      [],
+    );
+    expect(rest.notificationList).toHaveBeenLastCalledWith(
+      { types: ["mention"], limit: 80 },
+      undefined,
+    );
+  });
+
   it("classifies an uncertain publication failure as ambiguous", async () => {
     const rest = createRestFixtures();
     rest.publish.mockRejectedValueOnce({ response: { status: 503 } });
@@ -422,6 +472,44 @@ describe("Masto Worker adapter", () => {
     );
   });
 
+  it("returns a next cursor for a full Bot-status page and normalizes absent optional fields", async () => {
+    const rest = createRestFixtures();
+    rest.accountStatusesList.mockResolvedValue(
+      Array.from({ length: 40 }, (_, index) =>
+        createStatus({
+          id: `bot-status-${index + 1}`,
+          uri: "urn:status",
+          url: null,
+          inReplyToId: null,
+        }),
+      ),
+    );
+
+    const page = await createAdapter().listBotPublicationStatusesPage(
+      "bot-1",
+      null,
+    );
+
+    expect(page.statuses).toHaveLength(40);
+    expect(page.statuses[0]).toMatchObject({
+      uri: null,
+      url: null,
+      replyToStatusId: null,
+    });
+    expect(page.nextCursor).toBe("bot-status-40");
+  });
+
+  it("rejects an invalid Bot publication timestamp during reconciliation", async () => {
+    const rest = createRestFixtures();
+    rest.accountStatusesList.mockResolvedValue([
+      createStatus({ createdAt: "not-a-timestamp" }),
+    ]);
+
+    await expect(
+      createAdapter().listBotPublicationStatusesPage("bot-1", null),
+    ).rejects.toThrow("Published status timestamp is invalid");
+  });
+
   it("filters streaming events, normalizes notifications, and closes all streaming resources", async () => {
     const rest = createRestFixtures();
     rest.instanceFetch.mockResolvedValue({
@@ -429,23 +517,33 @@ describe("Masto Worker adapter", () => {
         urls: { streaming: "ws://mastodon-transport:4000/api/v1/streaming" },
       },
     });
-    const unsubscribe = vi.fn();
-    const close = vi.fn();
-    const subscription = {
-      async *[Symbol.asyncIterator]() {
-        yield { event: "status.update", payload: createStatus() };
-        yield { event: "notification", payload: createNotification() };
-      },
-      unsubscribe,
-    };
-    mastoMocks.createStreamingAPIClient.mockReturnValue({
-      user: { notification: { subscribe: () => subscription } },
-      close,
+    const socket = new FakeWebSocket();
+    const createWebSocket = vi.fn(() => {
+      queueMicrotask(() => socket.emit("open"));
+      return socket;
     });
-    const adapter = createAdapter();
-
-    const connection = await adapter.connectNotifications();
+    const connection = await createAdapter({
+      createWebSocket,
+    }).connectNotifications();
     const iterator = connection.notifications[Symbol.asyncIterator]();
+    socket.emit(
+      "message",
+      Buffer.from(
+        JSON.stringify({
+          event: "status.update",
+          payload: JSON.stringify(createStatus()),
+        }),
+      ),
+    );
+    socket.emit(
+      "message",
+      Buffer.from(
+        JSON.stringify({
+          event: "notification",
+          payload: JSON.stringify(createStreamingNotification()),
+        }),
+      ),
+    );
     await expect(iterator.next()).resolves.toEqual({
       done: false,
       value: expect.objectContaining({
@@ -455,19 +553,112 @@ describe("Masto Worker adapter", () => {
         }),
       }),
     });
+    socket.emit("close");
+    await expect(iterator.next()).rejects.toBeInstanceOf(
+      InstanceOperationError,
+    );
+
+    expect(createWebSocket).toHaveBeenCalledWith(
+      "ws://mastodon-transport:4000/api/v1/streaming",
+      ["bot-token"],
+    );
+    expect(socket.send).toHaveBeenCalledWith(
+      JSON.stringify({ type: "subscribe", stream: "user:notification" }),
+    );
+    connection.close();
+    expect(socket.close).toHaveBeenCalledOnce();
+  });
+
+  it("closes an established stream cleanly when its abort signal fires", async () => {
+    const rest = createRestFixtures();
+    rest.instanceFetch.mockResolvedValue({
+      configuration: { urls: { streaming: "ws://stream.test" } },
+    });
+    const socket = new FakeWebSocket();
+    const controller = new AbortController();
+    const connectionPromise = createAdapter({
+      createWebSocket: () => {
+        queueMicrotask(() => socket.emit("open"));
+        return socket;
+      },
+    }).connectNotifications(controller.signal);
+    const connection = await connectionPromise;
+    const iterator = connection.notifications[Symbol.asyncIterator]();
+
+    controller.abort();
+
     await expect(iterator.next()).resolves.toEqual({
       done: true,
       value: undefined,
     });
+    expect(socket.close).toHaveBeenCalledOnce();
+  });
 
-    expect(mastoMocks.createStreamingAPIClient).toHaveBeenCalledWith({
-      streamingApiUrl: "ws://mastodon-transport:4000/api/v1/streaming",
-      accessToken: "bot-token",
-      retry: false,
-      useInsecureAccessToken: false,
+  it.each(["close", "error"] as const)(
+    "classifies a pre-open WebSocket %s",
+    async (event) => {
+      const rest = createRestFixtures();
+      rest.instanceFetch.mockResolvedValue({
+        configuration: { urls: { streaming: "ws://stream.test" } },
+      });
+      const socket = new FakeWebSocket();
+      const result = createAdapter({
+        createWebSocket: () => {
+          queueMicrotask(() =>
+            event === "error"
+              ? socket.emit("error", new Error("socket unavailable"))
+              : socket.emit("close"),
+          );
+          return socket;
+        },
+      }).connectNotifications();
+
+      await expect(result).rejects.toBeInstanceOf(InstanceOperationError);
+    },
+  );
+
+  it("rejects an already-aborted stream connection", async () => {
+    const rest = createRestFixtures();
+    rest.instanceFetch.mockResolvedValue({
+      configuration: { urls: { streaming: "ws://stream.test" } },
     });
-    connection.close();
-    expect(unsubscribe).toHaveBeenCalledOnce();
-    expect(close).toHaveBeenCalledOnce();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      createAdapter({
+        createWebSocket: () => new FakeWebSocket(),
+      }).connectNotifications(controller.signal),
+    ).rejects.toBeInstanceOf(InstanceOperationError);
+  });
+
+  it.each([
+    Buffer.from("null"),
+    Buffer.from(JSON.stringify({ event: 1, payload: {} })),
+    Buffer.from(JSON.stringify({ event: "notification" })),
+  ])("rejects an invalid streaming envelope %#", async (payload) => {
+    const rest = createRestFixtures();
+    rest.instanceFetch.mockResolvedValue({
+      configuration: { urls: { streaming: "ws://stream.test" } },
+    });
+    const socket = new FakeWebSocket();
+    const connection = await createAdapter({
+      createWebSocket: () => {
+        queueMicrotask(() => socket.emit("open"));
+        return socket;
+      },
+    }).connectNotifications();
+    const iterator = connection.notifications[Symbol.asyncIterator]();
+
+    socket.emit("message", payload);
+
+    await expect(iterator.next()).rejects.toBeInstanceOf(
+      InstanceOperationError,
+    );
   });
 });
+
+class FakeWebSocket extends EventEmitter {
+  readonly send = vi.fn();
+  readonly close = vi.fn();
+}

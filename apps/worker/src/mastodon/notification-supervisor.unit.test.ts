@@ -103,6 +103,22 @@ describe("notification supervisor", () => {
     expect(dependencies.findNewestMentionNotificationId).not.toHaveBeenCalled();
   });
 
+  it("stores a zero cursor without replaying history when the first baseline is empty", async () => {
+    const controller = new AbortController();
+    const live = createNotification("live-1");
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn().mockResolvedValue(heldConnection([live])),
+      findCheckpoint: vi.fn().mockResolvedValue(null),
+      findNewestMentionNotificationId: vi.fn().mockResolvedValue(null),
+      onNotification: vi.fn(async () => controller.abort()),
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(dependencies.initializeCheckpoint).toHaveBeenCalledWith("0");
+    expect(dependencies.listMentionNotificationsPage).not.toHaveBeenCalled();
+  });
+
   it("buffers the stream, commits catch-up oldest-first, then flushes live notifications", async () => {
     const controller = new AbortController();
     const catchupOld = createNotification("catchup-2");
@@ -202,5 +218,82 @@ describe("notification supervisor", () => {
 
     expect(dependencies.recordRecoveryFailure).toHaveBeenCalledWith(failure);
     expect(sleep).toHaveBeenCalledWith(120_000, controller.signal);
+  });
+
+  it("closes a connection established after shutdown begins", async () => {
+    const controller = new AbortController();
+    const connection = heldConnection([]);
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn(async () => {
+        controller.abort();
+        return connection;
+      }),
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(dependencies.markRecoveryRecovered).not.toHaveBeenCalled();
+  });
+
+  it("skips an inclusive catch-up cursor and stops completion after abort", async () => {
+    const controller = new AbortController();
+    const cursor = createNotification("cursor-1");
+    const next = createNotification("cursor-2");
+    const onNotification = vi.fn(async () => controller.abort());
+    const dependencies = createDependencies(controller, {
+      listMentionNotificationsPage: vi.fn().mockResolvedValue([cursor, next]),
+      onNotification,
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(onNotification).toHaveBeenCalledWith(next, "catchup");
+    expect(onNotification).not.toHaveBeenCalledWith(cursor, "catchup");
+    expect(dependencies.markCatchupCompleted).not.toHaveBeenCalled();
+  });
+
+  it("handles a normally ended stream through the fallback recovery path", async () => {
+    const controller = new AbortController();
+    const connection: NotificationConnection = {
+      notifications: (async function* () {})(),
+      close: vi.fn(),
+    };
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn().mockResolvedValue(connection),
+      clock: undefined,
+      sleep: undefined,
+      recordRecoveryFailure: vi.fn(async () => {
+        controller.abort();
+        return { nextProbeAt: null };
+      }),
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(dependencies.recordRecoveryFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "notification_stream_ended" }),
+    );
+    expect(connection.close).toHaveBeenCalledOnce();
+  });
+
+  it("does not deliver buffered stream work after an external abort", async () => {
+    const controller = new AbortController();
+    const live = createNotification("live-after-abort");
+    const connection: NotificationConnection = {
+      notifications: (async function* () {
+        yield live;
+      })(),
+      close: vi.fn(),
+    };
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn().mockResolvedValue(connection),
+      markRecoveryRecovered: vi.fn(async () => controller.abort()),
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(dependencies.onNotification).not.toHaveBeenCalled();
+    expect(dependencies.recordRecoveryFailure).not.toHaveBeenCalled();
   });
 });

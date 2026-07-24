@@ -12,8 +12,10 @@ functional behavior.
 
 - Treat open-source development, community contributions, and single-host self-deployment as first-class goals; no specific cloud platform is a runtime prerequisite.
 - Use Docker, Next.js 16 App Router, exactly one standalone Node.js Worker, and PostgreSQL as the standard technology stack.
-- Use Masto.js for the persistent Mastodon connection. The project implements runtime supervision and data reliability boundaries around it, rather than implementing
-  WebSocket protocol parsing, basic reconnection, or resubscription itself.
+- Use Masto.js for Mastodon REST operations and the mature `ws` library for the
+  persistent notification WebSocket. The project-owned adapter parses the small
+  Mastodon streaming envelope, while the Worker supervisor owns reconnect,
+  catch-up, and durable handover.
 - Maintain Next.js, the Worker, and shared packages in one workspace-based repository with one lockfile, one application version, and one release lifecycle.
 - Build separate purpose-specific `web` and `worker` images from the same commit and application version, and deploy them only as one matched Compose release.
 - Prioritize low operational overhead, observability, and recoverability under low-frequency traffic. Single-host Docker Compose is the baseline deployment model.
@@ -72,8 +74,8 @@ source folders and catalog namespace names may evolve, but the app/package respo
 - `apps/web` owns the Next.js App Router application, pages and layouts, UI components, Server Actions, Route Handlers, sessions, browser-facing authorization, Mastodon
   OAuth callbacks, web health endpoints, static assets, and Next-specific localization integration. It must not own persistent connections, background task execution, or
   in-process fire-and-forget work.
-- `apps/worker` owns the one long-running Node.js Worker entry point, operational health server, Mastodon streaming connection, disconnect recovery, durable task execution,
-  scheduling, lease management, singleton enforcement, retries, and graceful shutdown. It must not expose the web application, browser session behavior, or OAuth callback
+- `apps/worker` owns the one long-running Node.js Worker entry point, operational health server, Mastodon streaming connection, disconnect recovery, pg-boss job execution,
+  scheduling, singleton enforcement, retries, and graceful shutdown. It must not expose the web application, browser session behavior, or OAuth callback
   routes.
 
 Each app owns its package manifest, app-specific runtime dependencies, TypeScript configuration, build command, tests, and runtime entry point. App-specific code remains in
@@ -83,8 +85,8 @@ the app even when it integrates with a shared external system.
 
 - `packages/domain` contains framework-neutral entities, value types, lifecycle rules, deterministic policies, use-case contracts, and structured result/error codes. It
   must not import Next.js, Express, database implementations, Masto.js types, or localization catalogs, and it must never produce user-facing localized text.
-- `packages/db` uses Drizzle ORM with node-postgres for PostgreSQL access and contains schema and migrations, repositories, transaction helpers, durable-task persistence,
-  locking primitives, the instance-connection registry, global Mastodon
+- `packages/db` uses Drizzle ORM with node-postgres for PostgreSQL access and contains schema and migrations, repositories, transaction helpers, pg-boss integration and the
+  one-time legacy-task migration bridge, locking primitives, the instance-connection registry, global Mastodon
   identities and connection-scoped representations, and other persistence
   infrastructure used by both apps. It must not contain HTTP, UI,
   streaming-supervisor, or presentation behavior.
@@ -95,7 +97,7 @@ the app even when it integrates with a shared external system.
   that an app maps to localization keys.
 - `packages/mastodon` contains only Mastodon logic that is genuinely shared by multiple workspaces, such as project-owned boundary types, identity and instance
   normalization, common REST contracts, and shared error or compatibility classification. It must not become a container for app-specific workflows. Streaming subscriptions,
-  ping/pong supervision, catch-up recovery, and Worker retry state remain in `apps/worker`; OAuth Route Handlers, browser redirects, and web session behavior remain in
+  connection supervision, catch-up recovery, and Worker retry state remain in `apps/worker`; OAuth Route Handlers, browser redirects, and web session behavior remain in
   `apps/web`. Masto.js types must be converted at the adapter boundary and must not leak into `packages/domain`.
 
 Packages must not import from apps, and package dependencies must remain acyclic and explicit. A generic catch-all shared package is not allowed. New shared packages require
@@ -149,8 +151,9 @@ Browser
        -> OpenAI-compatible model service (only after explicit disclosure and request)
 
 Worker
-  -> Masto.js -> Mastodon Streaming API notification WebSocket
-  -> PostgreSQL durable tasks and event state
+  -> ws -> Mastodon Streaming API notification WebSocket
+  -> PostgreSQL pg-boss jobs and event state
+  -> Masto.js -> Mastodon REST API
   -> Instance-connection registry -> Mastodon event REST client
   -> Bot publication adapter / drand
 ```
@@ -237,10 +240,11 @@ The notification stream supervisor and task execution loop run concurrently insi
 
 The Worker is responsible for:
 
-- Establishing and restoring the Bot's persistent Mastodon notification connection through Masto.js, supervised by the Worker supervisor.
+- Establishing the Bot's persistent Mastodon notification connection through
+  `ws`, with restoration supervised by the Worker.
 - Persisting inbound notifications and creating subsequent domain tasks.
-- Claiming due tasks and advancing event lifecycles, candidate freezing, randomness-source waiting, and result notifications.
-- Performing retries, mutual exclusion, lease renewal, and failure recording.
+- Consuming due pg-boss jobs and advancing event lifecycles, candidate freezing, randomness-source waiting, and result notifications.
+- Applying product retry decisions, mutual exclusion, resumable business state, and failure recording around pg-boss's queue lifecycle.
 - Normalizing and persisting the target post's visible body, content warning,
   and publication instant during mention ingestion so later web assistance
   reads an immutable, server-owned source snapshot rather than browser input.
@@ -264,42 +268,41 @@ The repository structure above defines catalog ownership and sharing. Exact cata
 
 ### Persistent Notification Connection
 
-The normal path does not poll notifications periodically. The Worker uses the streaming client from
-[Masto.js](https://github.com/neet/masto.js) to establish a notification-only WebSocket:
+The normal path does not poll notifications periodically. The Worker uses the
+[`ws`](https://github.com/websockets/ws) client to establish a
+notification-only WebSocket after discovering the streaming origin through a
+Masto.js REST read:
 
 ```ts
-import { createStreamingAPIClient } from "masto";
-
-const streaming = createStreamingAPIClient({
-  streamingApiUrl,
-  accessToken: botUserToken,
-  retry: maxAttemptsPerCycle,
-});
-
-const subscription = streaming.user.notification.subscribe();
-
-for await (const event of subscription) {
-  await persistInboundNotification(event);
-}
+const socket = new WebSocket(
+  new URL("/api/v1/streaming", streamingApiUrl),
+  [botUserToken],
+);
+socket.send(JSON.stringify({
+  type: "subscribe",
+  stream: "user:notification",
+}));
 ```
 
 The Worker first discovers the streaming origin from `configuration.urls.streaming` in the instance information. If the instance does not provide a separate address,
-it uses the regular instance address and the official redirect semantics. Masto.js connects to `/api/v1/streaming` and subscribes to `user:notification`, not the full
+it uses the regular instance address and the official redirect semantics. The adapter connects to `/api/v1/streaming` and subscribes to `user:notification`, not the full
 home timeline. The Bot user token must have the `read:statuses` and `read:notifications` scopes. The token must be transmitted through Mastodon's officially supported
 `Sec-WebSocket-Protocol`; it must not use an `access_token` URL query parameter that could enter access logs.
 
-### Masto.js Adapter Boundary
+### Mastodon Adapter Boundary
 
-Masto.js is responsible for:
+Masto.js is responsible for typed Mastodon REST operations. `ws` is responsible
+for the WebSocket handshake and transport events. The Worker adapter is
+responsible for:
 
-- The WebSocket handshake, Mastodon streaming envelope parsing, and notification type conversion.
+- Mastodon streaming envelope parsing and notification type conversion.
 - Notification-only subscription.
-- Exponential-backoff reconnection after a connection closes.
-- Automatic resubscription after establishing a new connection.
-- A closable client and asynchronous event iteration interface.
+- A closable asynchronous event-iteration interface.
+- Classifying stream closure as a recoverable connection loss so the supervisor
+  performs REST catch-up before opening and subscribing a fresh socket.
 
 Domain logic must not depend directly on Masto.js types. At the boundary, the Mastodon adapter converts library events into the project's own inbound notification data
-structure, allowing the client to be tested, upgraded, or replaced. Masto.js does not access PostgreSQL and is not responsible for cursors, event replay, task creation,
+structure, allowing either client to be tested, upgraded, or replaced. Neither Masto.js nor `ws` accesses PostgreSQL or owns cursors, event replay, task creation,
 idempotency, or Worker singleton enforcement.
 
 After receiving an event, the stream consumer only parses, validates, and persists it. It does not execute time-consuming business work inside the connection read loop:
@@ -316,17 +319,17 @@ return the existing result and must not create a duplicate event, count an inter
 
 A stable persistent connection is a supervised, recoverable runtime state, not an assumption that TCP never closes:
 
-- Masto.js handles exponential-backoff reconnection and resubscription within one client lifecycle.
-- Each client permits only a bounded number of consecutive retries. After reaching the limit, the Worker supervisor closes that client and starts another connection cycle
-  using a jittered strategy with a maximum delay, avoiding either an unbounded rapid retry loop or unbounded backoff.
-- The Worker records the connection establishment time, latest ping/pong or event time, consecutive failure count, and current streaming origin.
-- The adapter exposes ping/pong through Masto.js's custom WebSocket implementation hook. If no pong arrives before the liveness timeout, it closes the client and lets the
-  normal recovery flow take over, preventing a half-open connection from hanging indefinitely.
+- A socket close ends that connection cycle. The Worker supervisor performs
+  durable REST catch-up, waits according to its bounded backoff policy, and
+  establishes and subscribes a fresh socket without manual input.
+- The Worker records connection and catch-up failure state through content-free
+  diagnostics.
 - Authentication failure, insufficient scopes, or an instance that explicitly does not support streaming causes a visible blocked state and an administrator notification;
   the Worker must not retry these failures indefinitely at high frequency.
 - Connection preflight checks and handshake errors distinguish permanent failures from transient failures. `401` and `403` do not enter blind retries, `429` honors
   `Retry-After`, and only network failures, `5xx` responses, and abnormal closures enter the reconnection policy.
-- On `SIGTERM`, the Worker stops claiming new tasks, closes the persistent connection through Masto.js `close()`, and completes database transactions already being
+- On `SIGTERM`, the Worker stops accepting new jobs, closes the persistent `ws`
+  connection, and completes database transactions already being
   committed within the grace period.
 
 ### Disconnect Recovery and Gap-Free Handover
@@ -359,7 +362,8 @@ one lower-layer event client resolved by the event's required instance
 connection. The configured origin may use `MASTODON_API_ORIGIN` as a trusted
 server-side transport override; dynamically encountered origins retain guarded
 HTTPS, DNS, redirect, timeout, and response-size enforcement. Masto.js remains
-limited to the Bot notification channel and Bot publication.
+limited to Bot-account REST reads and Bot publication; the notification stream
+uses `ws`.
 
 The target resolver reads a known connection-scoped status ID directly and
 validates its canonical URI, URL, author, and visibility. It uses
@@ -394,13 +398,11 @@ The counters are stored in PostgreSQL so a Worker restart cannot reset them. If 
 
 PostgreSQL stores event domain data, global identities, connection-scoped
 representations, encrypted authorization data, audit information, inbound notifications, processing positions, and recoverable
-task state. The task table is the source of truth for work and supports at least:
-
-- Stable task IDs, task types, and idempotency keys.
-- `run_at`, priority, attempt count, and maximum attempt count.
-- Claimant, lease expiration, and heartbeat.
-- Success, retryable failure, and terminal failure states.
-- The minimum necessary error summary and a manual retry entry point.
+task state. pg-boss in the existing database is the source of truth for queued
+work. Jobs carry stable type and entity identifiers, use `startAfter` for
+scheduling, and store only content-free failure metadata. Business rows retain
+the resumable cursor, publication uncertainty, captured recovery boundaries,
+and stable terminal result codes; queue attempts never define product failure.
 
 The pre-publication MVP migration history is one generated fresh baseline.
 Local and staging databases are reset before applying it; there is no legacy
@@ -441,12 +443,18 @@ concurrent or recovered submission returns the event already associated with
 that link and creates no new credential, event, or task; target-post and task
 uniqueness remain defense-in-depth constraints.
 
-The task executor uses transactions and row locks to claim tasks safely. After a process crash, the restarted Worker can reclaim a task whose lease has expired.
-PostgreSQL `LISTEN/NOTIFY` may provide a low-latency wake-up signal for new tasks, but it does not replace the durable task table. The Worker must also scan due tasks
-periodically to recover from lost transient notifications.
+The Worker uses pg-boss as its PostgreSQL-backed durable queue. Application
+migrations install and verify the queue schema and named primary/dead-letter
+queues; runtime starts pg-boss with schema creation and migration disabled.
+Business writes and job publication share the same PostgreSQL transaction.
+pg-boss supervision, retry metadata, and `LISTEN/NOTIFY` wakeups provide crash
+recovery without an application-owned claim loop.
 
-Time-consuming operations are decomposed into small, idempotent, durable tasks, such as paginated interaction collection, snapshot construction, randomness-source waiting,
-and notification publishing. Tasks resume from saved state rather than depending on process memory, a single timer, or one function invocation completing the entire operation.
+Time-consuming operations are decomposed into small, idempotent pg-boss jobs,
+such as paginated interaction collection, snapshot construction,
+randomness-source waiting, and notification publishing. Jobs resume from saved
+business state rather than depending on process memory, a single timer, or one
+function invocation completing the entire operation.
 
 Candidate freezing uses one resumable collection pass through the event's
 connection. The system records the pass start and completion times, persists each completed page and its continuation cursor, and
@@ -454,11 +462,15 @@ does not refresh completed pages during that pass. A failed page may be retried 
 An account that satisfies the selected interaction requirement at the start of the pass and retains every required interaction until completion must be present in the
 frozen candidate list unless a fixed exclusion applies. The implementation does not promise a specific outcome for eligibility-relevant interactions or block state that
 changes after the pass begins.
-If the pass cannot complete within its retry policy, the event enters freeze failure handling instead of silently starting a new collection pass.
+If a recoverable organizer read blocks the pass, the event captures the
+configured freeze-recovery duration and absolute boundary once. It resumes from
+the saved cursor before that boundary. At or after the boundary it enters
+freeze failure without silently starting a new collection pass.
 
 ## Lifecycle Scheduling
 
-The Worker advances events based on `run_at` in the task table and does not depend on an external platform Cron:
+The Worker advances events from pg-boss `startAfter` schedules and does not
+depend on an external platform Cron:
 
 - Creating an event writes its stable closing task.
 - If the current deadline is at least the configured authorization-check lead
@@ -476,6 +488,21 @@ Web parses `EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS` as a positive signed
 the atomic event-creation transaction. Worker executes the persisted task
 schedule and does not read this setting. Changing it does not rewrite existing
 tasks.
+
+Worker parses `CREATION_LINK_VALIDITY_SECONDS` and
+`FREEZE_RECOVERY_WINDOW_SECONDS` as positive integer seconds, defaulting to
+`172800` and `86400`. Creation-link validity is captured from the first
+accepted/reconciled creation-link publication. Freeze recovery duration is
+captured from the first blocked freeze attempt. Later environment changes do
+not rewrite either boundary.
+
+Every Mastodon operation returns one stable classification: success,
+recoverable definite, recoverable ambiguous, or permanent. Definite failures
+enter a connection-and-operation-family recovery episode. Ambiguous writes
+reconcile before retry. Permanent outcomes never enter retry or recovery.
+Recovery rows are isolated by `(instanceConnectionId, operationFamily)`, so Bot
+streaming, Bot REST publication, organizer setup, authorization, and freezing
+cannot close one another's episode.
 
 Every state transition must be protected by database transactions, version numbers, or conditional updates to prevent concurrent task execution or re-entry inside the
 Worker from freezing candidates, drawing a result, or publishing a post more than once.
@@ -528,9 +555,10 @@ Durable task payloads carry internal IDs, not credentials.
 
 | Dependency | Purpose | Failure Principle |
 | --- | --- | --- |
-| PostgreSQL | Domain data, sessions, inbound events, tasks, cursors, and audit records | Do not advance the cursor or state when a write fails; provide backup and recovery procedures. |
-| Masto.js | Notification-only WebSocket client and event types | Pin the version and isolate it behind the project adapter; library reconnection does not replace durable catch-up recovery. |
-| Mastodon Streaming API | Real-time Bot notification entry point | Connect through Masto.js; supervise connection health and perform disconnect recovery; expose authentication or compatibility failures. |
+| PostgreSQL and pg-boss | Domain data, sessions, inbound receipts, jobs, recovery episodes, cursors, and audit records | Commit domain state and jobs atomically; migrate before runtime; inspect backlog/dead-letter counts without payload leakage. |
+| Masto.js | Typed Mastodon REST client | Pin the version and isolate it behind the project adapter. |
+| ws | Notification-only WebSocket transport | Pin the version and isolate streaming-envelope parsing, closure classification, and subscription behind the Worker adapter. |
+| Mastodon Streaming API | Real-time Bot notification entry point | Connect through `ws`; supervise connection health and perform disconnect recovery; expose authentication or compatibility failures. |
 | Mastodon REST API | OAuth, disconnect recovery, interaction snapshots, block reads, and post publishing | Retry safely; persistent failure marks the event as failed rather than guessing a result. |
 | drand Quicknet | Public randomness and verification material | Pin the complete Quicknet endpoint, chain hash, and public key in code; verify metadata and beacons; do not change the frozen candidate list when retrieval fails. |
 | OpenAI-compatible model service | User-requested form proposals | Require a hoster-declared zero-retention/no-training policy, send only normalized content warning and visible body, bound and classify failures, and preserve manual creation. |
@@ -565,14 +593,16 @@ Random selection follows versioned, deterministic, public rules so that the same
 
 ## Pre-Launch Validation Priorities
 
-- On the target Mastodon instance, validate OAuth scopes, OAuth application setup, streaming origin discovery, the Masto.js notification-only WebSocket,
-  subprotocol authentication, ping/pong, notification catch-up pagination, block reads, and reply behavior under every visibility level.
+- On the target Mastodon instance, validate OAuth scopes, OAuth application setup, streaming origin discovery, the `ws` notification-only WebSocket,
+  subprotocol authentication, closure detection, notification catch-up pagination, block reads, and reply behavior under every visibility level.
 - Deliberately disconnect the network, restart the Worker, and publish multiple mentions during the disconnect window. Confirm that REST catch-up neither loses nor
   processes events twice.
-- Simulate a half-open connection with no pong, exhausted Masto.js retries, authentication failure, consecutive `5xx` responses, rate limiting, and streaming origin changes.
-  Verify client reconstruction, supervision, backoff, and alerting.
-- Confirm that a second Worker cannot acquire the deployment-wide advisory lock and exits before consuming the stream or claiming tasks. Validate task-lease recovery and
-  idempotency after Worker restarts, duplicate notifications, duplicate tasks, external API timeouts, and post-publication failures.
+- Simulate connection closure/reset, authentication failure, consecutive `5xx`
+  responses, rate limiting, and streaming-origin changes. Verify client
+  reconstruction, catch-up, supervision, backoff, and alerting.
+- Confirm that a second Worker cannot acquire the deployment-wide advisory lock and exits before consuming the stream or accepting jobs. Validate pg-boss crash recovery and
+  idempotency after Worker restarts, duplicate notifications, duplicate jobs,
+  external API timeouts, and post-publication failures.
 - Run authorization tests against creation and public-detail endpoints. Confirm
   that the frontend and application APIs cannot read authorization material or
   internal task information without permission.

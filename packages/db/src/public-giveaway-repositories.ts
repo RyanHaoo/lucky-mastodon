@@ -3841,6 +3841,48 @@ export class PublicGiveawayRepository {
     });
   }
 
+  async markResultPublicationFailed(
+    eventId: string,
+    publicationId: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    return this.database.transaction(async (transaction) => {
+      const [event] = await transaction
+        .update(schema.publicGiveaways)
+        .set({
+          resultPublicationId: publicationId,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.publicGiveaways.eventId, eventId),
+            eq(schema.publicGiveaways.state, "drawn"),
+          ),
+        )
+        .returning({ eventId: schema.publicGiveaways.eventId });
+      if (event) {
+        await transaction
+          .update(schema.eventAuthorizations)
+          .set({ credentialState: "cleanup_pending", revokedAt: now })
+          .where(
+            and(
+              eq(schema.eventAuthorizations.eventId, eventId),
+              eq(schema.eventAuthorizations.credentialState, "active"),
+            ),
+          );
+        await this.enqueueInTransaction(
+          transaction,
+          {
+            taskType: "cleanup_event_authorization",
+            entityId: eventId,
+          },
+          now,
+        );
+      }
+      return event !== undefined;
+    });
+  }
+
   async createWinnerResult(input: {
     result: typeof schema.winnerResults.$inferInsert;
     winners: { accountId: string; winnerPosition: number }[];

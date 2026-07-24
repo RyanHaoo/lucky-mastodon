@@ -93,6 +93,7 @@ export interface MastodonFaultSnapshot extends MastodonFaultConfiguration {
 
 export interface CapturedMastodonPublication {
   readonly id: string;
+  readonly createdAt: string;
   readonly status: string;
   readonly inReplyToId: string | null;
   readonly visibility: MastodonVisibility;

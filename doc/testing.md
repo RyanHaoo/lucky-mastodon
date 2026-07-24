@@ -134,10 +134,10 @@ not per unit test. Migrations are applied from an empty database before
 repository behavior is verified.
 
 Ordinary repository tests may use transaction rollback where every operation
-shares one connection. Migrations, advisory locks, task leases, concurrent
-claims, and connection-loss behavior require isolated database state and
-multiple real connections. Integration setup must not depend on a developer
-database or the normal Compose volume.
+shares one connection. Migrations, advisory locks, pg-boss scheduling,
+concurrent execution, and connection-loss behavior require isolated database
+state and multiple real connections. Integration setup must not depend on a
+developer database or the normal Compose volume.
 
 Drizzle ORM with node-postgres is the selected persistence stack. Integration
 tests verify generated and custom migrations, constraints, mappings,
@@ -189,6 +189,16 @@ tokens that were not granted `read:search`. This makes the configured-origin
 system journey prove direct status lookup rather than passing through an
 over-permissive fake. Dynamically registered applications retain the complete
 resolution scope set.
+
+Instance-outage tests use typed fault controls only through
+`createLocalTestClient`. A fault is scoped by logical origin, protocol phase,
+and derived operation family. Controls cover timeout, reset, active-stream
+disconnect, maintenance, rate limit with `Retry-After`, partial pages,
+accepted-then-lost writes, permanent rejection, idempotency-window expiry, and
+explicit recovery. System coverage includes same-origin and different-origin
+flows, stream/REST catch-up overlap, OAuth restart, exact confirmation-draft
+restoration, freeze delay and resumption, permanent first-response outcome, and
+existing-event publication failure visibility.
 
 The code-pinned Quicknet boundary is covered by Worker unit tests for its full
 endpoint, chain identity, signature verification, and one-shot deployment

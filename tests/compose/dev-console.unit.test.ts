@@ -20,6 +20,7 @@ function createClient(): LocalTestClient {
     })),
     configureMastodonFault: vi.fn(),
     clearMastodonFault: vi.fn(),
+    emitMastodonNotification: vi.fn(),
     configureModel: vi.fn(async ({ scenario, delayMs = 0 }) => ({
       scenario,
       delayMs,
@@ -30,6 +31,7 @@ function createClient(): LocalTestClient {
       creationUrl: "http://127.0.0.1:3100/zh-CN/create/token",
     })),
     prepareUnsupportedFlow: vi.fn(async () => undefined),
+    waitForCreationLink: vi.fn(),
     readState: vi.fn(
       async (): Promise<SanitizedLocalTestState> => ({
         mastodon: {

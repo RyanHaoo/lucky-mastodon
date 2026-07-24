@@ -7,7 +7,7 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
 | Package | Owns | Must not own |
 | --- | --- | --- |
 | `domain` | Framework-neutral entities, value objects, policies, state transitions, contracts, and stable result or error codes | HTTP, React, Next.js, Express, PostgreSQL access, Mastodon transport, provider/model output, prompts, or translated copy |
-| `db` | PostgreSQL schema and migrations, repositories, persistence mappings, source snapshots, atomic per-link counters, confirmation transactions, leases, locks, and durable task storage | UI, HTTP routes, Mastodon streaming, model transport, transient drafts/provenance, or product policy that can remain persistence-neutral |
+| `db` | PostgreSQL schema and migrations, repositories, persistence mappings, source snapshots, atomic per-link counters, confirmation transactions, locks, pg-boss job publication, and durable recovery state | UI, HTTP routes, Mastodon streaming, model transport, transient drafts/provenance, or product policy that can remain persistence-neutral |
 | `i18n` | Framework-neutral locale definitions, catalog access, shared message types, and licensed CLDR-derived timezone label resources | `next-intl`, React, Next.js routing, application rendering, timezone offset calculation, or civil-time validation |
 | `mastodon` | Genuinely shared Mastodon contracts, canonical actor/status normalization, guarded origin policy and transport, instance OAuth/API adapters, REST adapter behavior, and external error classification | Worker streaming lifecycle, recovery loops, web OAuth/session behavior, model prompts/transport, or domain policy |
 
@@ -41,6 +41,14 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
   `packages/db`. Reservation is a conditional update against a valid unused
   link; confirmation locks used or unused links and returns the associated
   event on recovery without replacing credentials or inserting duplicate tasks.
+- Publish pg-boss jobs in the same PostgreSQL transaction as the business state
+  that makes them necessary. Payloads contain stable identifiers only. Queue
+  schema migration is an application-migration responsibility; shared runtime
+  repositories must not create or upgrade pg-boss schemas or reintroduce the
+  legacy durable-task executor.
+- Persist instance recovery by opaque connection and operation family.
+  Candidate-page checkpoints, publication uncertainty, and terminal stable
+  codes belong in PostgreSQL; raw provider errors and protected content do not.
 - Persist only the permitted target-post source snapshots and durable attempt
   count. Model prompts, completions, draft values, field provenance, browser
   timezone state, timeout state, and raw provider errors must not enter package

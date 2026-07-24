@@ -13,7 +13,10 @@ import {
   bridgeLegacyDurableTasks,
   migrateDatabase,
 } from "../src/migrate.js";
-import { createPublicGiveawayDatabase } from "../src/public-giveaway-repositories.js";
+import {
+  createPublicGiveawayDatabase,
+  PublicGiveawayRepository,
+} from "../src/public-giveaway-repositories.js";
 import { durableTasks } from "../src/schema.js";
 
 const connectionString = inject("databaseUrl");
@@ -24,6 +27,7 @@ const migrationsFolder = path.resolve(
 const pool = new Pool({ connectionString });
 const database = createPublicGiveawayDatabase(pool);
 const queue = createJobQueue(connectionString, "producer");
+const repository = new PublicGiveawayRepository(database, queue);
 
 beforeAll(async () => {
   await migrateDatabase({ connectionString, migrationsFolder });
@@ -143,5 +147,156 @@ describe("legacy durable-task bridge", () => {
         key: `close_public_giveaway:${eventId}`,
       }),
     ).resolves.toHaveLength(0);
+  });
+
+  it("translates every supported legacy payload shape without duplicating receipts", async () => {
+    const suffix = randomUUID();
+    const connection = await repository.createOrGetMastodonInstanceConnection({
+      instanceOrigin: `https://${suffix}.legacy.test`,
+      credentialSource: "configured",
+      registrationKey: `legacy-${suffix}`,
+      redirectUri: "https://giveaway.test/api/auth/mastodon/callback",
+      scopeSet: ["read:accounts"],
+      registrationVersion: "v1",
+    });
+    const identity = await repository.upsertAccountIdentity({
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `organizer-${suffix}`,
+      acct: `organizer-${suffix}`,
+    });
+    if (identity.kind !== "resolved") throw new Error("test account conflict");
+
+    const notificationId = `legacy-notification-${suffix}`;
+    const representativeFeedbackPayload = {
+      recipientAccountId: identity.account.accountId,
+      replyToStatusId: `feedback-${suffix}`,
+      classification: "private_event",
+    };
+    const eventTaskTypes = [
+      "publish_event_notification",
+      "close_public_giveaway",
+      "check_event_authorization",
+      "wait_public_randomness",
+      "publish_result_notification",
+      "cleanup_event_authorization",
+    ] as const;
+    const classificationFeedback = [
+      "private_event",
+      "direct_mention",
+      "unsupported_instance",
+      "boost_eligibility",
+      "editing",
+      "cancellation",
+      "llm_parsing",
+    ] as const;
+    const instanceFeedback = [
+      "instance_origin_blocked",
+      "instance_destination_unsafe",
+      "instance_oauth_metadata_incompatible",
+      "instance_network_error",
+      "instance_response_invalid",
+      "instance_denied",
+      "instance_identity_mismatch",
+    ] as const;
+    const taskFixtures = [
+      {
+        taskType: "process_mention_notification",
+        payload: { notificationId },
+      },
+      {
+        taskType: "publish_unsupported_feedback",
+        payload: representativeFeedbackPayload,
+      },
+      {
+        taskType: "publish_creation_link",
+        payload: { creationLinkId: randomUUID() },
+      },
+      ...eventTaskTypes.map((taskType) => ({
+        taskType,
+        payload: { eventId: randomUUID() },
+      })),
+      {
+        taskType: "publish_authorization_renewal",
+        payload: { renewalLinkId: randomUUID() },
+      },
+      {
+        taskType: "freeze_favorite_candidates",
+        payload: { eventId: randomUUID(), snapshotId: randomUUID() },
+      },
+      {
+        taskType: "finalize_public_giveaway_snapshot",
+        payload: { eventId: randomUUID(), snapshotId: randomUUID() },
+      },
+      ...classificationFeedback.map((classification, index) => ({
+        taskType: "publish_unsupported_feedback",
+        payload: {
+          recipientAccountId: identity.account.accountId,
+          replyToStatusId: `classification-${index}-${suffix}`,
+          classification,
+        },
+      })),
+      ...instanceFeedback.map((instanceCode, index) => ({
+        taskType: "publish_unsupported_feedback",
+        payload: {
+          recipientAccountId: identity.account.accountId,
+          replyToStatusId: `instance-${index}-${suffix}`,
+          instanceCode,
+        },
+      })),
+    ] as const;
+    const taskIds = taskFixtures.map(() => randomUUID());
+    await database.insert(durableTasks).values(
+      taskFixtures.map((fixture, index) => ({
+        taskId: taskIds[index],
+        taskType: fixture.taskType,
+        idempotencyKey: `legacy-matrix-${index}-${suffix}`,
+        payload: fixture.payload,
+        state: "pending" as const,
+      })),
+    );
+
+    await expect(bridgeLegacyDurableTasks(database, queue)).resolves.toBe(
+      taskFixtures.length,
+    );
+    const stored = await database
+      .select()
+      .from(durableTasks)
+      .where(inArray(durableTasks.taskId, taskIds));
+    expect(stored).toHaveLength(taskFixtures.length);
+    expect(stored.every((task) => task.migratedJobId !== null)).toBe(true);
+  });
+
+  it.each([
+    {
+      taskType: "process_mention_notification",
+      payload: {},
+    },
+    {
+      taskType: "publish_creation_link",
+      payload: { creationLinkId: "not-a-uuid" },
+    },
+    {
+      taskType: "publish_unsupported_feedback",
+      payload: {
+        recipientAccountId: randomUUID(),
+        replyToStatusId: "status",
+      },
+    },
+  ] as const)("rejects malformed legacy payload %#", async (fixture) => {
+    const taskId = randomUUID();
+    await database.insert(durableTasks).values({
+      taskId,
+      taskType: fixture.taskType,
+      idempotencyKey: `legacy-invalid-${taskId}`,
+      payload: fixture.payload,
+      state: "pending",
+    });
+
+    await expect(bridgeLegacyDurableTasks(database, queue)).rejects.toThrow(
+      "LEGACY_TASK_TRANSLATION_INVALID",
+    );
+    await database
+      .delete(durableTasks)
+      .where(inArray(durableTasks.taskId, [taskId]));
   });
 });

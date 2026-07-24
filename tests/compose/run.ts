@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import {
   verifyComposeLogsContainNoProtectedValues,
   verifyModelFakePrivacyState,
+  verifyRecoveryDiagnostics,
   verifyWorkerLifecycle,
 } from "./assertions.ts";
 import { CommandRunner } from "./command.ts";
@@ -31,23 +32,27 @@ async function main(): Promise<void> {
 
   try {
     const webOrigin = await startComposeStack(runner);
-    await runner.run(
-      process.execPath,
-      [playwrightCli, "test", "--config", playwrightConfig],
-      {
-        environment: {
-          EXTERNAL_FAKE_ORIGIN: context.externalFakeOrigin,
-          PLAYWRIGHT_BASE_URL: webOrigin,
-          PLAYWRIGHT_DATABASE_URL: context.databaseUrl,
-          PLAYWRIGHT_OTHER_MASTODON_ORIGIN: context.otherMastodonOrigin,
-          TEST_ARTIFACTS_DIR: path.join(
-            context.artifactDirectory,
-            "playwright",
-          ),
-        },
+    const playwrightArguments = [
+      playwrightCli,
+      "test",
+      "--config",
+      playwrightConfig,
+    ];
+    const testGrep = process.env.PLAYWRIGHT_TEST_GREP?.trim();
+    if (testGrep) {
+      playwrightArguments.push("--grep", testGrep);
+    }
+    await runner.run(process.execPath, playwrightArguments, {
+      environment: {
+        EXTERNAL_FAKE_ORIGIN: context.externalFakeOrigin,
+        PLAYWRIGHT_BASE_URL: webOrigin,
+        PLAYWRIGHT_DATABASE_URL: context.databaseUrl,
+        PLAYWRIGHT_OTHER_MASTODON_ORIGIN: context.otherMastodonOrigin,
+        TEST_ARTIFACTS_DIR: path.join(context.artifactDirectory, "playwright"),
       },
-    );
+    });
     await verifyModelFakePrivacyState(context.externalFakeOrigin, 0);
+    await verifyRecoveryDiagnostics(runner, context);
     await verifyComposeLogsContainNoProtectedValues(runner, context);
     await verifyWorkerLifecycle(runner);
     console.info("Compose system verification passed.");

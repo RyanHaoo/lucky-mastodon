@@ -168,6 +168,65 @@ describe("classifyInstanceOutcome", () => {
     });
   });
 
+  it.each([
+    [{ status: 503 }, INSTANCE_FAILURE_CODES.serverUnavailable],
+    [{ statusCode: 503 }, INSTANCE_FAILURE_CODES.serverUnavailable],
+    [{ code: "ENETDOWN" }, INSTANCE_FAILURE_CODES.connection],
+    [{ code: "EPIPE" }, INSTANCE_FAILURE_CODES.connection],
+    [{ code: "unrecognized_transport_code" }, INSTANCE_FAILURE_CODES.unknown],
+    [null, INSTANCE_FAILURE_CODES.unknown],
+  ])("reads alternate transport failure shapes %#", (error, code) => {
+    expect(
+      classifyInstanceOutcome({
+        outcome: "failure",
+        operation: "read",
+        error,
+      }),
+    ).toMatchObject({ code });
+  });
+
+  it.each([
+    { response: { status: 429, headers: { "retry-after": "5" } } },
+    { response: { status: 429, headers: { "Retry-After": "5" } } },
+  ])("reads Retry-After from a plain header map %#", (error) => {
+    const now = new Date("2026-07-24T10:00:00.000Z");
+    expect(
+      classifyInstanceOutcome({
+        outcome: "failure",
+        operation: "read",
+        now,
+        error,
+      }),
+    ).toMatchObject({
+      retryAfterAt: new Date("2026-07-24T10:00:05.000Z"),
+    });
+  });
+
+  it.each([
+    { response: { status: 429 } },
+    { response: { status: 429, headers: { get: () => null } } },
+    { response: { status: 429, headers: { "retry-after": 5 } } },
+  ])("ignores absent or non-string Retry-After headers %#", (error) => {
+    expect(
+      classifyInstanceOutcome({
+        outcome: "failure",
+        operation: "read",
+        error,
+      }),
+    ).not.toHaveProperty("retryAfterAt");
+  });
+
+  it("ignores a numeric Retry-After outside the safe integer range", () => {
+    expect(
+      classifyInstanceOutcome({
+        outcome: "failure",
+        operation: "read",
+        retryAfter: "999999999999999999999999999999999999",
+        error: { status: 429 },
+      }),
+    ).not.toHaveProperty("retryAfterAt");
+  });
+
   it.each(["", "-1", "1.5", "1e3", "not-a-date"])(
     "ignores invalid Retry-After value %#",
     (retryAfter) => {

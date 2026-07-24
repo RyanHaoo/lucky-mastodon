@@ -26,8 +26,23 @@ operational liveness interface only.
 - Every supported mention resolves one authoritative source connection before
   creating a link. Dynamically discovered origins complete guarded compatibility
   and registration first; the configured origin uses hoster-provided client
-  credentials. Terminal or third-attempt failures send one content-free direct
-  Bot response; never log Mastodon payloads or secrets.
+  credentials. Permanent failures send one content-free direct Bot response
+  when delivery remains possible; recoverable instance outages retain durable
+  work until service returns. Never log Mastodon payloads or secrets.
+- Use pg-boss for all durable Worker execution. Queue schema installation and
+  migration belong to the one-shot database migration command; runtime starts
+  with schema migration disabled. Do not add an application-owned poller,
+  claimant, lease heartbeat, generic attempt ceiling, or in-memory outage
+  queue.
+- Persist notification receipts before processing and resume REST catch-up from
+  committed cursors. Scope recovery by instance connection and operation
+  family so one unavailable origin cannot block healthy work.
+- Retry only failures classified as recoverable for that operation. Definite
+  reads resume from persisted progress. For Bot writes with uncertain
+  acceptance, reconcile status history before sending again and never repeat a
+  post after Mastodon's idempotency retention is no longer sufficient.
+  Authentication, permission, validation, missing-resource, compatibility, and
+  safety failures terminate immediately without outage retry.
 - Favorites, organizer blocks, health checks, exact target revalidation,
   renewal warnings, revocation, and cleanup use only the event's required
   connection and global organizer/target identities. Operator blocks apply to

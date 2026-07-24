@@ -14,7 +14,7 @@ const CREDENTIAL_ENVELOPE_AAD = Buffer.from(
   "utf8",
 );
 
-export const CREATION_LINK_TTL_MS = 24 * 60 * 60 * 1_000;
+export const CREATION_LINK_TTL_MS = 48 * 60 * 60 * 1_000;
 export const CONFIRMATION_DRAFT_SCHEMA_VERSION = 1;
 
 export interface ConfirmationDraftValues {

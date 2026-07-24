@@ -1,6 +1,7 @@
 import {
   classifyInstanceError,
   classifyMastodonError,
+  INSTANCE_FAILURE_CODES,
   InstanceOperationError,
   MASTODON_ERROR_CODES,
   type MastodonMentionNotificationDto,
@@ -10,11 +11,8 @@ import {
   normalizeMastodonPublicationResult,
 } from "@lucky-mastodon/mastodon";
 import { convert } from "html-to-text";
-import {
-  createRestAPIClient,
-  createStreamingAPIClient,
-  type mastodon,
-} from "masto";
+import { createRestAPIClient, type mastodon } from "masto";
+import WebSocket, { type RawData } from "ws";
 import type { MastodonPublicationResult } from "../tasks/public-giveaway-creation.js";
 import type { NotificationConnection } from "./notification-supervisor.js";
 
@@ -22,6 +20,21 @@ interface MastoWorkerAdapterConfig {
   readonly mastodonApiOrigin?: string;
   readonly mastodonOrigin: string;
   readonly accessToken: string;
+  readonly createWebSocket?: (
+    url: string,
+    protocols: readonly string[],
+  ) => WorkerWebSocket;
+}
+
+interface WorkerWebSocket {
+  on(event: "message", listener: (data: RawData) => void): this;
+  on(event: "error", listener: (error: Error) => void): this;
+  once(event: "open" | "close", listener: () => void): this;
+  off(event: "message", listener: (data: RawData) => void): this;
+  off(event: "error", listener: (error: Error) => void): this;
+  off(event: "open" | "close", listener: () => void): this;
+  send(data: string): void;
+  close(): void;
 }
 
 export interface MastoWorkerAdapter {
@@ -217,52 +230,165 @@ export function createMastoWorkerAdapter(
                 requestInit: { signal },
               })
             : await rest.v2.instance.fetch();
-          const client = createStreamingAPIClient({
-            streamingApiUrl: instance.configuration.urls.streaming,
+          return await openNotificationConnection({
             accessToken: config.accessToken,
-            retry: false,
-            useInsecureAccessToken: false,
+            createWebSocket:
+              config.createWebSocket ??
+              ((url, protocols) => new WebSocket(url, [...protocols])),
+            mastodonOrigin,
+            signal,
+            streamingApiUrl: instance.configuration.urls.streaming,
           });
-          const subscription = client.user.notification.subscribe();
-          let closed = false;
-          const close = () => {
-            if (closed) {
-              return;
-            }
-            closed = true;
-            signal?.removeEventListener("abort", close);
-            subscription.unsubscribe();
-            client.close();
-          };
-          signal?.addEventListener("abort", close, { once: true });
-
-          return {
-            notifications: {
-              async *[Symbol.asyncIterator]() {
-                try {
-                  for await (const event of subscription) {
-                    if (event.event === "notification") {
-                      const notification = normalizeMastoNotification(
-                        event.payload,
-                        mastodonOrigin,
-                      );
-                      if (notification.notificationType === "mention") {
-                        yield notification;
-                      }
-                    }
-                  }
-                } catch (error) {
-                  throw toInstanceOperationError(error, "read", false);
-                }
-              },
-            },
-            close,
-          };
         },
         "read",
         false,
       );
     },
+  };
+}
+
+async function openNotificationConnection(input: {
+  readonly accessToken: string;
+  readonly createWebSocket: (
+    url: string,
+    protocols: readonly string[],
+  ) => WorkerWebSocket;
+  readonly mastodonOrigin: string;
+  readonly signal?: AbortSignal;
+  readonly streamingApiUrl: string;
+}): Promise<NotificationConnection> {
+  const streamingUrl = new URL("/api/v1/streaming", input.streamingApiUrl);
+  const socket = input.createWebSocket(streamingUrl.href, [input.accessToken]);
+  await waitForWebSocketOpen(socket, input.signal);
+
+  const notifications: NormalizedMastodonMentionNotification[] = [];
+  let wake: (() => void) | undefined;
+  let ended = false;
+  let failure: unknown;
+  let closed = false;
+  const finish = (error?: unknown) => {
+    if (ended) return;
+    ended = true;
+    failure = error;
+    wake?.();
+    wake = undefined;
+  };
+  const onMessage = (data: RawData) => {
+    try {
+      const envelope = parseStreamingEnvelope(data);
+      if (envelope.event !== "notification") return;
+      const notification = normalizeMastodonMentionNotification(
+        envelope.payload,
+        input.mastodonOrigin,
+      );
+      if (notification.notificationType === "mention") {
+        notifications.push(notification);
+        wake?.();
+        wake = undefined;
+      }
+    } catch (error) {
+      finish(error);
+    }
+  };
+  const onError = (error: Error) => finish(error);
+  const onClose = () =>
+    finish(
+      new InstanceOperationError({
+        classification: "recoverable_definite",
+        code: INSTANCE_FAILURE_CODES.connection,
+      }),
+    );
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    input.signal?.removeEventListener("abort", close);
+    socket.off("message", onMessage);
+    socket.off("error", onError);
+    socket.off("close", onClose);
+    socket.close();
+    finish();
+  };
+  socket.on("message", onMessage);
+  socket.on("error", onError);
+  socket.once("close", onClose);
+  input.signal?.addEventListener("abort", close, { once: true });
+  socket.send(
+    JSON.stringify({ type: "subscribe", stream: "user:notification" }),
+  );
+
+  return {
+    notifications: {
+      async *[Symbol.asyncIterator]() {
+        try {
+          while (!ended || notifications.length > 0) {
+            const notification = notifications.shift();
+            if (notification) {
+              yield notification;
+              continue;
+            }
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+            });
+          }
+          if (failure) {
+            throw toInstanceOperationError(failure, "read", false);
+          }
+        } finally {
+          close();
+        }
+      },
+    },
+    close,
+  };
+}
+
+function waitForWebSocketOpen(
+  socket: WorkerWebSocket,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onOpen = () => finish(resolve);
+    const onClose = () =>
+      finish(() => reject(new Error("notification_stream_closed")));
+    const onError = (error: Error) => finish(() => reject(error));
+    const onAbort = () =>
+      finish(() => reject(new DOMException("Aborted", "AbortError")));
+    const finish = (complete: () => void) => {
+      socket.off("open", onOpen);
+      socket.off("close", onClose);
+      socket.off("error", onError);
+      signal?.removeEventListener("abort", onAbort);
+      complete();
+    };
+    socket.once("open", onOpen);
+    socket.once("close", onClose);
+    socket.on("error", onError);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
+}
+
+function parseStreamingEnvelope(data: RawData): {
+  readonly event: string;
+  readonly payload: MastodonMentionNotificationDto;
+} {
+  const envelope: unknown = JSON.parse(data.toString());
+  if (
+    typeof envelope !== "object" ||
+    envelope === null ||
+    !("event" in envelope) ||
+    typeof envelope.event !== "string" ||
+    !("payload" in envelope)
+  ) {
+    throw new Error("notification_stream_payload_invalid");
+  }
+  const payload =
+    typeof envelope.payload === "string"
+      ? (JSON.parse(envelope.payload) as unknown)
+      : envelope.payload;
+  return {
+    event: envelope.event,
+    payload: payload as MastodonMentionNotificationDto,
   };
 }
 

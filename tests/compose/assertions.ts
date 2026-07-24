@@ -20,6 +20,10 @@ const modelEnvironmentNames = [
 const eventAuthorizationEnvironmentNames = [
   "EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS",
 ] as const;
+const workerAvailabilityEnvironmentNames = [
+  "CREATION_LINK_VALIDITY_SECONDS",
+  "FREEZE_RECOVERY_WINDOW_SECONDS",
+] as const;
 const systemTestRemoteTransportNames = [
   "MASTODON_SYSTEM_TEST_REMOTE_ORIGIN",
   "MASTODON_SYSTEM_TEST_REMOTE_TRANSPORT_ENABLED",
@@ -106,6 +110,14 @@ function assertExactServices(
 export async function verifyServiceDefinitions(
   runner: CommandRunner,
 ): Promise<void> {
+  const workerAvailabilityEnvironment = {
+    CREATION_LINK_VALIDITY_SECONDS: String(
+      runner.context.creationLinkValiditySeconds,
+    ),
+    FREEZE_RECOVERY_WINDOW_SECONDS: String(
+      runner.context.freezeRecoveryWindowSeconds,
+    ),
+  } as const;
   const base = await runner.runBaseCompose(["config", "--services"], {
     capture: true,
   });
@@ -141,6 +153,15 @@ export async function verifyServiceDefinitions(
       throw new Error(
         `Worker Compose environment unexpectedly exposes ${randomnessSetting}.`,
       );
+    }
+    for (const [name, expected] of Object.entries(
+      workerAvailabilityEnvironment,
+    )) {
+      if (worker.environment?.[name] !== expected) {
+        throw new Error(
+          `Worker Compose environment ${name} is ${String(worker.environment?.[name])}; expected ${expected}.`,
+        );
+      }
     }
   }
   for (const [description, config] of [
@@ -184,6 +205,16 @@ export async function verifyServiceDefinitions(
         throw new Error(
           `${description} ${service} service unexpectedly receives ${exposedSetting}.`,
         );
+      }
+    }
+
+    for (const service of ["web", "migrate", "postgres"] as const) {
+      for (const name of workerAvailabilityEnvironmentNames) {
+        if (name in (config.services?.[service]?.environment ?? {})) {
+          throw new Error(
+            `${description} ${service} unexpectedly receives ${name}.`,
+          );
+        }
       }
     }
 
@@ -353,6 +384,80 @@ export async function verifyComposeLogsContainNoProtectedValues(
     "Compose logs",
     `${logs.stdout}\n${logs.stderr}`,
     [context.postgresPassword],
+  );
+}
+
+export async function verifyRecoveryDiagnostics(
+  runner: CommandRunner,
+  context: ComposeContext,
+): Promise<void> {
+  const { stdout } = await runner.runCompose(
+    [
+      "exec",
+      "--no-TTY",
+      "postgres",
+      "psql",
+      "--username",
+      context.postgresUser,
+      "--dbname",
+      context.postgresDatabase,
+      "--tuples-only",
+      "--no-align",
+      "--command",
+      `SELECT json_build_object(
+        'queueBacklog', (
+          SELECT count(*) FROM pgboss.job
+           WHERE name = 'lucky_mastodon_work'
+             AND state IN ('created', 'retry', 'active')
+        ),
+        'failedJobs', (
+          SELECT count(*) FROM pgboss.job
+           WHERE name = 'lucky_mastodon_work' AND state = 'failed'
+        ),
+        'deadLetters', (
+          SELECT count(*) FROM pgboss.job
+           WHERE name = 'lucky_mastodon_dead_letter'
+             AND state <> 'completed'
+        ),
+        'publicationUncertainty', (
+          SELECT count(*) FROM bot_publications
+           WHERE state IN ('ambiguous', 'deferred')
+        ),
+        'activeRecoveries', (
+          SELECT count(*) FROM instance_operation_recoveries
+           WHERE state IN ('waiting', 'probing')
+        )
+      );`,
+    ],
+    { capture: true },
+  );
+  assertDiagnosticContentSafe("Recovery diagnostics", stdout, [
+    context.postgresPassword,
+  ]);
+  const diagnostics = JSON.parse(stdout) as Record<string, unknown>;
+  for (const key of [
+    "queueBacklog",
+    "failedJobs",
+    "deadLetters",
+    "publicationUncertainty",
+    "activeRecoveries",
+  ]) {
+    if (
+      typeof diagnostics[key] !== "number" ||
+      !Number.isSafeInteger(diagnostics[key]) ||
+      diagnostics[key] < 0
+    ) {
+      throw new Error(`Recovery diagnostic ${key} is invalid.`);
+    }
+  }
+  if (diagnostics.failedJobs !== 0 || diagnostics.deadLetters !== 0) {
+    throw new Error("Recovery diagnostics contain failed or dead-letter jobs.");
+  }
+  if (diagnostics.publicationUncertainty !== 0) {
+    throw new Error("Recovery diagnostics contain unresolved publications.");
+  }
+  console.info(
+    JSON.stringify({ event: "recovery_diagnostics", ...diagnostics }),
   );
 }
 

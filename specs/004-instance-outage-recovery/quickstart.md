@@ -23,10 +23,13 @@ Expected new runtime libraries:
 ```text
 pg-boss ^12.26.2
 cockatiel ^4.0.0
+ws ^8.21.1
 ```
 
 `pg-boss` must use the existing PostgreSQL database. Do not add Redis, a hosted
-queue, or a second Worker.
+queue, or a second Worker. The Worker uses `ws` for the notification stream so
+socket closure is observable by the recovery supervisor; Masto remains the
+shared REST client.
 
 Before starting updated application containers:
 

@@ -29,6 +29,10 @@ messages/<locale>/worker.json
   cleanup states map stable content-free codes to catalog keys. Copy must not
   expose origins, provisioning kinds, provider errors, tokens, callbacks, block
   data, or raw API responses, and must not present local/remote product modes.
+- Availability copy describes only what the user can observe and what action is
+  available: delayed delivery, safe retry, reauthorization, resumed freezing,
+  or terminal publication failure. Never render retry counts, queue names,
+  recovery-family identifiers, HTTP diagnostics, or ambiguous-write internals.
 - Keep timezone exemplar-city data pinned to a numbered Unicode CLDR release.
   When refreshing it, reproduce the extraction documented in
   `THIRD_PARTY_NOTICES.md`, update the pinned version and copyright notice, keep

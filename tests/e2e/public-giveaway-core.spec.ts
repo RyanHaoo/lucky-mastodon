@@ -1,3 +1,4 @@
+import { createJobQueue } from "@lucky-mastodon/db";
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { expect, type Page, test } from "@playwright/test";
 import { Pool } from "pg";
@@ -22,12 +23,24 @@ const expectedDrawRuleVersion = `${rootPackage.version}/canonical-actor-v2`;
 const localTestClient = createLocalTestClient({
   externalFakeOrigin,
   expectedWebOrigin: webOrigin,
+  timeoutMs: 120_000,
 });
 const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+const jobQueue = createJobQueue(databaseUrl, "producer");
 
 test.describe.configure({ mode: "serial" });
 
+test.beforeAll(async () => {
+  await jobQueue.start();
+});
+
+test.beforeEach(async () => {
+  await resetCoreDatabase();
+  await localTestClient.clearMastodonFault();
+});
+
 test.afterAll(async () => {
+  await jobQueue.stop({ graceful: true });
   await pool.end();
 });
 
@@ -670,7 +683,7 @@ for (const organizerOrigin of ["configured", "other"] as const) {
     context,
     page,
   }, testInfo) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     await resetCoreDatabase();
     await context.clearCookies();
     await openAuthorizedCreationPage(
@@ -699,6 +712,12 @@ for (const organizerOrigin of ["configured", "other"] as const) {
     await advanceDeadlineAndCloseTask(event.eventId);
     await expect
       .poll(async () => (await loadEventByTitle(title)).state, {
+        timeout: 90_000,
+      })
+      .toBe("awaiting_randomness");
+    await advancePendingTask(event.eventId, "wait_public_randomness");
+    await expect
+      .poll(async () => (await loadEventByTitle(title)).state, {
         timeout: 60_000,
       })
       .toBe("result_published");
@@ -717,7 +736,7 @@ for (const organizerOrigin of ["configured", "other"] as const) {
           );
           return result.rows[0];
         },
-        { timeout: 30_000 },
+        { timeout: 60_000 },
       )
       .toEqual({
         credential_state: "deleted",
@@ -803,7 +822,7 @@ for (const organizerOrigin of ["configured", "other"] as const) {
           );
           return result.rows[0];
         },
-        { timeout: 30_000 },
+        { timeout: 60_000 },
       )
       .toEqual({ credential_state: "deleted", encrypted_credential: null });
     expect((await readMastodonState()).revocations).toBe(0);
@@ -1087,7 +1106,22 @@ async function resetCoreDatabase(): Promise<void> {
       END IF;
     END $$;
     DELETE FROM mastodon_instance_connections
-      WHERE credential_source = 'dynamic';`);
+      WHERE credential_source = 'dynamic';
+    DELETE FROM pgboss.job
+      WHERE name IN ('lucky_mastodon_work', 'lucky_mastodon_dead_letter');
+    INSERT INTO notification_checkpoints (
+      bot_instance_connection_id,
+      last_committed_notification_id,
+      initialized_at,
+      updated_at
+    )
+    SELECT instance_connection_id, '0', now(), now()
+      FROM mastodon_instance_connections
+     WHERE credential_source = 'configured'
+       AND status = 'active'
+    ON CONFLICT (bot_instance_connection_id) DO UPDATE
+      SET last_committed_notification_id = EXCLUDED.last_committed_notification_id,
+          updated_at = EXCLUDED.updated_at;`);
 }
 
 async function loadAssistanceAttemptCount(): Promise<number> {
@@ -1114,10 +1148,11 @@ async function expectGiveawaySingleton(eventId: string): Promise<void> {
     pool.query<{ count: string }>(`SELECT count(*) FROM public_giveaways`),
     pool.query<{ count: string }>(`SELECT count(*) FROM event_authorizations`),
     pool.query<{ task_type: string; count: string }>(
-      `SELECT task_type, count(*)
-         FROM durable_tasks
-        WHERE payload ->> 'eventId' = $1
-        GROUP BY task_type`,
+      `SELECT data ->> 'taskType' AS task_type, count(*)
+         FROM pgboss.job
+        WHERE name = 'lucky_mastodon_work'
+          AND data ->> 'entityId' = $1
+        GROUP BY data ->> 'taskType'`,
       [eventId],
     ),
   ]);
@@ -1175,10 +1210,11 @@ async function loadFailureDiagnostics(eventId: string): Promise<unknown> {
         [eventId],
       ),
       pool.query(
-        `SELECT task_type, state, last_error_code
-         FROM durable_tasks
-        WHERE payload ->> 'eventId' = $1
-        ORDER BY created_at`,
+        `SELECT data ->> 'taskType' AS task_type, state
+           FROM pgboss.job
+          WHERE name = 'lucky_mastodon_work'
+            AND data ->> 'entityId' = $1
+          ORDER BY created_on`,
         [eventId],
       ),
       fetch(new URL("/randomness/__test/state", externalFakeOrigin)).then(
@@ -1195,51 +1231,39 @@ async function loadFailureDiagnostics(eventId: string): Promise<unknown> {
 }
 
 async function advanceDeadlineAndCloseTask(eventId: string): Promise<void> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(
-      `UPDATE public_giveaways
-          SET deadline_at = now() - interval '1 second', updated_at = now()
-        WHERE event_id = $1`,
-      [eventId],
-    );
-    const task = await client.query(
-      `UPDATE durable_tasks
-          SET run_at = now(), updated_at = now()
-        WHERE task_type = 'close_public_giveaway'
-          AND payload ->> 'eventId' = $1
-          AND state = 'pending'
-      RETURNING task_id`,
-      [eventId],
-    );
-    if (task.rowCount !== 1) {
-      throw new Error("Expected one pending close task to advance.");
-    }
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  await pool.query(
+    `UPDATE public_giveaways
+        SET deadline_at = now() - interval '1 second', updated_at = now()
+      WHERE event_id = $1`,
+    [eventId],
+  );
+  await advancePendingTask(eventId, "close_public_giveaway");
 }
 
 async function advancePendingTask(
   eventId: string,
   taskType: string,
 ): Promise<void> {
-  const result = await pool.query(
-    `UPDATE durable_tasks
-        SET run_at = now(), updated_at = now()
-      WHERE task_type = $2
-        AND payload ->> 'eventId' = $1
-        AND state = 'pending'
-    RETURNING task_id`,
+  const result = await pool.query<{ id: string }>(
+    `SELECT id
+       FROM pgboss.job
+      WHERE name = 'lucky_mastodon_work'
+        AND data ->> 'taskType' = $2
+        AND data ->> 'entityId' = $1
+        AND state IN ('created', 'retry')
+      LIMIT 1`,
     [eventId, taskType],
   );
-  if (result.rowCount !== 1) {
+  const jobId = result.rows[0]?.id;
+  if (!jobId) {
     throw new Error(`Expected one pending ${taskType} task to advance.`);
+  }
+  const updated = await jobQueue.update("lucky_mastodon_work", undefined, {
+    id: jobId,
+    startAfter: new Date(),
+  });
+  if (updated.updated !== 1) {
+    throw new Error(`Expected to advance one pending ${taskType} task.`);
   }
 }
 

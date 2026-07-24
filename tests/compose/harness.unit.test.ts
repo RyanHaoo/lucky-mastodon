@@ -115,6 +115,12 @@ describe("createComposeContext", () => {
       await expect(readFile(test.environmentFile, "utf8")).resolves.toContain(
         "LLM_REQUEST_TIMEOUT_MS=250\n",
       );
+      await expect(readFile(test.environmentFile, "utf8")).resolves.toContain(
+        "CREATION_LINK_VALIDITY_SECONDS=172800\n",
+      );
+      await expect(readFile(test.environmentFile, "utf8")).resolves.toContain(
+        "FREEZE_RECOVERY_WINDOW_SECONDS=86400\n",
+      );
     } finally {
       await Promise.all([
         removeEnvironmentFile(dev),
@@ -125,6 +131,34 @@ describe("createComposeContext", () => {
         rmdir(test.artifactDirectory),
       ]);
     }
+  });
+
+  it("captures custom availability durations in one isolated context", async () => {
+    const context = await createComposeContext("test", {
+      creationLinkValiditySeconds: 3_600,
+      freezeRecoveryWindowSeconds: 7_200,
+    });
+    try {
+      expect(context).toMatchObject({
+        creationLinkValiditySeconds: 3_600,
+        freezeRecoveryWindowSeconds: 7_200,
+      });
+      const environment = await readFile(context.environmentFile, "utf8");
+      expect(environment).toContain("CREATION_LINK_VALIDITY_SECONDS=3600\n");
+      expect(environment).toContain("FREEZE_RECOVERY_WINDOW_SECONDS=7200\n");
+    } finally {
+      await removeEnvironmentFile(context);
+      await rmdir(context.artifactDirectory);
+    }
+  });
+
+  it("rejects invalid availability duration overrides", async () => {
+    await expect(
+      createComposeContext("test", { creationLinkValiditySeconds: 0 }),
+    ).rejects.toThrow("creationLinkValiditySeconds");
+    await expect(
+      createComposeContext("test", { freezeRecoveryWindowSeconds: 1.5 }),
+    ).rejects.toThrow("freezeRecoveryWindowSeconds");
   });
 
   it("keeps the committed validation environment free of test transport bypass flags", async () => {

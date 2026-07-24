@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { eq } from "drizzle-orm";
+import { desc, eq, isNull } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import {
@@ -86,12 +86,20 @@ function notification(id: string, origin: string) {
 describe("durable notification ingestion", () => {
   it("commits the normalized snapshot, job, and oldest-first cursor progress atomically", async () => {
     const connection = await createConnection();
+    const [legacyReceipt] = await database
+      .select({ notificationId: inboundNotifications.notificationId })
+      .from(inboundNotifications)
+      .where(isNull(inboundNotifications.botInstanceConnectionId))
+      .orderBy(desc(inboundNotifications.rawReceivedAt))
+      .limit(1);
     const initialized = await repository.initializeNotificationCheckpoint({
       botInstanceConnectionId: connection.instanceConnectionId,
       apiBaselineNotificationId: "baseline-1",
       now: new Date("2026-07-18T04:00:00.000Z"),
     });
-    expect(initialized.lastCommittedNotificationId).toBe("baseline-1");
+    expect(initialized.lastCommittedNotificationId).toBe(
+      legacyReceipt?.notificationId ?? "baseline-1",
+    );
 
     const first = await repository.ingestNotification({
       botInstanceConnectionId: connection.instanceConnectionId,

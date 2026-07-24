@@ -104,6 +104,15 @@ table below and the nearest component guide before making changes.
   must not call the model service.
 - Run exactly one Worker process per deployment. Web and Worker use separate
   images from the same application version and source revision.
+- Durable Worker work runs through pg-boss in the existing PostgreSQL database.
+  Application migrations own queue schema installation and upgrades; runtime
+  must start with pg-boss schema migration disabled and must not restore a
+  handwritten polling, claiming, lease, or retry loop.
+- Classify Mastodon availability per connection and operation family. A failure
+  on one instance or family must not pause healthy origins or unrelated work.
+  Definite reads may resume from durable progress, ambiguous writes must
+  reconcile before another post, and permanent request outcomes must stop
+  without outage retry.
 - Compose healthchecks represent process liveness. Do not add readiness or
   business dependency checks until their application behavior exists.
 

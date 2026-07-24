@@ -476,6 +476,46 @@ The staging web port should remain bound to `127.0.0.1` until a TLS reverse
 proxy is configured. Production promotion should consume the same release
 directory with a separate environment file; it must not rebuild the release.
 
+## Instance Availability and Queue Operations
+
+The Worker receives these optional settings:
+
+```dotenv
+CREATION_LINK_VALIDITY_SECONDS=172800
+FREEZE_RECOVERY_WINDOW_SECONDS=86400
+```
+
+Both must be positive integer seconds. The first defaults to 48 hours and is
+captured when the Bot-host accepts or reconciles the creation-link post. The
+second defaults to 24 hours and is captured when freezing is first blocked.
+Changing either setting affects only boundaries captured afterward.
+
+Run `npm run db:migrate` before updated web/Worker containers. Migration owns
+the pg-boss schema and named queues; runtime must not create or migrate them.
+During the rollback window, retain the legacy task table for old binaries, but
+the updated runtime neither writes nor executes it.
+
+Use content-free aggregate queries when diagnosing recovery:
+
+```sql
+SELECT name, state, count(*) FROM pgboss.job GROUP BY name, state;
+SELECT operation_family, state, count(*)
+  FROM instance_operation_recoveries
+ GROUP BY operation_family, state;
+SELECT kind, state, count(*) FROM bot_publications GROUP BY kind, state;
+```
+
+An `ambiguous` publication must be reconciled; do not manually repost it.
+`permanent_failed` is terminal. A `freeze_delayed` event may resume only before
+its stored `freeze_recovery_expires_at`; never clear that boundary to reopen an
+expired event. Restart the single Worker normally after restoring connectivity:
+durable jobs and recovery episodes remain in PostgreSQL. Graceful shutdown waits
+for the pg-boss worker to stop before closing the database connection.
+
+Rollback must use a binary compatible with the retained application and queue
+schemas. Do not drop `pgboss`, truncate job tables, delete recovery episodes, or
+reset the PostgreSQL volume as part of rollback.
+
 ## Deployment Boundaries
 
 - PostgreSQL is attached only to an internal database network. Web and Worker

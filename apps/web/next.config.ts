@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
       "@lucky-mastodon/domain":
         "../../packages/domain/src/public-giveaway-core.ts",
       "@lucky-mastodon/mastodon": "../../packages/mastodon/src/index.ts",
+      "./instance-failure.js":
+        "../../packages/mastodon/src/instance-failure.ts",
       "./mastodon-identity.js":
         "../../packages/mastodon/src/mastodon-identity.ts",
       "./public-giveaway-core.js":
@@ -23,8 +25,11 @@ const nextConfig: NextConfig = {
         "../../packages/mastodon/src/remote-instance-client.ts",
       "./remote-origin-policy.js":
         "../../packages/mastodon/src/remote-origin-policy.ts",
+      "./request-policy.js": "../../packages/mastodon/src/request-policy.ts",
       "./system-test-remote-transport.js":
         "../../packages/mastodon/src/system-test-remote-transport.ts",
+      "./job-queue.js": "../../packages/db/src/job-queue.ts",
+      "./migrate.js": "../../packages/db/src/migrate.ts",
       "./public-giveaway-repositories.js":
         "../../packages/db/src/public-giveaway-repositories.ts",
       "./public-giveaway-read-model.js":

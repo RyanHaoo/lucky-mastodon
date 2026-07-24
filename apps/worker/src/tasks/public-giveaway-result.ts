@@ -242,6 +242,10 @@ export interface PublicGiveawayResultRepository {
     eventId: string,
     publicationId: string,
   ): Promise<unknown>;
+  markResultPublicationFailed(
+    eventId: string,
+    publicationId: string,
+  ): Promise<unknown>;
 }
 
 export function createPublishEventFailureHandler(dependencies: {
@@ -830,7 +834,13 @@ export function createPublishResultNotificationHandler(dependencies: {
       );
       return;
     }
-    if (publication.state === "permanent_failed") return;
+    if (publication.state === "permanent_failed") {
+      await dependencies.repository.markResultPublicationFailed(
+        eventId,
+        publication.publicationId,
+      );
+      return;
+    }
     let outcome: string;
     if (dependencies.botPublication) {
       outcome = await dependencies.botPublication.execute({
@@ -872,6 +882,11 @@ export function createPublishResultNotificationHandler(dependencies: {
         requireCanonicalPublishedStatusUrl(accepted?.mastodonStatusUrl);
       }
       await dependencies.repository.markResultPublication(
+        eventId,
+        publication.publicationId,
+      );
+    } else if (outcome === "permanent_failed") {
+      await dependencies.repository.markResultPublicationFailed(
         eventId,
         publication.publicationId,
       );

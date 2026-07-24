@@ -59,7 +59,9 @@ The MVP has one predefined locale: `zh-CN`. Every user-visible string in the fro
 
 1. The user publishes target post A and directly mentions the Bot.
 2. After receiving and recognizing a supported A through the continuously running notification stream, the Bot sends direct creation notification B as a reply to A.
-3. B contains a high-entropy, one-time creation link bound to A and valid for 24 hours.
+3. B contains a high-entropy, one-time creation link bound to A. Its
+   hoster-configurable validity defaults to 48 hours and begins only when the
+   Bot-host instance accepts B.
 4. After opening the link, the user signs in through the target post author's Mastodon instance and authorizes the permissions required to create this event.
 5. The system must verify that the authorized account is the author of A; otherwise, it refuses to continue.
 6. If an unused link is expired, the user must publish a new post mentioning
@@ -83,6 +85,26 @@ reported WebFinger domain, never with the Bot's host.
 If the Bot cannot send B, the system records the failure and retries a limited number of times. It does not expose a separate public creation entry point.
 
 If the notification stream disconnects briefly, the system must reconnect automatically and recover notifications missed during the interruption. The same notification may arrive through both the real-time stream and recovery retrieval but must be processed only once. While the persistent connection is unavailable, creation notifications may be delayed, but the system must not mark an event as handled before it has determined whether events were missed.
+
+Availability handling begins when the Worker receives a mention and ends when
+the Bot-host instance accepts the corresponding final result or failure post.
+Recoverable Bot-host or organizer-instance failures delay work without requiring
+another mention or manual Worker intervention. Definitive authorization,
+permission, validation, missing-resource, identity, safety, blocked-origin, and
+compatibility failures stop immediately with the existing localized outcome.
+
+Bot posts are accepted at most once. A lost or reset response after a write is
+reconciled against the Bot account before another POST is allowed. A permanent
+rejection of the first response is retained as an operator-visible outcome; no
+notification is claimed. A permanent rejection for an existing event is shown
+on its public timeline without changing frozen candidates, randomness, or the
+result.
+
+During candidate freezing, recoverable failure shows a public drawing-delayed
+stage with the captured recovery boundary and no partial candidate data. The
+hoster-configurable recovery window defaults to 24 hours. Recovery before the
+boundary resumes the saved cursor; recovery at or after it fails the event with
+no winner and never reopens it automatically.
 
 ### Configuration and Confirmation
 

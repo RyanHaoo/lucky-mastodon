@@ -141,6 +141,12 @@ export interface LocalTestClient {
     readonly origin?: MastodonOrganizerOrigin;
     readonly phase?: MastodonFaultPhase;
   }): Promise<MastodonScenarioSnapshot>;
+  emitMastodonNotification(input?: {
+    readonly signal?: AbortSignal;
+  }): Promise<number>;
+  waitForCreationLink(input?: {
+    readonly signal?: AbortSignal;
+  }): Promise<{ creationUrl: string }>;
   readState(): Promise<SanitizedLocalTestState>;
 }
 
@@ -448,18 +454,31 @@ export function createLocalTestClient(
 
     await waitUntil(
       async () => {
-        const body = await requestJson<{ recipients?: unknown }>(
-          "/mastodon/__test/notifications",
-          { method: "POST", signal: input.signal },
-        );
-        return typeof body.recipients === "number" && body.recipients > 0
-          ? body.recipients
-          : undefined;
+        const recipients = await emitMastodonNotification({
+          signal: input.signal,
+        });
+        return recipients > 0 ? recipients : undefined;
       },
       "WORKER_SUBSCRIPTION_TIMEOUT",
       input.signal,
     );
 
+    return waitForCreationLink({ signal: input.signal });
+  }
+
+  async function emitMastodonNotification(
+    input: { readonly signal?: AbortSignal } = {},
+  ): Promise<number> {
+    const body = await requestJson<{ recipients?: unknown }>(
+      "/mastodon/__test/notifications",
+      { method: "POST", signal: input.signal },
+    );
+    return typeof body.recipients === "number" ? body.recipients : 0;
+  }
+
+  async function waitForCreationLink(
+    input: { readonly signal?: AbortSignal } = {},
+  ): Promise<{ creationUrl: string }> {
     const publication = await waitUntil(
       async () => {
         const state = await requestJson<MastodonScenarioSnapshot>(
@@ -559,8 +578,10 @@ export function createLocalTestClient(
     configureMastodonFault,
     clearMastodonFault,
     configureModel,
+    emitMastodonNotification,
     prepareCreationFlow,
     prepareUnsupportedFlow,
     readState,
+    waitForCreationLink,
   };
 }

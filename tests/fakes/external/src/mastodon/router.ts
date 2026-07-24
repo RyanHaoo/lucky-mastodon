@@ -575,7 +575,10 @@ export function createMastodonRouter(
       return;
     }
 
-    if (request.params.id !== mastodonFakeIds.mentionNotification) {
+    if (
+      request.params.id !== mastodonFakeIds.mentionNotification ||
+      !store.hasEmittedNotification()
+    ) {
       response.status(404).json({ error: "Record not found" });
       return;
     }
@@ -605,12 +608,14 @@ export function createMastodonRouter(
       getString(request.query.min_id),
     );
     if (applyStandardFault(fault, response)) return;
-    const notification = store.getNotification(
-      getOrigin(request, options.otherMastodonOrigin),
-    );
+    const notification = store.hasEmittedNotification()
+      ? store.getNotification(getOrigin(request, options.otherMastodonOrigin))
+      : null;
     response
       .status(200)
-      .json(fault?.kind === "partial_page" ? [] : [notification]);
+      .json(
+        fault?.kind === "partial_page" || !notification ? [] : [notification],
+      );
   });
 
   router.get("/api/v1/accounts/:id", (request, response) => {

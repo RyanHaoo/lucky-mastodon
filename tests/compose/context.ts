@@ -11,13 +11,20 @@ export const testComposeFile = path.join(repositoryRoot, "compose.test.yaml");
 
 export type ComposePurpose = "dev" | "test";
 
+export interface ComposeAvailabilityOverrides {
+  readonly creationLinkValiditySeconds?: number;
+  readonly freezeRecoveryWindowSeconds?: number;
+}
+
 export interface ComposeContext {
   applicationVersion: string;
   artifactDirectory: string;
   commandEnvironment: NodeJS.ProcessEnv;
+  creationLinkValiditySeconds: number;
   databaseUrl: string;
   environmentFile: string;
   externalFakeOrigin: string;
+  freezeRecoveryWindowSeconds: number;
   otherMastodonOrigin: string;
   images: string[];
   mastodonControlOrigin: string;
@@ -35,7 +42,16 @@ export type TestContext = ComposeContext;
 
 export async function createComposeContext(
   purpose: ComposePurpose,
+  availability: ComposeAvailabilityOverrides = {},
 ): Promise<ComposeContext> {
+  const creationLinkValiditySeconds = requirePositiveSeconds(
+    availability.creationLinkValiditySeconds ?? 172_800,
+    "creationLinkValiditySeconds",
+  );
+  const freezeRecoveryWindowSeconds = requirePositiveSeconds(
+    availability.freezeRecoveryWindowSeconds ?? 86_400,
+    "freezeRecoveryWindowSeconds",
+  );
   const suffix = `${process.pid}-${randomUUID().slice(0, 8)}`;
   const projectName = `lucky-mastodon-${purpose}-${suffix}`;
   const applicationVersion = `${purpose}-${randomUUID().slice(0, 8)}`;
@@ -60,8 +76,10 @@ export async function createComposeContext(
     APP_VERSION: applicationVersion,
     APP_ORIGIN: webOrigin,
     CREDENTIAL_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    CREATION_LINK_VALIDITY_SECONDS: String(creationLinkValiditySeconds),
     EVENT_AUTHORIZATION_CHECK_LEAD_TIME_SECONDS: "86400",
     EXTERNAL_FAKE_PORT: String(externalFakePort),
+    FREEZE_RECOVERY_WINDOW_SECONDS: String(freezeRecoveryWindowSeconds),
     IMAGE_PREFIX: projectName,
     LLM_API_BASE_URL: "http://external-fakes:4000",
     LLM_API_TOKEN: "compose-model-fixture-token",
@@ -106,9 +124,11 @@ export async function createComposeContext(
     applicationVersion,
     artifactDirectory,
     commandEnvironment,
+    creationLinkValiditySeconds,
     databaseUrl: `postgresql://${values.POSTGRES_USER}:${postgresPassword}@127.0.0.1:${postgresPort}/${values.POSTGRES_DB}`,
     environmentFile,
     externalFakeOrigin,
+    freezeRecoveryWindowSeconds,
     otherMastodonOrigin,
     images: [
       `${projectName}-web:${applicationVersion}`,
@@ -125,6 +145,13 @@ export async function createComposeContext(
     sourceRevision,
     webOrigin,
   };
+}
+
+function requirePositiveSeconds(value: number, field: string): number {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${field} must be a positive integer.`);
+  }
+  return value;
 }
 
 export function createTestContext(): Promise<ComposeContext> {

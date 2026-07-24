@@ -306,20 +306,20 @@ code issues direct test-control `fetch` calls.
 **Purpose**: Prove the complete user-visible contract, wire deployment defaults,
 and update every repository authority in the same final group.
 
-- [ ] T095 [P] Wire default duration values into `.env.example`, `compose.yaml`, and `tests/compose/validation.env`, and add failing default/custom/capture assertions in `tests/compose/context.ts` and `tests/compose/assertions.ts`
-- [ ] T096 Add Bot-ingress system scenarios for stream disconnect, REST catch-up timeout/reset/rate-limit, overlap, Worker crash/restart, five-minute controlled recovery, and exactly one outcome in `tests/e2e/instance-outage-recovery.spec.ts`
-- [ ] T097 Add Bot-publication system scenarios for every publication category, ambiguous accepted response, idempotency-window expiry, recoverable failure, permanent first-response rejection, and permanent existing-event rejection in `tests/e2e/instance-outage-recovery.spec.ts`
-- [ ] T098 Add interactive system scenarios for direct-browser interruption, Lucky-to-instance interruption, authorization start/callback, target validation, confirmation submit, exact draft restoration, expired authorization, expired link, and committed-response loss in `tests/e2e/instance-outage-recovery.spec.ts`
-- [ ] T099 Add freeze system scenarios for interruption before/during paging, partial-page resume, rate limit, default/custom boundary recovery before/at/after expiry, public timeline, and no-winner failure in `tests/e2e/instance-outage-recovery.spec.ts`
-- [ ] T100 Add same-origin/different-origin coverage and unrelated-origin isolation to every applicable system matrix in `tests/e2e/instance-outage-recovery.spec.ts` and `tests/compose/assertions.ts`
-- [ ] T101 Add startup, migration, schema drift, dead-letter, backlog, publication uncertainty, graceful shutdown, and restart assertions with content-safe artifact inspection in `tests/compose/run.ts` and `tests/compose/assertions.ts`
-- [ ] T102 Update product and technical authorities for the implemented user-visible and runtime contracts in `doc/init/spec.md` and `doc/init/tech.md`
-- [ ] T103 Update test boundaries, scenario matrices, and required commands in `doc/testing.md`
-- [ ] T104 Update queue migration, rollback-window, duration configuration, diagnostics, shutdown/restart, and recovery procedures in `doc/operations/compose.md`
-- [ ] T105 Update repository, Worker, Web, shared-package, and localization ownership guidance for the new queue/recovery/draft/timeline boundaries in `AGENTS.md`, `apps/worker/AGENTS.md`, `apps/web/AGENTS.md`, `packages/AGENTS.md`, and `packages/i18n/AGENTS.md`
-- [ ] T106 Update `README.md` only after all user-visible behavior and required verification are complete
-- [ ] T107 Validate the implemented workflow against every scenario in `specs/004-instance-outage-recovery/quickstart.md` and correct stale instructions in that file
-- [ ] T108 Run the Group K green gate against the complete repository: `npm run test:all`, `docker compose --env-file tests/compose/validation.env config --quiet`, and `docker compose --env-file tests/compose/validation.env --file compose.yaml --file compose.test.yaml config --quiet`; then use `rg` across `apps/`, `packages/`, `tests/`, and `doc/` to reject raw provider leakage, fixed three-attempt product termination, handwritten task leases, runtime pg-boss migrations, and unapproved external-service calls
+- [X] T095 [P] Wire default duration values into `.env.example`, `compose.yaml`, and `tests/compose/validation.env`, and add failing default/custom/capture assertions in `tests/compose/context.ts` and `tests/compose/assertions.ts`
+- [X] T096 Add Bot-ingress system scenarios for stream disconnect, REST catch-up timeout/reset/rate-limit, overlap, Worker crash/restart, five-minute controlled recovery, and exactly one outcome in `tests/e2e/instance-outage-recovery.spec.ts`
+- [X] T097 Add Bot-publication system scenarios for every publication category, ambiguous accepted response, idempotency-window expiry, recoverable failure, permanent first-response rejection, and permanent existing-event rejection in `tests/e2e/instance-outage-recovery.spec.ts`
+- [X] T098 Add interactive system scenarios for direct-browser interruption, Lucky-to-instance interruption, authorization start/callback, target validation, confirmation submit, exact draft restoration, expired authorization, expired link, and committed-response loss in `tests/e2e/instance-outage-recovery.spec.ts`
+- [X] T099 Add freeze system scenarios for interruption before/during paging, partial-page resume, rate limit, default/custom boundary recovery before/at/after expiry, public timeline, and no-winner failure in `tests/e2e/instance-outage-recovery.spec.ts`
+- [X] T100 Add same-origin/different-origin coverage and unrelated-origin isolation to every applicable system matrix in `tests/e2e/instance-outage-recovery.spec.ts` and `tests/compose/assertions.ts`
+- [X] T101 Add startup, migration, schema drift, dead-letter, backlog, publication uncertainty, graceful shutdown, and restart assertions with content-safe artifact inspection in `tests/compose/run.ts` and `tests/compose/assertions.ts`
+- [X] T102 Update product and technical authorities for the implemented user-visible and runtime contracts in `doc/init/spec.md` and `doc/init/tech.md`
+- [X] T103 Update test boundaries, scenario matrices, and required commands in `doc/testing.md`
+- [X] T104 Update queue migration, rollback-window, duration configuration, diagnostics, shutdown/restart, and recovery procedures in `doc/operations/compose.md`
+- [X] T105 Update repository, Worker, Web, shared-package, and localization ownership guidance for the new queue/recovery/draft/timeline boundaries in `AGENTS.md`, `apps/worker/AGENTS.md`, `apps/web/AGENTS.md`, `packages/AGENTS.md`, and `packages/i18n/AGENTS.md`
+- [X] T106 Update `README.md` only after all user-visible behavior and required verification are complete
+- [X] T107 Validate the implemented workflow against every scenario in `specs/004-instance-outage-recovery/quickstart.md` and correct stale instructions in that file
+- [X] T108 Run the Group K green gate against the complete repository: `npm run test:all`, `docker compose --env-file tests/compose/validation.env config --quiet`, and `docker compose --env-file tests/compose/validation.env --file compose.yaml --file compose.test.yaml config --quiet`; then use `rg` across `apps/`, `packages/`, `tests/`, and `doc/` to reject raw provider leakage, fixed three-attempt product termination, handwritten task leases, runtime pg-boss migrations, and unapproved external-service calls
 
 **Testing gate**: T095-T101 fail before their implementation/configuration is
 complete; T108 passes all static, unit, integration, coverage, accessibility,

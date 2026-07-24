@@ -44,6 +44,7 @@ export interface NotificationSupervisor {
 
 const FALLBACK_RECOVERY_DELAY_MS = 30_000;
 const CATCHUP_PAGE_SIZE = 80;
+const EMPTY_NOTIFICATION_BASELINE_ID = "0";
 
 export function createNotificationSupervisor(
   dependencies: NotificationSupervisorDependencies,
@@ -81,7 +82,8 @@ export function createNotificationSupervisor(
               await dependencies.findStoredBaselineNotificationId();
             const baseline =
               storedBaseline ??
-              (await dependencies.findNewestMentionNotificationId(signal));
+              (await dependencies.findNewestMentionNotificationId(signal)) ??
+              EMPTY_NOTIFICATION_BASELINE_ID;
             checkpoint = await dependencies.initializeCheckpoint(baseline);
             shouldCatchup = storedBaseline !== null;
           }
