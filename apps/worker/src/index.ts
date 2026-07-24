@@ -18,6 +18,7 @@ import {
   assertMastodonInstanceOriginAllowed,
   createMastodonInstanceClient,
   createSystemTestRemoteMastodonFetch,
+  InstanceOperationError,
   MASTODON_EVENT_BASE_SCOPES,
   MASTODON_EVENT_RESOLUTION_SCOPES,
   parseBlockedMastodonOrigins,
@@ -311,9 +312,6 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       process_mention_notification: createProcessMentionNotificationHandler({
         repository: creationRepository,
         botAccountId,
-        botObservationConnectionId: configuredConnection.instanceConnectionId,
-        loadNotification: (notificationId) =>
-          mastodon.loadNotification(notificationId),
         createCreationSecret: (createdAt) =>
           createEncryptedCreationSecret(
             createdAt,
@@ -476,12 +474,8 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
     };
     const handlers: JobHandlerRegistry = {
       process_mention_notification: async ({ entityId }) => {
-        const receipt = await repository.findInboundNotification(entityId);
-        if (!receipt) {
-          throw new TaskHandlerError("invalid_task_payload");
-        }
         await domainHandlers.process_mention_notification({
-          notificationId: receipt.notificationId,
+          inboundNotificationId: entityId,
         });
       },
       publish_creation_link: ({ entityId }) =>
@@ -490,7 +484,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         domainHandlers.publish_event_notification({ eventId: entityId }),
       publish_unsupported_feedback: ({ entityId }) =>
         domainHandlers.publish_unsupported_feedback({
-          publicationId: entityId,
+          inboundNotificationId: entityId,
         }),
       close_public_giveaway: ({ entityId }) =>
         domainHandlers.close_public_giveaway({ eventId: entityId }),
@@ -552,21 +546,56 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
     });
     await dispatcher.start();
     const supervisor = createNotificationSupervisor({
-      connect: () => mastodon.connectNotifications(),
-      onNotification: async (notification) => {
-        const receipt = await repository.recordInboundNotification({
-          notificationId: notification.notificationId,
-          notificationType: notification.notificationType,
-          rawReceivedAt: new Date(),
-          processingState: "accepted",
-          reasonCode: "pending_processing",
-        });
-        await repository.enqueueJob({
-          taskType: "process_mention_notification",
-          entityId: receipt.inboundNotificationId,
-          startAfter: new Date(),
+      connect: (signal) => mastodon.connectNotifications(signal),
+      findCheckpoint: () =>
+        repository.findNotificationCheckpoint(
+          configuredConnection.instanceConnectionId,
+        ),
+      findStoredBaselineNotificationId: () =>
+        repository.findNewestStoredInboundNotificationId(
+          configuredConnection.instanceConnectionId,
+        ),
+      initializeCheckpoint: (apiBaselineNotificationId) =>
+        repository.initializeNotificationCheckpoint({
+          botInstanceConnectionId: configuredConnection.instanceConnectionId,
+          apiBaselineNotificationId,
+        }),
+      findNewestMentionNotificationId: (signal) =>
+        mastodon.findNewestMentionNotificationId(signal),
+      listMentionNotificationsPage: (minId, signal) =>
+        mastodon.listMentionNotificationsPage(minId, signal),
+      markCatchupStarted: () =>
+        repository.markNotificationCatchupStarted({
+          botInstanceConnectionId: configuredConnection.instanceConnectionId,
+        }),
+      markCatchupCompleted: () =>
+        repository.markNotificationCatchupCompleted({
+          botInstanceConnectionId: configuredConnection.instanceConnectionId,
+        }),
+      onNotification: async (notification, receivedVia) => {
+        await repository.ingestNotification({
+          botInstanceConnectionId: configuredConnection.instanceConnectionId,
+          notification,
+          receivedVia,
         });
       },
+      recordRecoveryFailure: async (error) => {
+        const outcome =
+          error instanceof InstanceOperationError
+            ? error.instanceOutcome
+            : undefined;
+        return repository.recordInstanceRecoveryFailure({
+          instanceConnectionId: configuredConnection.instanceConnectionId,
+          operationFamily: "bot_notifications",
+          failureCode: outcome?.code ?? "notification_stream_disconnected",
+          retryAfterAt: outcome?.retryAfterAt,
+        });
+      },
+      markRecoveryRecovered: () =>
+        repository.markInstanceRecoveryRecovered({
+          instanceConnectionId: configuredConnection.instanceConnectionId,
+          operationFamily: "bot_notifications",
+        }),
       logger: console,
     });
 

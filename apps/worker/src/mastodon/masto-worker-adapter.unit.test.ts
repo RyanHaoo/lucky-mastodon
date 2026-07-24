@@ -62,6 +62,7 @@ function createRestFixtures() {
   const verifyCredentials = vi.fn().mockResolvedValue(botAccount);
   const notificationFetch = vi.fn().mockResolvedValue(createNotification());
   const notificationSelect = vi.fn(() => ({ fetch: notificationFetch }));
+  const notificationList = vi.fn().mockResolvedValue([createNotification()]);
   const publish = vi.fn();
   const instanceFetch = vi.fn();
   const statusFetch = vi.fn().mockResolvedValue(createStatus());
@@ -70,7 +71,10 @@ function createRestFixtures() {
   const botRest = {
     v1: {
       accounts: { verifyCredentials },
-      notifications: { $select: notificationSelect },
+      notifications: {
+        $select: notificationSelect,
+        list: notificationList,
+      },
       statuses: { create: publish },
     },
     v2: { instance: { fetch: instanceFetch } },
@@ -88,6 +92,7 @@ function createRestFixtures() {
     botRest,
     instanceFetch,
     notificationFetch,
+    notificationList,
     notificationSelect,
     organizerRest,
     publish,
@@ -234,6 +239,48 @@ describe("Masto Worker adapter", () => {
     expect(rest.verifyCredentials).toHaveBeenCalledWith(undefined, {
       requestInit: { signal: controller.signal },
     });
+  });
+
+  it("reads mention-only catch-up pages oldest-first with an opaque cursor and abort signal", async () => {
+    const rest = createRestFixtures();
+    rest.notificationList.mockResolvedValue([
+      createNotification({ id: "notification-new" }),
+      createNotification({ id: "notification-old" }),
+    ]);
+    const controller = new AbortController();
+
+    await expect(
+      createAdapter().listMentionNotificationsPage(
+        "opaque/cursor",
+        controller.signal,
+      ),
+    ).resolves.toEqual([
+      expect.objectContaining({ notificationId: "notification-old" }),
+      expect.objectContaining({ notificationId: "notification-new" }),
+    ]);
+    expect(rest.notificationList).toHaveBeenCalledWith(
+      {
+        types: ["mention"],
+        limit: 80,
+        minId: "opaque/cursor",
+      },
+      { requestInit: { signal: controller.signal } },
+    );
+  });
+
+  it("reads only the newest retained mention ID for first-start baseline", async () => {
+    const rest = createRestFixtures();
+    rest.notificationList.mockResolvedValue([
+      createNotification({ id: "newest-mention" }),
+    ]);
+
+    await expect(
+      createAdapter().findNewestMentionNotificationId(),
+    ).resolves.toBe("newest-mention");
+    expect(rest.notificationList).toHaveBeenCalledWith(
+      { types: ["mention"], limit: 1 },
+      undefined,
+    );
   });
 
   it("classifies an uncertain publication failure as ambiguous", async () => {

@@ -6,12 +6,19 @@ import {
 } from "./public-giveaway-feedback.js";
 
 const now = new Date("2026-07-18T04:00:00.000Z");
-const payload = { publicationId: "10000000-0000-4000-8000-000000000001" };
+const payload = {
+  inboundNotificationId: "10000000-0000-4000-8000-000000000001",
+};
+const publicationId = "10000000-0000-4000-8000-000000000003";
 
 function createRepository(
   publication: Partial<
     NonNullable<
-      Awaited<ReturnType<PublicGiveawayFeedbackRepository["findPublication"]>>
+      Awaited<
+        ReturnType<
+          PublicGiveawayFeedbackRepository["findPublicationForInboundNotification"]
+        >
+      >
     >
   > = {},
 ): PublicGiveawayFeedbackRepository {
@@ -20,8 +27,8 @@ function createRepository(
       accountId: "10000000-0000-4000-8000-000000000002",
       acct: "ryan@mastodon.example",
     }),
-    findPublication: vi.fn().mockResolvedValue({
-      publicationId: payload.publicationId,
+    findPublicationForInboundNotification: vi.fn().mockResolvedValue({
+      publicationId,
       state: "pending",
       kind: "unsupported_feedback",
       visibility: "direct",
@@ -52,9 +59,9 @@ describe("publish_unsupported_feedback", () => {
 
     await handler(payload);
 
-    expect(repository.findPublication).toHaveBeenCalledWith(
-      payload.publicationId,
-    );
+    expect(
+      repository.findPublicationForInboundNotification,
+    ).toHaveBeenCalledWith(payload.inboundNotificationId);
     expect(publish).toHaveBeenCalledWith({
       kind: "unsupported_feedback",
       visibility: "direct",
@@ -64,7 +71,7 @@ describe("publish_unsupported_feedback", () => {
       status: expect.stringMatching(/^@ryan@mastodon\.example .+私密/),
     });
     expect(repository.markPublicationPublished).toHaveBeenCalledWith({
-      publicationId: payload.publicationId,
+      publicationId,
       mastodonStatusId: "bot-feedback-1",
       mastodonStatusUrl: "https://mastodon.example/@lucky/bot-feedback-1",
     });
@@ -119,7 +126,9 @@ describe("publish_unsupported_feedback", () => {
 
   it("rejects an unbound or unknown stored publication", async () => {
     const missing = createRepository();
-    vi.mocked(missing.findPublication).mockResolvedValue(null);
+    vi.mocked(missing.findPublicationForInboundNotification).mockResolvedValue(
+      null,
+    );
     const invalidKey = createRepository({
       messageKey: "PublicGiveaway.futureProviderDetail",
     });
@@ -158,7 +167,7 @@ describe("publish_unsupported_feedback", () => {
       retryAt: new Date("2026-07-18T04:05:00.000Z"),
     });
     expect(repository.markPublicationFailed).toHaveBeenCalledWith({
-      publicationId: payload.publicationId,
+      publicationId,
       errorCode: "mastodon_publication_failed",
     });
   });

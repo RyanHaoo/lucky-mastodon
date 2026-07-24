@@ -9,7 +9,7 @@ describe("@lucky-mastodon/db", () => {
     expect(database.PublicGiveawayRepository).toBeTypeOf("function");
   });
 
-  it("ships the unified baseline followed by the queue cutover migration", () => {
+  it("ships the baseline, queue cutover, and notification recovery migrations", () => {
     const journal = JSON.parse(
       readFileSync(
         new URL("../drizzle/meta/_journal.json", import.meta.url),
@@ -24,6 +24,7 @@ describe("@lucky-mastodon/db", () => {
     expect(journal.entries).toEqual([
       expect.objectContaining({ tag: "0000_public_giveaway_baseline" }),
       expect.objectContaining({ tag: "0001_pg_boss_cutover" }),
+      expect.objectContaining({ tag: "0002_notification_recovery" }),
     ]);
     expect(sql).toContain('CREATE TABLE "mastodon_instance_connections"');
     expect(sql).toContain('CREATE TABLE "account_representations"');

@@ -26,8 +26,8 @@ export interface PublicGiveawayFeedbackRepository {
     readonly accountId: string;
     readonly acct?: string;
   } | null>;
-  findPublication(
-    publicationId: string,
+  findPublicationForInboundNotification(
+    inboundNotificationId: string,
   ): Promise<FeedbackPublicationReference | null>;
   markPublicationPublished(input: {
     publicationId: string;
@@ -41,7 +41,7 @@ export interface PublicGiveawayFeedbackRepository {
 }
 
 export interface PublishUnsupportedFeedbackPayload {
-  readonly publicationId: string;
+  readonly inboundNotificationId: string;
 }
 
 interface PublishUnsupportedFeedbackDependencies {
@@ -57,9 +57,10 @@ export function createPublishUnsupportedFeedbackHandler(
   dependencies: PublishUnsupportedFeedbackDependencies,
 ) {
   return async (payload: PublishUnsupportedFeedbackPayload) => {
-    const publication = await dependencies.repository.findPublication(
-      payload.publicationId,
-    );
+    const publication =
+      await dependencies.repository.findPublicationForInboundNotification(
+        payload.inboundNotificationId,
+      );
     if (
       !publication ||
       publication.kind !== "unsupported_feedback" ||

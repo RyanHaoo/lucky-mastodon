@@ -1,4 +1,15 @@
-import { and, asc, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, type PoolClient } from "pg";
 import {
@@ -35,6 +46,61 @@ export type AuthorizationRenewalLinkRecord =
   typeof schema.authorizationRenewalLinks.$inferSelect;
 export type BotPublicationRecord = typeof schema.botPublications.$inferSelect;
 export type DurableTaskRecord = typeof schema.durableTasks.$inferSelect;
+export type InboundNotificationRecord =
+  typeof schema.inboundNotifications.$inferSelect;
+export type NotificationCheckpointRecord =
+  typeof schema.notificationCheckpoints.$inferSelect;
+export type InstanceOperationRecoveryRecord =
+  typeof schema.instanceOperationRecoveries.$inferSelect;
+
+export interface NotificationSnapshotAccount {
+  readonly mastodonAccountId: string;
+  readonly canonicalActorUri: string | null;
+  readonly username: string;
+  readonly acct: string;
+  readonly displayName: string;
+  readonly url: string | null;
+  readonly instanceOrigin: string;
+}
+
+export interface NotificationSnapshotStatus {
+  readonly mastodonStatusId: string;
+  readonly uri: string | null;
+  readonly url: string | null;
+  readonly visibility: string;
+  readonly contentWarning: string;
+  readonly content: string;
+  readonly publishedAt: Date;
+  readonly author: NotificationSnapshotAccount;
+  readonly mentions: readonly NotificationSnapshotMention[];
+}
+
+export interface NotificationSnapshotMention {
+  readonly mastodonAccountId: string;
+  readonly username: string;
+  readonly acct: string;
+  readonly url: string | null;
+  readonly instanceOrigin: string;
+}
+
+export interface NotificationSnapshot {
+  readonly notificationId: string;
+  readonly notificationType: string;
+  readonly account: NotificationSnapshotAccount;
+  readonly status: NotificationSnapshotStatus | null;
+}
+
+export interface IngestNotificationInput {
+  readonly botInstanceConnectionId: string;
+  readonly notification: NotificationSnapshot;
+  readonly receivedVia: "stream" | "catchup";
+  readonly receivedAt?: Date;
+}
+
+export interface IngestNotificationResult {
+  readonly receipt: InboundNotificationRecord;
+  readonly created: boolean;
+}
 
 export interface AccountIdentity {
   readonly account: AccountRecord;
@@ -380,12 +446,15 @@ export class PublicGiveawayRepository {
 
   async upsertAccountIdentity(
     input: UpsertAccountIdentityInput,
+    existingTransaction?: PublicGiveawayDatabase,
   ): Promise<AccountIdentityUpsertResult> {
     if (input.mastodonAccountId.length === 0) {
       throw new Error("Mastodon account ID must not be empty.");
     }
     const observedAt = input.observedAt ?? new Date();
-    return this.database.transaction(async (transaction) => {
+    const operation = async (
+      transaction: PublicGiveawayDatabase,
+    ): Promise<AccountIdentityUpsertResult> => {
       const [connection] = await transaction
         .select()
         .from(schema.mastodonInstanceConnections)
@@ -574,17 +643,23 @@ export class PublicGiveawayRepository {
         account,
         representation: { ...resolvedRepresentation, observedAt },
       };
-    });
+    };
+    return existingTransaction
+      ? operation(existingTransaction)
+      : this.database.transaction(operation);
   }
 
   async upsertTargetPostIdentity(
     input: UpsertTargetPostIdentityInput,
+    existingTransaction?: PublicGiveawayDatabase,
   ): Promise<TargetPostIdentityUpsertResult> {
     if (input.mastodonStatusId.length === 0) {
       throw new Error("Mastodon status ID must not be empty.");
     }
     const observedAt = input.observedAt ?? new Date();
-    return this.database.transaction(async (transaction) => {
+    const operation = async (
+      transaction: PublicGiveawayDatabase,
+    ): Promise<TargetPostIdentityUpsertResult> => {
       const [connection] = await transaction
         .select()
         .from(schema.mastodonInstanceConnections)
@@ -786,7 +861,10 @@ export class PublicGiveawayRepository {
         targetPost,
         representation: { ...resolvedRepresentation, observedAt },
       };
-    });
+    };
+    return existingTransaction
+      ? operation(existingTransaction)
+      : this.database.transaction(operation);
   }
 
   async bindResolvedInstanceRepresentations(
@@ -1274,6 +1352,585 @@ export class PublicGiveawayRepository {
     }
 
     return existing;
+  }
+
+  async findNotificationCheckpoint(
+    botInstanceConnectionId: string,
+  ): Promise<NotificationCheckpointRecord | null> {
+    const [checkpoint] = await this.database
+      .select()
+      .from(schema.notificationCheckpoints)
+      .where(
+        eq(
+          schema.notificationCheckpoints.botInstanceConnectionId,
+          botInstanceConnectionId,
+        ),
+      )
+      .limit(1);
+    return checkpoint ?? null;
+  }
+
+  async findNewestStoredInboundNotificationId(
+    botInstanceConnectionId: string,
+  ): Promise<string | null> {
+    const [stored] = await this.database
+      .select({ notificationId: schema.inboundNotifications.notificationId })
+      .from(schema.inboundNotifications)
+      .where(
+        or(
+          eq(
+            schema.inboundNotifications.botInstanceConnectionId,
+            botInstanceConnectionId,
+          ),
+          isNull(schema.inboundNotifications.botInstanceConnectionId),
+        ),
+      )
+      .orderBy(desc(schema.inboundNotifications.rawReceivedAt))
+      .limit(1);
+    return stored?.notificationId ?? null;
+  }
+
+  async initializeNotificationCheckpoint(input: {
+    botInstanceConnectionId: string;
+    apiBaselineNotificationId: string | null;
+    now?: Date;
+  }): Promise<NotificationCheckpointRecord> {
+    const now = input.now ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `notification-checkpoint:${input.botInstanceConnectionId}`,
+      ]);
+      const [existing] = await transaction
+        .select()
+        .from(schema.notificationCheckpoints)
+        .where(
+          eq(
+            schema.notificationCheckpoints.botInstanceConnectionId,
+            input.botInstanceConnectionId,
+          ),
+        )
+        .limit(1);
+      if (existing) {
+        return existing;
+      }
+
+      const [stored] = await transaction
+        .select({ notificationId: schema.inboundNotifications.notificationId })
+        .from(schema.inboundNotifications)
+        .where(
+          or(
+            eq(
+              schema.inboundNotifications.botInstanceConnectionId,
+              input.botInstanceConnectionId,
+            ),
+            isNull(schema.inboundNotifications.botInstanceConnectionId),
+          ),
+        )
+        .orderBy(desc(schema.inboundNotifications.rawReceivedAt))
+        .limit(1);
+      const [created] = await transaction
+        .insert(schema.notificationCheckpoints)
+        .values({
+          botInstanceConnectionId: input.botInstanceConnectionId,
+          lastCommittedNotificationId:
+            stored?.notificationId ?? input.apiBaselineNotificationId,
+          initializedAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      if (!created) {
+        throw new Error("Notification checkpoint insert returned no row.");
+      }
+      return created;
+    });
+  }
+
+  async markNotificationCatchupStarted(input: {
+    botInstanceConnectionId: string;
+    now?: Date;
+  }): Promise<void> {
+    const now = input.now ?? new Date();
+    await this.database
+      .update(schema.notificationCheckpoints)
+      .set({ lastCatchupStartedAt: now, updatedAt: now })
+      .where(
+        eq(
+          schema.notificationCheckpoints.botInstanceConnectionId,
+          input.botInstanceConnectionId,
+        ),
+      );
+  }
+
+  async markNotificationCatchupCompleted(input: {
+    botInstanceConnectionId: string;
+    now?: Date;
+  }): Promise<void> {
+    const now = input.now ?? new Date();
+    await this.database
+      .update(schema.notificationCheckpoints)
+      .set({ lastCatchupCompletedAt: now, updatedAt: now })
+      .where(
+        eq(
+          schema.notificationCheckpoints.botInstanceConnectionId,
+          input.botInstanceConnectionId,
+        ),
+      );
+  }
+
+  async ingestNotification(
+    input: IngestNotificationInput,
+  ): Promise<IngestNotificationResult> {
+    const receivedAt = input.receivedAt ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `notification:${input.notification.notificationId}`,
+      ]);
+      const [existing] = await transaction
+        .select()
+        .from(schema.inboundNotifications)
+        .where(
+          eq(
+            schema.inboundNotifications.notificationId,
+            input.notification.notificationId,
+          ),
+        )
+        .limit(1);
+      if (existing) {
+        if (
+          existing.processingJobId === null &&
+          isNonterminalNotificationState(existing.processingState)
+        ) {
+          const processingJobId = await this.enqueueInTransaction(transaction, {
+            taskType: "process_mention_notification",
+            entityId: existing.inboundNotificationId,
+          });
+          const [updated] = await transaction
+            .update(schema.inboundNotifications)
+            .set({ processingJobId })
+            .where(
+              eq(
+                schema.inboundNotifications.inboundNotificationId,
+                existing.inboundNotificationId,
+              ),
+            )
+            .returning();
+          return { receipt: updated ?? existing, created: false };
+        }
+        return { receipt: existing, created: false };
+      }
+
+      const organizerSnapshot =
+        input.notification.status?.author ?? input.notification.account;
+      const organizer = await this.upsertAccountIdentity(
+        {
+          instanceConnectionId: input.botInstanceConnectionId,
+          mastodonAccountId: organizerSnapshot.mastodonAccountId,
+          canonicalActorUri: organizerSnapshot.canonicalActorUri,
+          acct: organizerSnapshot.acct,
+          url: organizerSnapshot.url,
+          observedAt: receivedAt,
+        },
+        transaction,
+      );
+
+      let organizerAccountId: string | null = null;
+      let targetPostId: string | null = null;
+      let failureCode: string | null = null;
+      if (organizer.kind === "identity_conflict") {
+        failureCode = "identity_conflict";
+      } else {
+        organizerAccountId = organizer.account.accountId;
+      }
+
+      const status = input.notification.status;
+      if (!failureCode && status) {
+        const targetUrl = status.url ?? status.uri;
+        if (
+          !targetUrl ||
+          Number.isNaN(status.publishedAt.getTime()) ||
+          !isTargetVisibility(status.visibility)
+        ) {
+          failureCode = !targetUrl
+            ? "target_status_url_missing"
+            : Number.isNaN(status.publishedAt.getTime())
+              ? "target_status_publication_time_invalid"
+              : "target_status_visibility_invalid";
+        } else {
+          const target = await this.upsertTargetPostIdentity(
+            {
+              instanceConnectionId: input.botInstanceConnectionId,
+              mastodonStatusId: status.mastodonStatusId,
+              canonicalStatusUri: status.uri,
+              url: targetUrl,
+              visibility: status.visibility,
+              authorAccountId: organizerAccountId as string,
+              contentSnapshot: status.content,
+              contentWarningSnapshot: status.contentWarning,
+              publishedAt: status.publishedAt,
+              observedAt: receivedAt,
+            },
+            transaction,
+          );
+          if (target.kind === "identity_conflict") {
+            failureCode = "identity_conflict";
+          } else {
+            targetPostId = target.targetPost.targetPostId;
+          }
+        }
+      }
+
+      const [receipt] = await transaction
+        .insert(schema.inboundNotifications)
+        .values({
+          notificationId: input.notification.notificationId,
+          notificationType: input.notification.notificationType,
+          botInstanceConnectionId: input.botInstanceConnectionId,
+          organizerAccountId,
+          targetPostId,
+          mentionedAccountIds:
+            status?.mentions.map((mention) => mention.mastodonAccountId) ?? [],
+          rawReceivedAt: receivedAt,
+          receivedVia: input.receivedVia,
+          processingState: failureCode ? "failed" : "received",
+          reasonCode: failureCode,
+          lastFailureCode: failureCode,
+          processedAt: failureCode ? receivedAt : null,
+        })
+        .returning();
+      if (!receipt) {
+        throw new Error("Inbound notification insert returned no row.");
+      }
+
+      let persistedReceipt = receipt;
+      if (!failureCode) {
+        const processingJobId = await this.enqueueInTransaction(transaction, {
+          taskType: "process_mention_notification",
+          entityId: receipt.inboundNotificationId,
+        });
+        const [updated] = await transaction
+          .update(schema.inboundNotifications)
+          .set({ processingJobId })
+          .where(
+            eq(
+              schema.inboundNotifications.inboundNotificationId,
+              receipt.inboundNotificationId,
+            ),
+          )
+          .returning();
+        persistedReceipt = updated ?? receipt;
+      }
+
+      await transaction
+        .insert(schema.notificationCheckpoints)
+        .values({
+          botInstanceConnectionId: input.botInstanceConnectionId,
+          lastCommittedNotificationId: input.notification.notificationId,
+          initializedAt: receivedAt,
+          updatedAt: receivedAt,
+        })
+        .onConflictDoUpdate({
+          target: schema.notificationCheckpoints.botInstanceConnectionId,
+          set: {
+            lastCommittedNotificationId: input.notification.notificationId,
+            updatedAt: receivedAt,
+          },
+        });
+
+      return { receipt: persistedReceipt, created: true };
+    });
+  }
+
+  async loadInboundNotificationSnapshot(
+    inboundNotificationId: string,
+  ): Promise<{
+    readonly receipt: InboundNotificationRecord;
+    readonly notification: NotificationSnapshot;
+  } | null> {
+    const [receipt] = await this.database
+      .select()
+      .from(schema.inboundNotifications)
+      .where(
+        eq(
+          schema.inboundNotifications.inboundNotificationId,
+          inboundNotificationId,
+        ),
+      )
+      .limit(1);
+    if (!receipt?.organizerAccountId || !receipt.botInstanceConnectionId) {
+      return null;
+    }
+
+    const [organizer, organizerRepresentation, connection] = await Promise.all([
+      this.findAccount(receipt.organizerAccountId),
+      this.findAccountRepresentationForConnection({
+        accountId: receipt.organizerAccountId,
+        instanceConnectionId: receipt.botInstanceConnectionId,
+      }),
+      this.findMastodonInstanceConnection(receipt.botInstanceConnectionId),
+    ]);
+    if (!organizer || !organizerRepresentation || !connection) {
+      return null;
+    }
+    const account = snapshotAccount(
+      organizer,
+      organizerRepresentation.representation.mastodonAccountId,
+      connection.instanceOrigin,
+    );
+
+    let status: NotificationSnapshotStatus | null = null;
+    if (receipt.targetPostId) {
+      const [target, targetRepresentation] = await Promise.all([
+        this.findTargetPost(receipt.targetPostId),
+        this.findTargetPostRepresentationForConnection({
+          targetPostId: receipt.targetPostId,
+          instanceConnectionId: receipt.botInstanceConnectionId,
+        }),
+      ]);
+      if (!target || !targetRepresentation || !target.publishedAt) {
+        return null;
+      }
+      status = {
+        mastodonStatusId: targetRepresentation.representation.mastodonStatusId,
+        uri: target.canonicalStatusUri,
+        url: target.url,
+        visibility: target.visibility,
+        contentWarning: target.contentWarningSnapshot,
+        content: target.contentSnapshot,
+        publishedAt: target.publishedAt,
+        author: account,
+        mentions: receipt.mentionedAccountIds.map((mastodonAccountId) => ({
+          mastodonAccountId,
+          username: mastodonAccountId,
+          acct: mastodonAccountId,
+          url: null,
+          instanceOrigin: connection.instanceOrigin,
+        })),
+      };
+    }
+
+    return {
+      receipt,
+      notification: {
+        notificationId: receipt.notificationId,
+        notificationType: receipt.notificationType,
+        account,
+        status,
+      },
+    };
+  }
+
+  async claimInboundNotification(
+    inboundNotificationId: string,
+  ): Promise<InboundNotificationRecord | null> {
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `inbound-notification:${inboundNotificationId}`,
+      ]);
+      const [existing] = await transaction
+        .select()
+        .from(schema.inboundNotifications)
+        .where(
+          eq(
+            schema.inboundNotifications.inboundNotificationId,
+            inboundNotificationId,
+          ),
+        )
+        .limit(1);
+      if (
+        !existing ||
+        !isNonterminalNotificationState(existing.processingState) ||
+        existing.processingState === "processing"
+      ) {
+        return existing ?? null;
+      }
+      const [claimed] = await transaction
+        .update(schema.inboundNotifications)
+        .set({ processingState: "processing", lastFailureCode: null })
+        .where(
+          eq(
+            schema.inboundNotifications.inboundNotificationId,
+            inboundNotificationId,
+          ),
+        )
+        .returning();
+      return claimed ?? null;
+    });
+  }
+
+  async completeInboundNotification(input: {
+    inboundNotificationId: string;
+    processingState: "accepted" | "ignored" | "failed";
+    reasonCode?: string | null;
+    now?: Date;
+  }): Promise<InboundNotificationRecord | null> {
+    const [completed] = await this.database
+      .update(schema.inboundNotifications)
+      .set({
+        processingState: input.processingState,
+        reasonCode: input.reasonCode ?? null,
+        lastFailureCode:
+          input.processingState === "failed"
+            ? (input.reasonCode ?? null)
+            : null,
+        processedAt: input.now ?? new Date(),
+      })
+      .where(
+        eq(
+          schema.inboundNotifications.inboundNotificationId,
+          input.inboundNotificationId,
+        ),
+      )
+      .returning();
+    return completed ?? null;
+  }
+
+  async deferInboundNotification(input: {
+    inboundNotificationId: string;
+    failureCode: string;
+  }): Promise<InboundNotificationRecord | null> {
+    const [deferred] = await this.database
+      .update(schema.inboundNotifications)
+      .set({
+        processingState: "deferred",
+        lastFailureCode: input.failureCode,
+      })
+      .where(
+        eq(
+          schema.inboundNotifications.inboundNotificationId,
+          input.inboundNotificationId,
+        ),
+      )
+      .returning();
+    return deferred ?? null;
+  }
+
+  async recordInstanceRecoveryFailure(input: {
+    instanceConnectionId: string;
+    operationFamily:
+      | "bot_notifications"
+      | "bot_publication"
+      | "organizer_setup"
+      | "organizer_authorization"
+      | "organizer_freeze";
+    failureCode: string;
+    retryAfterAt?: Date | null;
+    now?: Date;
+    random?: () => number;
+  }): Promise<InstanceOperationRecoveryRecord> {
+    const now = input.now ?? new Date();
+    return this.database.transaction(async (transaction) => {
+      await takeIdentityLocks(transaction, [
+        `instance-recovery:${input.instanceConnectionId}:${input.operationFamily}`,
+      ]);
+      const [active] = await transaction
+        .select()
+        .from(schema.instanceOperationRecoveries)
+        .where(
+          and(
+            eq(
+              schema.instanceOperationRecoveries.instanceConnectionId,
+              input.instanceConnectionId,
+            ),
+            eq(
+              schema.instanceOperationRecoveries.operationFamily,
+              input.operationFamily,
+            ),
+            inArray(schema.instanceOperationRecoveries.state, [
+              "waiting",
+              "probing",
+            ]),
+          ),
+        )
+        .limit(1);
+      const failureCount = (active?.consecutiveProbeFailures ?? 0) + 1;
+      const nextProbeAt = calculateRecoveryProbeAt({
+        now,
+        failureCount,
+        retryAfterAt: input.retryAfterAt,
+        random: input.random,
+      });
+      if (active) {
+        const [updated] = await transaction
+          .update(schema.instanceOperationRecoveries)
+          .set({
+            state: "waiting",
+            lastFailureAt: now,
+            nextProbeAt,
+            retryAfterAt: input.retryAfterAt ?? null,
+            consecutiveProbeFailures: failureCount,
+            lastFailureCode: input.failureCode,
+            recoveredAt: null,
+            updatedAt: now,
+          })
+          .where(
+            eq(
+              schema.instanceOperationRecoveries.recoveryId,
+              active.recoveryId,
+            ),
+          )
+          .returning();
+        if (!updated) {
+          throw new Error("Instance recovery update returned no row.");
+        }
+        return updated;
+      }
+      const [created] = await transaction
+        .insert(schema.instanceOperationRecoveries)
+        .values({
+          instanceConnectionId: input.instanceConnectionId,
+          operationFamily: input.operationFamily,
+          state: "waiting",
+          firstFailureAt: now,
+          lastFailureAt: now,
+          nextProbeAt,
+          retryAfterAt: input.retryAfterAt ?? null,
+          consecutiveProbeFailures: failureCount,
+          lastFailureCode: input.failureCode,
+          updatedAt: now,
+        })
+        .returning();
+      if (!created) {
+        throw new Error("Instance recovery insert returned no row.");
+      }
+      return created;
+    });
+  }
+
+  async markInstanceRecoveryRecovered(input: {
+    instanceConnectionId: string;
+    operationFamily:
+      | "bot_notifications"
+      | "bot_publication"
+      | "organizer_setup"
+      | "organizer_authorization"
+      | "organizer_freeze";
+    now?: Date;
+  }): Promise<void> {
+    const now = input.now ?? new Date();
+    await this.database
+      .update(schema.instanceOperationRecoveries)
+      .set({
+        state: "recovered",
+        nextProbeAt: null,
+        recoveredAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(
+            schema.instanceOperationRecoveries.instanceConnectionId,
+            input.instanceConnectionId,
+          ),
+          eq(
+            schema.instanceOperationRecoveries.operationFamily,
+            input.operationFamily,
+          ),
+          inArray(schema.instanceOperationRecoveries.state, [
+            "waiting",
+            "probing",
+          ]),
+        ),
+      );
   }
 
   async findInboundNotification(
@@ -2715,6 +3372,19 @@ export class PublicGiveawayRepository {
     return publication ?? null;
   }
 
+  async findPublicationForInboundNotification(
+    inboundNotificationId: string,
+  ): Promise<BotPublicationRecord | null> {
+    const [publication] = await this.database
+      .select()
+      .from(schema.botPublications)
+      .where(
+        eq(schema.botPublications.inboundNotificationId, inboundNotificationId),
+      )
+      .limit(1);
+    return publication ?? null;
+  }
+
   async markPublicationPublished(input: {
     publicationId: string;
     mastodonStatusId: string;
@@ -2773,6 +3443,29 @@ export class PublicGiveawayRepository {
   }
 }
 
+export function calculateRecoveryProbeAt(input: {
+  readonly now: Date;
+  readonly failureCount: number;
+  readonly retryAfterAt?: Date | null;
+  readonly random?: () => number;
+}): Date {
+  const capMilliseconds = Math.min(
+    120_000,
+    30_000 * 2 ** Math.max(0, input.failureCount - 1),
+  );
+  const jitterMilliseconds =
+    capMilliseconds === 30_000
+      ? 30_000
+      : 30_000 +
+        Math.floor(
+          (input.random?.() ?? Math.random()) * (capMilliseconds - 30_000),
+        );
+  const backoffAt = new Date(input.now.getTime() + jitterMilliseconds);
+  return input.retryAfterAt && input.retryAfterAt > backoffAt
+    ? input.retryAfterAt
+    : backoffAt;
+}
+
 function assertConnectionCredentialBoundary(
   input: typeof schema.mastodonInstanceConnections.$inferInsert,
 ): void {
@@ -2792,6 +3485,40 @@ function assertConnectionCredentialBoundary(
       "Dynamic Mastodon connection credentials must be persisted encrypted.",
     );
   }
+}
+
+function isNonterminalNotificationState(
+  state: InboundNotificationRecord["processingState"],
+): state is "received" | "processing" | "deferred" {
+  return state === "received" || state === "processing" || state === "deferred";
+}
+
+function isTargetVisibility(
+  visibility: string,
+): visibility is "public" | "unlisted" | "private" | "direct" {
+  return (
+    visibility === "public" ||
+    visibility === "unlisted" ||
+    visibility === "private" ||
+    visibility === "direct"
+  );
+}
+
+function snapshotAccount(
+  account: AccountRecord,
+  mastodonAccountId: string,
+  instanceOrigin: string,
+): NotificationSnapshotAccount {
+  const acctWithoutDomain = account.acct.replace(/^@+/, "");
+  return {
+    mastodonAccountId,
+    canonicalActorUri: account.canonicalActorUri,
+    username: acctWithoutDomain.split("@")[0] ?? acctWithoutDomain,
+    acct: account.acct,
+    displayName: "",
+    url: account.url,
+    instanceOrigin,
+  };
 }
 
 async function takeIdentityLocks(

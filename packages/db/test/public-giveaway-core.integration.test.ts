@@ -197,10 +197,10 @@ async function createEvent(suffix = randomUUID()) {
 }
 
 describe("public giveaway product migration", () => {
-  it("uses the baseline, additive persistence, and queue cutover migrations", async () => {
+  it("uses the baseline, queue cutover, and notification recovery migrations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(2);
+    ).resolves.toBe(3);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name

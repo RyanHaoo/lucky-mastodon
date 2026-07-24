@@ -31,8 +31,25 @@ export const targetPostVisibility = pgEnum("target_post_visibility", [
 ]);
 export const notificationProcessingState = pgEnum(
   "notification_processing_state",
-  ["accepted", "ignored", "failed"],
+  ["received", "processing", "deferred", "accepted", "ignored", "failed"],
 );
+export const notificationReceivedVia = pgEnum("notification_received_via", [
+  "stream",
+  "catchup",
+]);
+export const instanceOperationFamily = pgEnum("instance_operation_family", [
+  "bot_notifications",
+  "bot_publication",
+  "organizer_setup",
+  "organizer_authorization",
+  "organizer_freeze",
+]);
+export const instanceRecoveryState = pgEnum("instance_recovery_state", [
+  "waiting",
+  "probing",
+  "recovered",
+  "permanent_failure",
+]);
 export const giveawayState = pgEnum("giveaway_state", [
   "active",
   "freezing",
@@ -162,19 +179,43 @@ export const inboundNotifications = pgTable(
       .primaryKey(),
     notificationId: text("notification_id").notNull().unique(),
     notificationType: text("notification_type").notNull(),
+    botInstanceConnectionId: uuid("bot_instance_connection_id").references(
+      () => mastodonInstanceConnections.instanceConnectionId,
+    ),
+    organizerAccountId: uuid("organizer_account_id").references(
+      () => accounts.accountId,
+    ),
     targetPostId: uuid("target_post_id").references(
       () => targetPosts.targetPostId,
     ),
+    mentionedAccountIds: text("mentioned_account_ids")
+      .array()
+      .default(sql`ARRAY[]::text[]`)
+      .notNull(),
     rawReceivedAt: timestamp("raw_received_at", {
       mode: "date",
       withTimezone: true,
     })
       .defaultNow()
       .notNull(),
-    processingState: notificationProcessingState("processing_state").notNull(),
+    receivedVia: notificationReceivedVia("received_via")
+      .default("stream")
+      .notNull(),
+    processingState: notificationProcessingState("processing_state")
+      .default("received")
+      .notNull(),
+    processingJobId: uuid("processing_job_id"),
     reasonCode: text("reason_code"),
+    lastFailureCode: text("last_failure_code"),
+    processedAt: timestamp("processed_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
   },
-  (table) => [index("inbound_notifications_target_idx").on(table.targetPostId)],
+  (table) => [
+    index("inbound_notifications_target_idx").on(table.targetPostId),
+    index("inbound_notifications_processing_idx").on(table.processingState),
+  ],
 );
 
 export const mastodonInstanceConnections = pgTable(
@@ -211,6 +252,84 @@ export const mastodonInstanceConnections = pgTable(
     check(
       "mastodon_instance_connections_credentials_check",
       sql`(${table.credentialSource} = 'configured' AND ${table.clientId} IS NULL AND ${table.encryptedClientSecret} IS NULL) OR (${table.credentialSource} = 'dynamic' AND ${table.clientId} IS NOT NULL AND ${table.encryptedClientSecret} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const notificationCheckpoints = pgTable("notification_checkpoints", {
+  checkpointId: uuid("checkpoint_id").defaultRandom().primaryKey(),
+  botInstanceConnectionId: uuid("bot_instance_connection_id")
+    .notNull()
+    .references(() => mastodonInstanceConnections.instanceConnectionId, {
+      onDelete: "cascade",
+    })
+    .unique(),
+  lastCommittedNotificationId: text("last_committed_notification_id"),
+  initializedAt: timestamp("initialized_at", {
+    mode: "date",
+    withTimezone: true,
+  }).notNull(),
+  lastCatchupStartedAt: timestamp("last_catchup_started_at", {
+    mode: "date",
+    withTimezone: true,
+  }),
+  lastCatchupCompletedAt: timestamp("last_catchup_completed_at", {
+    mode: "date",
+    withTimezone: true,
+  }),
+  updatedAt: timestamp("updated_at", {
+    mode: "date",
+    withTimezone: true,
+  }).notNull(),
+});
+
+export const instanceOperationRecoveries = pgTable(
+  "instance_operation_recoveries",
+  {
+    recoveryId: uuid("recovery_id").defaultRandom().primaryKey(),
+    instanceConnectionId: uuid("instance_connection_id")
+      .notNull()
+      .references(() => mastodonInstanceConnections.instanceConnectionId, {
+        onDelete: "cascade",
+      }),
+    operationFamily: instanceOperationFamily("operation_family").notNull(),
+    state: instanceRecoveryState("state").notNull(),
+    firstFailureAt: timestamp("first_failure_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+    lastFailureAt: timestamp("last_failure_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+    nextProbeAt: timestamp("next_probe_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    retryAfterAt: timestamp("retry_after_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    consecutiveProbeFailures: integer("consecutive_probe_failures")
+      .default(0)
+      .notNull(),
+    lastFailureCode: text("last_failure_code").notNull(),
+    recoveredAt: timestamp("recovered_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    updatedAt: timestamp("updated_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("instance_operation_recoveries_active_idx")
+      .on(table.instanceConnectionId, table.operationFamily)
+      .where(sql`${table.state} IN ('waiting', 'probing')`),
+    check(
+      "instance_operation_recoveries_failure_count_check",
+      sql`${table.consecutiveProbeFailures} >= 0`,
     ),
   ],
 );
@@ -614,6 +733,10 @@ export const botPublications = pgTable(
   "bot_publications",
   {
     publicationId: uuid("publication_id").defaultRandom().primaryKey(),
+    inboundNotificationId: uuid("inbound_notification_id").references(
+      () => inboundNotifications.inboundNotificationId,
+      { onDelete: "cascade" },
+    ),
     eventId: uuid("event_id").references(() => publicGiveaways.eventId, {
       onDelete: "cascade",
     }),
@@ -632,7 +755,12 @@ export const botPublications = pgTable(
     lastErrorCode: text("last_error_code"),
     ...timestamps,
   },
-  (table) => [index("bot_publications_event_idx").on(table.eventId)],
+  (table) => [
+    index("bot_publications_event_idx").on(table.eventId),
+    uniqueIndex("bot_publications_inbound_unique")
+      .on(table.inboundNotificationId)
+      .where(sql`${table.inboundNotificationId} IS NOT NULL`),
+  ],
 );
 
 export const durableTasks = pgTable(

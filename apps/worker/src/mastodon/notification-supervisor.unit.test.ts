@@ -5,27 +5,11 @@ import {
   type NotificationConnection,
 } from "./notification-supervisor.js";
 
-const notification: WorkerMastodonNotification = {
-  notificationId: "notification-1",
-  notificationType: "mention",
-  account: {
-    mastodonAccountId: "organizer-1",
-    canonicalActorUri: "https://mastodon.example/users/ryan",
-    username: "ryan",
-    acct: "ryan",
-    displayName: "Ryan",
-    url: "https://mastodon.example/@ryan",
-    instanceOrigin: "https://mastodon.example",
-  },
-  status: {
-    mastodonStatusId: "status-1",
-    uri: "https://mastodon.example/users/ryan/statuses/1",
-    url: "https://mastodon.example/@ryan/1",
-    visibility: "public",
-    contentWarning: "",
-    content: "@lucky draw",
-    publishedAt: new Date("2026-07-18T03:55:00.000Z"),
-    author: {
+function createNotification(id: string): WorkerMastodonNotification {
+  return {
+    notificationId: id,
+    notificationType: "mention",
+    account: {
       mastodonAccountId: "organizer-1",
       canonicalActorUri: "https://mastodon.example/users/ryan",
       username: "ryan",
@@ -34,126 +18,189 @@ const notification: WorkerMastodonNotification = {
       url: "https://mastodon.example/@ryan",
       instanceOrigin: "https://mastodon.example",
     },
-    mentions: [
-      {
-        mastodonAccountId: "bot-1",
-        username: "lucky",
-        acct: "lucky",
-        url: "https://mastodon.example/@lucky",
-        instanceOrigin: "https://mastodon.example",
-      },
-    ],
-  },
-};
+    status: null,
+  };
+}
+
+function heldConnection(
+  notifications: readonly WorkerMastodonNotification[],
+): NotificationConnection {
+  let finish: (() => void) | undefined;
+  return {
+    notifications: (async function* () {
+      yield* notifications;
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    })(),
+    close: vi.fn(() => finish?.()),
+  };
+}
+
+function createDependencies(
+  controller: AbortController,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    connect: vi.fn().mockResolvedValue(heldConnection([])),
+    findCheckpoint: vi
+      .fn()
+      .mockResolvedValue({ lastCommittedNotificationId: "cursor-1" }),
+    findStoredBaselineNotificationId: vi.fn().mockResolvedValue(null),
+    initializeCheckpoint: vi
+      .fn()
+      .mockImplementation(async (lastCommittedNotificationId) => ({
+        lastCommittedNotificationId,
+      })),
+    findNewestMentionNotificationId: vi.fn().mockResolvedValue(null),
+    listMentionNotificationsPage: vi.fn().mockResolvedValue([]),
+    markCatchupStarted: vi.fn(),
+    markCatchupCompleted: vi.fn(),
+    onNotification: vi.fn(),
+    recordRecoveryFailure: vi.fn().mockImplementation(async () => {
+      controller.abort();
+      return { nextProbeAt: null };
+    }),
+    markRecoveryRecovered: vi.fn(),
+    sleep: vi.fn(),
+    clock: () => new Date("2026-07-18T04:00:00.000Z"),
+    ...overrides,
+  };
+}
 
 describe("notification supervisor", () => {
-  it("forwards notifications and closes the connection on shutdown", async () => {
-    let finishStream: (() => void) | undefined;
-    const close = vi.fn(() => finishStream?.());
-    const connect = vi.fn().mockResolvedValue({
-      notifications: (async function* () {
-        yield notification;
-        await new Promise<void>((resolve) => {
-          finishStream = resolve;
-        });
-      })(),
-      close,
-    });
-    const onNotification = vi.fn();
-    const supervisor = createNotificationSupervisor({
-      connect,
+  it("uses a newest retained mention as the first-deployment baseline and only processes buffered live work", async () => {
+    const controller = new AbortController();
+    const live = createNotification("live-1");
+    const onNotification = vi.fn(async () => controller.abort());
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn().mockResolvedValue(heldConnection([live])),
+      findCheckpoint: vi.fn().mockResolvedValue(null),
+      findNewestMentionNotificationId: vi.fn().mockResolvedValue("baseline-1"),
       onNotification,
-      reconnectDelayMs: 1,
     });
-    const controller = new AbortController();
 
-    const running = supervisor.run(controller.signal);
-    await vi.waitFor(() =>
-      expect(onNotification).toHaveBeenCalledWith(notification),
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(dependencies.initializeCheckpoint).toHaveBeenCalledWith(
+      "baseline-1",
     );
-    controller.abort();
-    await running;
-
-    expect(connect).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(dependencies.listMentionNotificationsPage).not.toHaveBeenCalled();
+    expect(onNotification).toHaveBeenCalledWith(live, "stream");
   });
 
-  it("logs a disconnect and waits before reconnecting", async () => {
+  it("prefers the newest stored receipt when upgrading an existing database", async () => {
     const controller = new AbortController();
-    const failure = new Error("stream unavailable");
-    const logger = { error: vi.fn(), info: vi.fn() };
-    const sleep = vi.fn(async (_milliseconds: number, signal: AbortSignal) => {
-      expect(signal).toBe(controller.signal);
-      controller.abort();
+    const dependencies = createDependencies(controller, {
+      findCheckpoint: vi.fn().mockResolvedValue(null),
+      findStoredBaselineNotificationId: vi.fn().mockResolvedValue("stored-9"),
+      markRecoveryRecovered: vi.fn(async () => controller.abort()),
     });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(dependencies.initializeCheckpoint).toHaveBeenCalledWith("stored-9");
+    expect(dependencies.findNewestMentionNotificationId).not.toHaveBeenCalled();
+  });
+
+  it("buffers the stream, commits catch-up oldest-first, then flushes live notifications", async () => {
+    const controller = new AbortController();
+    const catchupOld = createNotification("catchup-2");
+    const catchupNew = createNotification("catchup-3");
+    const live = createNotification("live-4");
+    const order: string[] = [];
+    const onNotification = vi.fn(async (notification, receivedVia) => {
+      order.push(`${notification.notificationId}:${receivedVia}`);
+      if (notification.notificationId === "live-4") {
+        controller.abort();
+      }
+    });
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn().mockResolvedValue(heldConnection([live])),
+      listMentionNotificationsPage: vi
+        .fn()
+        .mockResolvedValue([catchupOld, catchupNew]),
+      onNotification,
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(order).toEqual([
+      "catchup-2:catchup",
+      "catchup-3:catchup",
+      "live-4:stream",
+    ]);
+    expect(dependencies.markCatchupStarted).toHaveBeenCalledOnce();
+    expect(dependencies.markCatchupCompleted).toHaveBeenCalledOnce();
+  });
+
+  it("relies on durable receipt deduplication for stream/catch-up overlap", async () => {
+    const controller = new AbortController();
+    const overlap = createNotification("overlap-1");
+    const onNotification = vi.fn(async (_notification, receivedVia) => {
+      if (receivedVia === "stream") {
+        controller.abort();
+      }
+    });
+    const dependencies = createDependencies(controller, {
+      connect: vi.fn().mockResolvedValue(heldConnection([overlap])),
+      listMentionNotificationsPage: vi.fn().mockResolvedValue([overlap]),
+      onNotification,
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(onNotification.mock.calls).toEqual([
+      [overlap, "catchup"],
+      [overlap, "stream"],
+    ]);
+  });
+
+  it("keeps progress already committed before a later catch-up page fails", async () => {
+    const controller = new AbortController();
+    const page = Array.from({ length: 80 }, (_, index) =>
+      createNotification(`catchup-${index + 2}`),
+    );
+    const listMentionNotificationsPage = vi
+      .fn()
+      .mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new Error("page unavailable"));
+    const onNotification = vi.fn();
+    const dependencies = createDependencies(controller, {
+      listMentionNotificationsPage,
+      onNotification,
+    });
+
+    await createNotificationSupervisor(dependencies).run(controller.signal);
+
+    expect(onNotification).toHaveBeenCalledTimes(80);
+    expect(listMentionNotificationsPage).toHaveBeenNthCalledWith(
+      2,
+      "catchup-81",
+      controller.signal,
+    );
+    expect(dependencies.markCatchupCompleted).not.toHaveBeenCalled();
+    expect(dependencies.recordRecoveryFailure).toHaveBeenCalledOnce();
+  });
+
+  it("uses the durable recovery boundary before reconnecting after disconnect or rate limit", async () => {
+    const controller = new AbortController();
+    const now = new Date("2026-07-18T04:00:00.000Z");
+    const failure = new Error("rate limited");
     const connect = vi.fn().mockRejectedValue(failure);
-
-    await createNotificationSupervisor({
+    const sleep = vi.fn(async () => controller.abort());
+    const dependencies = createDependencies(controller, {
       connect,
-      onNotification: vi.fn(),
-      reconnectDelayMs: 25,
+      recordRecoveryFailure: vi.fn().mockResolvedValue({
+        nextProbeAt: new Date("2026-07-18T04:02:00.000Z"),
+      }),
       sleep,
-      logger,
-    }).run(controller.signal);
-
-    expect(logger.error).toHaveBeenCalledWith(
-      "Mastodon notification stream disconnected.",
-      failure,
-    );
-    expect(logger.info).not.toHaveBeenCalled();
-    expect(sleep).toHaveBeenCalledWith(25, controller.signal);
-  });
-
-  it("closes a connection that arrives after shutdown", async () => {
-    const controller = new AbortController();
-    let resolveConnection:
-      | ((connection: NotificationConnection) => void)
-      | undefined;
-    const close = vi.fn();
-    const connect = vi.fn(
-      () =>
-        new Promise<NotificationConnection>((resolve) => {
-          resolveConnection = resolve;
-        }),
-    );
-    const running = createNotificationSupervisor({
-      connect,
-      onNotification: vi.fn(),
-    }).run(controller.signal);
-
-    await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
-    controller.abort();
-    resolveConnection?.({
-      notifications: (async function* () {})(),
-      close,
+      clock: () => now,
     });
-    await running;
 
-    expect(close).toHaveBeenCalledOnce();
-  });
+    await createNotificationSupervisor(dependencies).run(controller.signal);
 
-  it("interrupts the default reconnect delay when aborted", async () => {
-    const controller = new AbortController();
-    const close = vi.fn();
-    const connect = vi.fn().mockResolvedValue({
-      notifications: (async function* () {})(),
-      close,
-    });
-    const logger = { error: vi.fn(), info: vi.fn() };
-    const running = createNotificationSupervisor({
-      connect,
-      onNotification: vi.fn(),
-      reconnectDelayMs: 60_000,
-      logger,
-    }).run(controller.signal);
-
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-    controller.abort();
-    await running;
-
-    expect(logger.info).toHaveBeenCalledWith(
-      "Mastodon notification stream connected.",
-    );
-    expect(logger.error).not.toHaveBeenCalled();
+    expect(dependencies.recordRecoveryFailure).toHaveBeenCalledWith(failure);
+    expect(sleep).toHaveBeenCalledWith(120_000, controller.signal);
   });
 });

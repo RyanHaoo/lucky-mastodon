@@ -47,19 +47,9 @@ interface AccountReference {
   readonly acct?: string;
 }
 
-interface AccountIdentityResult {
-  readonly kind: "resolved" | "identity_conflict";
-  readonly account?: AccountReference;
-}
-
 interface TargetPostReference {
   readonly targetPostId: string;
   readonly visibility?: MastodonStatusVisibility;
-}
-
-interface TargetPostIdentityResult {
-  readonly kind: "resolved" | "identity_conflict";
-  readonly targetPost?: TargetPostReference;
 }
 
 interface CreationLinkReference {
@@ -85,34 +75,28 @@ interface PublicationReference {
 }
 
 export interface PublicGiveawayCreationRepository {
-  upsertAccountIdentity(input: {
-    instanceConnectionId: string;
-    mastodonAccountId: string;
-    canonicalActorUri?: string | null;
-    acct: string;
-    url: string | null;
-    observedAt: Date;
-  }): Promise<AccountIdentityResult>;
-  upsertTargetPostIdentity(input: {
-    instanceConnectionId: string;
-    mastodonStatusId: string;
-    canonicalStatusUri?: string | null;
-    url: string;
-    visibility: SupportedTargetVisibility;
-    authorAccountId: string;
-    contentSnapshot: string;
-    contentWarningSnapshot: string;
-    publishedAt: Date;
-    observedAt: Date;
-  }): Promise<TargetPostIdentityResult>;
-  recordInboundNotification(input: {
-    notificationId: string;
-    notificationType: string;
-    targetPostId?: string | null;
-    rawReceivedAt: Date;
+  loadInboundNotificationSnapshot(inboundNotificationId: string): Promise<{
+    readonly receipt: {
+      readonly inboundNotificationId: string;
+      readonly organizerAccountId: string | null;
+      readonly targetPostId: string | null;
+      readonly processingState: string;
+    };
+    readonly notification: WorkerMastodonNotification;
+  } | null>;
+  claimInboundNotification(inboundNotificationId: string): Promise<{
+    readonly processingState: string;
+  } | null>;
+  completeInboundNotification(input: {
+    inboundNotificationId: string;
     processingState: "accepted" | "ignored" | "failed";
     reasonCode?: string | null;
-  }): Promise<{ inboundNotificationId: string }>;
+    now?: Date;
+  }): Promise<unknown>;
+  deferInboundNotification(input: {
+    inboundNotificationId: string;
+    failureCode: string;
+  }): Promise<unknown>;
   createCreationLink(input: {
     targetPostId: string;
     organizerAccountId: string;
@@ -134,6 +118,7 @@ export interface PublicGiveawayCreationRepository {
   findAccount(accountId: string): Promise<AccountReference | null>;
   findEvent(eventId: string): Promise<EventReference | null>;
   createPublication(input: {
+    inboundNotificationId?: string | null;
     eventId?: string | null;
     kind: "creation_link" | "event_notification" | "unsupported_feedback";
     visibility: SupportedTargetVisibility | "direct";
@@ -198,10 +183,6 @@ export function decryptStoredCreationToken(
 interface ProcessMentionNotificationDependencies {
   readonly repository: PublicGiveawayCreationRepository;
   readonly botAccountId: string;
-  readonly botObservationConnectionId: string;
-  readonly loadNotification: (
-    notificationId: string,
-  ) => Promise<WorkerMastodonNotification | null>;
   readonly createCreationSecret: (createdAt: Date) => CreationSecret;
   readonly prepareSourceConnection: (input: { origin: string }) => Promise<{
     readonly instanceConnectionId: string;
@@ -213,25 +194,30 @@ export function createProcessMentionNotificationHandler(
   dependencies: ProcessMentionNotificationDependencies,
 ) {
   return async ({
-    notificationId,
-    attemptCount = 1,
+    inboundNotificationId,
   }: {
-    readonly notificationId: string;
-    readonly attemptCount?: number;
+    readonly inboundNotificationId: string;
   }) => {
     const receivedAt = dependencies.clock?.() ?? new Date();
-    const notification = await dependencies.loadNotification(notificationId);
-
-    if (!notification) {
-      await dependencies.repository.recordInboundNotification({
-        notificationId,
-        notificationType: "unknown",
-        rawReceivedAt: receivedAt,
-        processingState: "failed",
-        reasonCode: "notification_not_found",
-      });
+    const stored =
+      await dependencies.repository.loadInboundNotificationSnapshot(
+        inboundNotificationId,
+      );
+    if (!stored) {
+      throw new TaskHandlerError("invalid_task_payload");
+    }
+    const claimed = await dependencies.repository.claimInboundNotification(
+      inboundNotificationId,
+    );
+    if (
+      !claimed ||
+      claimed.processingState === "accepted" ||
+      claimed.processingState === "ignored" ||
+      claimed.processingState === "failed"
+    ) {
       return;
     }
+    const notification = stored.notification;
 
     const classification = classifyPublicGiveawayMention(notification, {
       botAccountId: dependencies.botAccountId,
@@ -243,30 +229,29 @@ export function createProcessMentionNotificationHandler(
       );
       if (unsupportedClassification && notification.status) {
         const status = notification.status;
-        const organizer = await resolveAccountIdentity(
-          dependencies.repository.upsertAccountIdentity({
-            instanceConnectionId: dependencies.botObservationConnectionId,
-            mastodonAccountId: status.author.mastodonAccountId,
-            canonicalActorUri: status.author.canonicalActorUri,
-            acct: status.author.acct,
-            url: status.author.url,
-            observedAt: receivedAt,
-          }),
-        );
+        if (!stored.receipt.organizerAccountId) {
+          await dependencies.repository.completeInboundNotification({
+            inboundNotificationId,
+            processingState: "failed",
+            reasonCode: "notification_snapshot_incomplete",
+            now: receivedAt,
+          });
+          return;
+        }
         const feedback = getPublicGiveawayUnsupportedFeedback(
           unsupportedClassification,
         );
-        await dependencies.repository.recordInboundNotification({
-          notificationId,
-          notificationType: notification.notificationType,
-          rawReceivedAt: receivedAt,
+        await dependencies.repository.completeInboundNotification({
+          inboundNotificationId,
           processingState: "ignored",
           reasonCode: feedback.code,
+          now: receivedAt,
         });
-        const publication = await dependencies.repository.createPublication({
+        await dependencies.repository.createPublication({
+          inboundNotificationId,
           kind: "unsupported_feedback",
           visibility: "direct",
-          recipientAccountId: organizer.accountId,
+          recipientAccountId: stored.receipt.organizerAccountId,
           replyToStatusId: status.mastodonStatusId,
           messageKey: `PublicGiveaway.${feedback.messageKey}`,
           idempotencyKey: unsupportedFeedbackPublicationKey(
@@ -276,31 +261,54 @@ export function createProcessMentionNotificationHandler(
         });
         await dependencies.repository.enqueueJob({
           taskType: "publish_unsupported_feedback",
-          entityId: publication.publicationId,
+          entityId: inboundNotificationId,
           startAfter: receivedAt,
         });
         return;
       }
 
-      await dependencies.repository.recordInboundNotification({
-        notificationId,
-        notificationType: notification.notificationType,
-        rawReceivedAt: receivedAt,
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
         processingState: "ignored",
         reasonCode: classification.code,
+        now: receivedAt,
       });
       return;
     }
 
     const status = classification.targetStatus;
     if (Number.isNaN(status.publishedAt.getTime())) {
-      throw new TaskHandlerError("target_status_publication_time_invalid");
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
+        processingState: "failed",
+        reasonCode: "target_status_publication_time_invalid",
+        now: receivedAt,
+      });
+      return;
     }
     const targetUrl = status.url ?? status.uri;
     if (!targetUrl) {
-      throw new TaskHandlerError("target_status_url_missing");
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
+        processingState: "failed",
+        reasonCode: "target_status_url_missing",
+        now: receivedAt,
+      });
+      return;
     }
-    const sourceOrigin = resolveSourceOrigin(status);
+    let sourceOrigin: string;
+    try {
+      sourceOrigin = resolveSourceOrigin(status);
+    } catch (error) {
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
+        processingState: "failed",
+        reasonCode:
+          error instanceof TaskHandlerError ? error.code : "identity_conflict",
+        now: receivedAt,
+      });
+      return;
+    }
     let sourceConnection:
       | {
           readonly instanceConnectionId: string;
@@ -312,34 +320,31 @@ export function createProcessMentionNotificationHandler(
       });
     } catch (error) {
       const preparationError = sourcePreparationError(error, receivedAt);
-      if (preparationError.retryable && attemptCount < 3) {
-        throw preparationError;
+      if (preparationError.retryable) {
+        await dependencies.repository.deferInboundNotification({
+          inboundNotificationId,
+          failureCode: preparationError.code,
+        });
+        return;
       }
-      const organizer = await resolveAccountIdentity(
-        dependencies.repository.upsertAccountIdentity({
-          instanceConnectionId: dependencies.botObservationConnectionId,
-          mastodonAccountId: status.author.mastodonAccountId,
-          canonicalActorUri: status.author.canonicalActorUri,
-          acct: status.author.acct,
-          url: status.author.url,
-          observedAt: receivedAt,
-        }),
-      );
-      await dependencies.repository.recordInboundNotification({
-        notificationId,
-        notificationType: notification.notificationType,
-        rawReceivedAt: receivedAt,
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
         processingState: "ignored",
         reasonCode: preparationError.code,
+        now: receivedAt,
       });
-      if (isMastodonInstanceResultCode(preparationError.code)) {
+      if (
+        isMastodonInstanceResultCode(preparationError.code) &&
+        stored.receipt.organizerAccountId
+      ) {
         const feedback = classifyMastodonInstanceFeedback(
           preparationError.code,
         );
-        const publication = await dependencies.repository.createPublication({
+        await dependencies.repository.createPublication({
+          inboundNotificationId,
           kind: "unsupported_feedback",
           visibility: "direct",
-          recipientAccountId: organizer.accountId,
+          recipientAccountId: stored.receipt.organizerAccountId,
           replyToStatusId: status.mastodonStatusId,
           messageKey: `PublicGiveaway.${feedback.messageKey}`,
           idempotencyKey: unsupportedFeedbackPublicationKey(
@@ -349,54 +354,35 @@ export function createProcessMentionNotificationHandler(
         });
         await dependencies.repository.enqueueJob({
           taskType: "publish_unsupported_feedback",
-          entityId: publication.publicationId,
+          entityId: inboundNotificationId,
           startAfter: receivedAt,
         });
       }
       return;
     }
     if (sourceConnection === undefined) {
-      throw new TaskHandlerError(
-        MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible,
-      );
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
+        processingState: "failed",
+        reasonCode: MASTODON_INSTANCE_RESULT_CODES.metadataIncompatible,
+        now: receivedAt,
+      });
+      return;
     }
-    const organizer = await resolveAccountIdentity(
-      dependencies.repository.upsertAccountIdentity({
-        instanceConnectionId: dependencies.botObservationConnectionId,
-        mastodonAccountId: status.author.mastodonAccountId,
-        canonicalActorUri: status.author.canonicalActorUri,
-        acct: status.author.acct,
-        url: status.author.url,
-        observedAt: receivedAt,
-      }),
-    );
-    const targetPost = await resolveTargetPostIdentity(
-      dependencies.repository.upsertTargetPostIdentity({
-        instanceConnectionId: dependencies.botObservationConnectionId,
-        mastodonStatusId: status.mastodonStatusId,
-        canonicalStatusUri: status.uri,
-        url: targetUrl,
-        visibility: status.visibility,
-        authorAccountId: organizer.accountId,
-        contentSnapshot: status.content,
-        contentWarningSnapshot: status.contentWarning,
-        publishedAt: status.publishedAt,
-        observedAt: receivedAt,
-      }),
-    );
-    await dependencies.repository.recordInboundNotification({
-      notificationId,
-      notificationType: notification.notificationType,
-      targetPostId: targetPost.targetPostId,
-      rawReceivedAt: receivedAt,
-      processingState: "accepted",
-      reasonCode: null,
-    });
+    if (!stored.receipt.organizerAccountId || !stored.receipt.targetPostId) {
+      await dependencies.repository.completeInboundNotification({
+        inboundNotificationId,
+        processingState: "failed",
+        reasonCode: "notification_snapshot_incomplete",
+        now: receivedAt,
+      });
+      return;
+    }
 
     const secret = dependencies.createCreationSecret(receivedAt);
     const creationLink = await dependencies.repository.createCreationLink({
-      targetPostId: targetPost.targetPostId,
-      organizerAccountId: organizer.accountId,
+      targetPostId: stored.receipt.targetPostId,
+      organizerAccountId: stored.receipt.organizerAccountId,
       instanceConnectionId: sourceConnection.instanceConnectionId,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
@@ -406,6 +392,12 @@ export function createProcessMentionNotificationHandler(
       taskType: "publish_creation_link",
       entityId: creationLink.creationLinkId,
       startAfter: receivedAt,
+    });
+    await dependencies.repository.completeInboundNotification({
+      inboundNotificationId,
+      processingState: "accepted",
+      reasonCode: null,
+      now: receivedAt,
     });
   };
 }
@@ -417,26 +409,6 @@ function unsupportedFeedbackPublicationKey(
   return `lucky-mastodon:publication:v1:unsupported_feedback:${encodeURIComponent(
     `${replyToStatusId}:${feedbackCode}`,
   )}`;
-}
-
-async function resolveAccountIdentity(
-  resultPromise: Promise<AccountIdentityResult>,
-): Promise<AccountReference> {
-  const result = await resultPromise;
-  if (result.kind !== "resolved" || !result.account) {
-    throw new TaskHandlerError("identity_conflict");
-  }
-  return result.account;
-}
-
-async function resolveTargetPostIdentity(
-  resultPromise: Promise<TargetPostIdentityResult>,
-): Promise<TargetPostReference> {
-  const result = await resultPromise;
-  if (result.kind !== "resolved" || !result.targetPost) {
-    throw new TaskHandlerError("identity_conflict");
-  }
-  return result.targetPost;
 }
 
 function resolveSourceOrigin(status: {

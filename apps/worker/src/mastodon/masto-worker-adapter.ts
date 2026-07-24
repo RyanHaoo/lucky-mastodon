@@ -25,6 +25,11 @@ interface MastoWorkerAdapterConfig {
 
 export interface MastoWorkerAdapter {
   getBotAccountId(signal?: AbortSignal): Promise<string>;
+  listMentionNotificationsPage(
+    minId: string | null,
+    signal?: AbortSignal,
+  ): Promise<readonly NormalizedMastodonMentionNotification[]>;
+  findNewestMentionNotificationId(signal?: AbortSignal): Promise<string | null>;
   loadNotification(
     notificationId: string,
     signal?: AbortSignal,
@@ -62,6 +67,45 @@ export function createMastoWorkerAdapter(
         "read",
         false,
       );
+    },
+
+    async listMentionNotificationsPage(
+      minId: string | null,
+      signal?: AbortSignal,
+    ): Promise<readonly NormalizedMastodonMentionNotification[]> {
+      const notifications = await classifyOperation(
+        async () =>
+          await rest.v1.notifications.list(
+            {
+              types: ["mention"],
+              limit: 80,
+              ...(minId ? { minId } : {}),
+            },
+            signal ? { requestInit: { signal } } : undefined,
+          ),
+        "read",
+        false,
+      );
+      return notifications
+        .map((notification) =>
+          normalizeMastoNotification(notification, mastodonOrigin),
+        )
+        .reverse();
+    },
+
+    async findNewestMentionNotificationId(
+      signal?: AbortSignal,
+    ): Promise<string | null> {
+      const notifications = await classifyOperation(
+        async () =>
+          await rest.v1.notifications.list(
+            { types: ["mention"], limit: 1 },
+            signal ? { requestInit: { signal } } : undefined,
+          ),
+        "read",
+        false,
+      );
+      return notifications[0]?.id ?? null;
     },
 
     async loadNotification(
@@ -133,7 +177,13 @@ export function createMastoWorkerAdapter(
             useInsecureAccessToken: false,
           });
           const subscription = client.user.notification.subscribe();
+          let closed = false;
           const close = () => {
+            if (closed) {
+              return;
+            }
+            closed = true;
+            signal?.removeEventListener("abort", close);
             subscription.unsubscribe();
             client.close();
           };
@@ -145,10 +195,13 @@ export function createMastoWorkerAdapter(
                 try {
                   for await (const event of subscription) {
                     if (event.event === "notification") {
-                      yield normalizeMastoNotification(
+                      const notification = normalizeMastoNotification(
                         event.payload,
                         mastodonOrigin,
                       );
+                      if (notification.notificationType === "mention") {
+                        yield notification;
+                      }
                     }
                   }
                 } catch (error) {

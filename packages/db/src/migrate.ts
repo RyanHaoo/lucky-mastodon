@@ -167,11 +167,11 @@ async function translateLegacyTask(
       };
     }
     case "publish_unsupported_feedback": {
-      const publicationId = await translateLegacyFeedback(
+      const inboundNotificationId = await translateLegacyFeedback(
         transaction,
         task.payload,
       );
-      return { taskType, entityId: publicationId };
+      return { taskType, entityId: inboundNotificationId };
     }
     case "publish_creation_link":
       return {
@@ -242,7 +242,46 @@ async function translateLegacyFeedback(
         .limit(1)
     )[0];
   if (!publication) throw new Error("LEGACY_TASK_TRANSLATION_INVALID");
-  return publication.publicationId;
+  const [receipt] = await transaction
+    .insert(schema.inboundNotifications)
+    .values({
+      notificationId: `legacy-feedback:${publication.publicationId}`,
+      notificationType: "mention",
+      organizerAccountId: recipientAccountId,
+      processingState: "ignored",
+      rawReceivedAt: new Date(),
+      reasonCode: feedback.code,
+      processedAt: new Date(),
+    })
+    .onConflictDoNothing({
+      target: schema.inboundNotifications.notificationId,
+    })
+    .returning({
+      inboundNotificationId: schema.inboundNotifications.inboundNotificationId,
+    });
+  const resolvedReceipt =
+    receipt ??
+    (
+      await transaction
+        .select({
+          inboundNotificationId:
+            schema.inboundNotifications.inboundNotificationId,
+        })
+        .from(schema.inboundNotifications)
+        .where(
+          eq(
+            schema.inboundNotifications.notificationId,
+            `legacy-feedback:${publication.publicationId}`,
+          ),
+        )
+        .limit(1)
+    )[0];
+  if (!resolvedReceipt) throw new Error("LEGACY_TASK_TRANSLATION_INVALID");
+  await transaction
+    .update(schema.botPublications)
+    .set({ inboundNotificationId: resolvedReceipt.inboundNotificationId })
+    .where(eq(schema.botPublications.publicationId, publication.publicationId));
+  return resolvedReceipt.inboundNotificationId;
 }
 
 function legacyFeedback(payload: Record<string, unknown>): {

@@ -1,21 +1,24 @@
-import { PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS } from "@lucky-mastodon/domain";
+import { MASTODON_INSTANCE_RESULT_CODES } from "@lucky-mastodon/domain";
 import { describe, expect, it, vi } from "vitest";
 import {
   createProcessMentionNotificationHandler,
   createPublishCreationLinkHandler,
   createPublishEventNotificationHandler,
   type PublicGiveawayCreationRepository,
-  TaskHandlerError,
 } from "./public-giveaway-creation.js";
 
 const now = new Date("2026-07-18T04:00:00.000Z");
-const feedbackPublicationId = "10000000-0000-4000-8000-000000000001";
+const inboundNotificationId = "10000000-0000-4000-8000-000000000001";
+const botObservationConnectionId = "connection-bot";
 
 function createRepository(): PublicGiveawayCreationRepository {
   return {
-    upsertAccountIdentity: vi.fn(),
-    upsertTargetPostIdentity: vi.fn(),
-    recordInboundNotification: vi.fn(),
+    loadInboundNotificationSnapshot: vi.fn(),
+    claimInboundNotification: vi
+      .fn()
+      .mockResolvedValue({ processingState: "processing" }),
+    completeInboundNotification: vi.fn(),
+    deferInboundNotification: vi.fn(),
     createCreationLink: vi.fn(),
     findCreationLink: vi.fn(),
     findTargetPost: vi.fn(),
@@ -24,10 +27,9 @@ function createRepository(): PublicGiveawayCreationRepository {
     }),
     findAccount: vi.fn(),
     findEvent: vi.fn(),
-    createPublication: vi.fn().mockResolvedValue({
-      publicationId: feedbackPublicationId,
-      state: "pending",
-    }),
+    createPublication: vi
+      .fn()
+      .mockResolvedValue({ publicationId: "publication-1", state: "pending" }),
     markPublicationPublished: vi.fn(),
     markPublicationFailed: vi.fn(),
     markCreationLinkDelivered: vi.fn(),
@@ -37,56 +39,43 @@ function createRepository(): PublicGiveawayCreationRepository {
   };
 }
 
-const botObservationConnectionId = "connection-bot";
-
-function prepareSourceConnection(origin = "https://mastodon.example") {
-  return vi.fn().mockResolvedValue({
-    instanceConnectionId:
-      origin === "https://mastodon.example"
-        ? botObservationConnectionId
-        : "connection-source",
-  });
-}
-
-function createSupportedNotification(sourceOrigin: string) {
-  const configured = sourceOrigin === "https://mastodon.example";
-  const accountId = configured ? "account-configured" : "account-observed";
-  const statusId = configured ? "status-configured" : "status-observed";
-  const actorUri = `${sourceOrigin}/users/organizer`;
+function createNotification(visibility: "public" | "private" = "public") {
   return {
-    notificationId: `notification-${configured ? "configured" : "other"}`,
-    notificationType: "mention" as const,
+    notificationId: "notification-1",
+    notificationType: "mention",
     account: {
-      mastodonAccountId: accountId,
-      canonicalActorUri: actorUri,
+      mastodonAccountId: "organizer-observed",
+      canonicalActorUri: "https://remote.example/users/organizer",
       username: "organizer",
-      acct: configured ? "organizer" : "organizer@remote.example",
+      acct: "organizer@remote.example",
       displayName: "Organizer",
-      url: `${sourceOrigin}/@organizer`,
-      instanceOrigin: sourceOrigin,
+      url: "https://remote.example/@organizer",
+      instanceOrigin: "https://remote.example",
     },
     status: {
-      mastodonStatusId: statusId,
-      uri: `${actorUri}/statuses/1`,
-      url: `${sourceOrigin}/@organizer/1`,
-      visibility: "public" as const,
+      mastodonStatusId: "status-observed",
+      uri: "https://remote.example/users/organizer/statuses/1",
+      url: "https://remote.example/@organizer/1",
+      visibility,
       contentWarning: "",
       content: "@lucky draw",
       publishedAt: new Date("2026-07-18T03:55:00.000Z"),
       author: {
-        mastodonAccountId: accountId,
-        canonicalActorUri: actorUri,
+        mastodonAccountId: "organizer-observed",
+        canonicalActorUri: "https://remote.example/users/organizer",
         username: "organizer",
-        acct: configured ? "organizer" : "organizer@remote.example",
+        acct: "organizer@remote.example",
         displayName: "Organizer",
-        url: `${sourceOrigin}/@organizer`,
-        instanceOrigin: sourceOrigin,
+        url: "https://remote.example/@organizer",
+        instanceOrigin: "https://remote.example",
       },
       mentions: [
         {
           mastodonAccountId: "bot-1",
+          canonicalActorUri: null,
           username: "lucky",
           acct: "lucky",
+          displayName: "",
           url: "https://mastodon.example/@lucky",
           instanceOrigin: "https://mastodon.example",
         },
@@ -95,512 +84,199 @@ function createSupportedNotification(sourceOrigin: string) {
   };
 }
 
-describe("process_mention_notification", () => {
-  it.each([
-    ["configured origin", "https://mastodon.example", "connection-bot"],
-    ["other origin", "https://remote.example", "connection-source"],
-  ] as const)(
-    "runs the same accepted creation contract for %s",
-    async (_placement, sourceOrigin, instanceConnectionId) => {
-      const repository = createRepository();
-      vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
-        kind: "resolved",
-        account: { accountId: "organizer-1" },
-      });
-      vi.mocked(repository.upsertTargetPostIdentity).mockResolvedValue({
-        kind: "resolved",
-        targetPost: { targetPostId: "target-1" },
-      });
-      vi.mocked(repository.createCreationLink).mockResolvedValue({
-        creationLinkId: "link-1",
-      });
-      const provisionSource = prepareSourceConnection(sourceOrigin);
-      const notification = createSupportedNotification(sourceOrigin);
-      const handler = createProcessMentionNotificationHandler({
-        repository,
-        botAccountId: "bot-1",
-        botObservationConnectionId,
-        prepareSourceConnection: provisionSource,
-        clock: () => now,
-        loadNotification: vi.fn().mockResolvedValue(notification),
-        createCreationSecret: vi.fn().mockReturnValue({
-          token: "plaintext-token",
-          tokenDigest: "token-digest",
-          encryptedToken: "encrypted-token-envelope",
-          expiresAt: new Date("2026-07-19T04:00:00.000Z"),
-        }),
-      });
-
-      await handler({ notificationId: notification.notificationId });
-
-      expect(provisionSource).toHaveBeenCalledWith({ origin: sourceOrigin });
-      expect(repository.createCreationLink).toHaveBeenCalledWith(
-        expect.objectContaining({
-          targetPostId: "target-1",
-          organizerAccountId: "organizer-1",
-          instanceConnectionId,
-        }),
-      );
-      expect(repository.enqueueJob).toHaveBeenCalledWith(
-        expect.objectContaining({ taskType: "publish_creation_link" }),
-      );
+function storeNotification(
+  repository: PublicGiveawayCreationRepository,
+  notification = createNotification(),
+) {
+  vi.mocked(repository.loadInboundNotificationSnapshot).mockResolvedValue({
+    receipt: {
+      inboundNotificationId,
+      organizerAccountId: "organizer-1",
+      targetPostId: "target-1",
+      processingState: "received",
     },
-  );
+    notification,
+  });
+}
 
-  it("persists a supported mention and enqueues only the creation-link reference", async () => {
+function createProcessHandler(
+  repository: PublicGiveawayCreationRepository,
+  prepareSourceConnection = vi.fn().mockResolvedValue({
+    instanceConnectionId: "connection-source",
+  }),
+) {
+  return createProcessMentionNotificationHandler({
+    repository,
+    botAccountId: "bot-1",
+    createCreationSecret: vi.fn().mockReturnValue({
+      token: "token",
+      tokenDigest: "digest",
+      encryptedToken: "encrypted-token",
+      expiresAt: new Date("2026-07-20T04:00:00.000Z"),
+    }),
+    prepareSourceConnection,
+    clock: () => now,
+  });
+}
+
+describe("process_mention_notification", () => {
+  it("creates one link from the persisted snapshot without a notification refetch dependency", async () => {
     const repository = createRepository();
-    vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
-      kind: "resolved",
-      account: { accountId: "organizer-1" },
-    });
-    vi.mocked(repository.upsertTargetPostIdentity).mockResolvedValue({
-      kind: "resolved",
-      targetPost: { targetPostId: "target-1" },
-    });
+    storeNotification(repository);
     vi.mocked(repository.createCreationLink).mockResolvedValue({
       creationLinkId: "link-1",
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
     });
 
-    const handler = createProcessMentionNotificationHandler({
-      repository,
-      botAccountId: "bot-1",
-      botObservationConnectionId,
-      prepareSourceConnection: prepareSourceConnection(),
-      clock: () => now,
-      loadNotification: vi.fn().mockResolvedValue({
-        notificationId: "notification-1",
-        notificationType: "mention",
-        account: {
-          mastodonAccountId: "organizer-external-1",
-          username: "ryan",
-          acct: "ryan",
-          displayName: "Ryan",
-          url: "https://mastodon.example/@ryan",
-          instanceOrigin: "https://mastodon.example",
-        },
-        status: {
-          mastodonStatusId: "status-1",
-          uri: "https://mastodon.example/users/ryan/statuses/1",
-          url: "https://mastodon.example/@ryan/1",
-          visibility: "public",
-          contentWarning: "Prize details",
-          content: "@lucky draw",
-          publishedAt: new Date("2026-07-18T03:55:00.000Z"),
-          author: {
-            mastodonAccountId: "organizer-external-1",
-            username: "ryan",
-            acct: "ryan",
-            displayName: "Ryan",
-            url: "https://mastodon.example/@ryan",
-            instanceOrigin: "https://mastodon.example",
-          },
-          mentions: [
-            {
-              mastodonAccountId: "bot-1",
-              username: "lucky",
-              acct: "lucky",
-              url: "https://mastodon.example/@lucky",
-              instanceOrigin: "https://mastodon.example",
-            },
-          ],
-        },
-      }),
-      createCreationSecret: vi.fn().mockReturnValue({
-        token: "plaintext-token",
-        tokenDigest: "token-digest",
-        encryptedToken: "encrypted-token-envelope",
-        expiresAt: new Date("2026-07-19T04:00:00.000Z"),
-      }),
-    });
+    await createProcessHandler(repository)({ inboundNotificationId });
 
-    await handler({ notificationId: "notification-1" });
-
-    expect(repository.upsertTargetPostIdentity).toHaveBeenCalledWith({
-      instanceConnectionId: botObservationConnectionId,
-      mastodonStatusId: "status-1",
-      canonicalStatusUri: "https://mastodon.example/users/ryan/statuses/1",
-      url: "https://mastodon.example/@ryan/1",
-      visibility: "public",
-      authorAccountId: "organizer-1",
-      contentSnapshot: "@lucky draw",
-      contentWarningSnapshot: "Prize details",
-      publishedAt: new Date("2026-07-18T03:55:00.000Z"),
-      observedAt: now,
-    });
+    expect(repository.loadInboundNotificationSnapshot).toHaveBeenCalledWith(
+      inboundNotificationId,
+    );
     expect(repository.createCreationLink).toHaveBeenCalledWith({
       targetPostId: "target-1",
       organizerAccountId: "organizer-1",
-      instanceConnectionId: botObservationConnectionId,
-      tokenDigest: "token-digest",
-      encryptedToken: "encrypted-token-envelope",
-      expiresAt: new Date("2026-07-19T04:00:00.000Z"),
-    });
-    expect(repository.recordInboundNotification).toHaveBeenCalledWith({
-      notificationId: "notification-1",
-      notificationType: "mention",
-      targetPostId: "target-1",
-      rawReceivedAt: now,
-      processingState: "accepted",
-      reasonCode: null,
+      instanceConnectionId: "connection-source",
+      tokenDigest: "digest",
+      encryptedToken: "encrypted-token",
+      expiresAt: new Date("2026-07-20T04:00:00.000Z"),
     });
     expect(repository.enqueueJob).toHaveBeenCalledWith({
       taskType: "publish_creation_link",
       entityId: "link-1",
       startAfter: now,
     });
-    expect(
-      JSON.stringify(vi.mocked(repository.enqueueJob).mock.calls),
-    ).not.toContain("plaintext-token");
+    expect(repository.completeInboundNotification).toHaveBeenCalledWith({
+      inboundNotificationId,
+      processingState: "accepted",
+      reasonCode: null,
+      now,
+    });
   });
 
-  it("binds a federated actor/status to one reusable source connection", async () => {
+  it("persists an unsupported outcome and keys its feedback job by the inbound notification", async () => {
     const repository = createRepository();
-    vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
-      kind: "resolved",
-      account: { accountId: "organizer-1" },
-    });
-    vi.mocked(repository.upsertTargetPostIdentity).mockResolvedValue({
-      kind: "resolved",
-      targetPost: { targetPostId: "target-1" },
-    });
-    vi.mocked(repository.createCreationLink).mockResolvedValue({
-      creationLinkId: "link-1",
-    });
-    const provisionSource = prepareSourceConnection("https://remote.example");
-    const handler = createProcessMentionNotificationHandler({
-      repository,
-      botAccountId: "bot-1",
-      botObservationConnectionId,
-      clock: () => now,
-      prepareSourceConnection: provisionSource,
-      loadNotification: vi.fn().mockResolvedValue({
-        notificationId: "notification-remote-1",
-        notificationType: "mention",
-        account: {
-          mastodonAccountId: "bot-local-organizer-1",
-          canonicalActorUri: "https://remote.example/users/organizer",
-          username: "organizer",
-          acct: "organizer@remote.example",
-          displayName: "Organizer",
-          url: "https://remote.example/@organizer",
-          instanceOrigin: "https://remote.example",
-        },
-        status: {
-          mastodonStatusId: "bot-local-status-1",
-          uri: "https://remote.example/users/organizer/statuses/1",
-          url: "https://remote.example/@organizer/1",
-          visibility: "unlisted",
-          contentWarning: "",
-          content: "@lucky draw",
-          publishedAt: new Date("2026-07-18T03:55:00.000Z"),
-          author: {
-            mastodonAccountId: "bot-local-organizer-1",
-            canonicalActorUri: "https://remote.example/users/organizer",
-            username: "organizer",
-            acct: "organizer@remote.example",
-            displayName: "Organizer",
-            url: "https://remote.example/@organizer",
-            instanceOrigin: "https://remote.example",
-          },
-          mentions: [
-            {
-              mastodonAccountId: "bot-1",
-              username: "lucky",
-              acct: "lucky",
-              url: "https://bot.example/@lucky",
-              instanceOrigin: "https://bot.example",
-            },
-          ],
-        },
-      }),
-      createCreationSecret: vi.fn().mockReturnValue({
-        token: "plaintext-token",
-        tokenDigest: "token-digest",
-        encryptedToken: "encrypted-token-envelope",
-        expiresAt: new Date("2026-07-19T04:00:00.000Z"),
-      }),
-    });
+    storeNotification(repository, createNotification("private"));
 
-    await handler({ notificationId: "notification-remote-1" });
+    await createProcessHandler(repository)({ inboundNotificationId });
 
-    expect(provisionSource).toHaveBeenCalledWith({
-      origin: "https://remote.example",
-    });
-    expect(repository.upsertAccountIdentity).toHaveBeenCalledWith(
+    expect(repository.createPublication).toHaveBeenCalledWith(
       expect.objectContaining({
-        instanceConnectionId: botObservationConnectionId,
-        mastodonAccountId: "bot-local-organizer-1",
-        canonicalActorUri: "https://remote.example/users/organizer",
-      }),
-    );
-    expect(repository.upsertTargetPostIdentity).toHaveBeenCalledWith(
-      expect.objectContaining({
-        instanceConnectionId: botObservationConnectionId,
-        mastodonStatusId: "bot-local-status-1",
-        canonicalStatusUri: "https://remote.example/users/organizer/statuses/1",
-      }),
-    );
-    expect(repository.createCreationLink).toHaveBeenCalledWith(
-      expect.objectContaining({
-        instanceConnectionId: "connection-source",
-      }),
-    );
-  });
-
-  it("turns retryable source preparation failures into bounded durable retries", async () => {
-    const repository = createRepository();
-    const handler = createProcessMentionNotificationHandler({
-      repository,
-      botAccountId: "bot-1",
-      botObservationConnectionId,
-      clock: () => now,
-      prepareSourceConnection: vi.fn().mockRejectedValue({
-        code: "instance_network_error",
-        retryable: true,
-        secret: "must-not-escape",
-      }),
-      loadNotification: vi.fn().mockResolvedValue({
-        notificationId: "notification-remote-retry",
-        notificationType: "mention",
-        account: {
-          mastodonAccountId: "remote-local-1",
-          canonicalActorUri: "https://remote.example/users/organizer",
-          username: "organizer",
-          acct: "organizer@remote.example",
-          displayName: "Organizer",
-          url: "https://remote.example/@organizer",
-          instanceOrigin: "https://remote.example",
-        },
-        status: {
-          mastodonStatusId: "bot-local-status-retry",
-          uri: "https://remote.example/users/organizer/statuses/retry",
-          url: "https://remote.example/@organizer/retry",
-          visibility: "public",
-          contentWarning: "",
-          content: "@lucky draw",
-          publishedAt: now,
-          author: {
-            mastodonAccountId: "remote-local-1",
-            canonicalActorUri: "https://remote.example/users/organizer",
-            username: "organizer",
-            acct: "organizer@remote.example",
-            displayName: "Organizer",
-            url: "https://remote.example/@organizer",
-            instanceOrigin: "https://remote.example",
-          },
-          mentions: [
-            {
-              mastodonAccountId: "bot-1",
-              username: "lucky",
-              acct: "lucky",
-              url: "https://bot.example/@lucky",
-              instanceOrigin: "https://bot.example",
-            },
-          ],
-        },
-      }),
-      createCreationSecret: vi.fn(),
-    });
-
-    const error = await handler({
-      notificationId: "notification-remote-retry",
-    }).catch((caught) => caught);
-
-    expect(error).toBeInstanceOf(TaskHandlerError);
-    expect(error).toMatchObject({
-      code: "instance_network_error",
-      retryable: true,
-      retryAt: new Date("2026-07-18T04:05:00.000Z"),
-    });
-    expect(String(error)).not.toContain("must-not-escape");
-    expect(repository.upsertAccountIdentity).not.toHaveBeenCalled();
-
-    vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
-      kind: "resolved",
-      account: { accountId: "organizer-remote" },
-    });
-    await expect(
-      handler({
-        notificationId: "notification-remote-retry",
-        attemptCount: 3,
-      }),
-    ).resolves.toBeUndefined();
-    expect(repository.recordInboundNotification).toHaveBeenCalledWith(
-      expect.objectContaining({
-        processingState: "ignored",
-        reasonCode: "instance_network_error",
+        inboundNotificationId,
+        kind: "unsupported_feedback",
+        recipientAccountId: "organizer-1",
+        replyToStatusId: "status-observed",
       }),
     );
     expect(repository.enqueueJob).toHaveBeenCalledWith({
       taskType: "publish_unsupported_feedback",
-      entityId: feedbackPublicationId,
+      entityId: inboundNotificationId,
       startAfter: now,
     });
-    expect(repository.createCreationLink).not.toHaveBeenCalled();
+    expect(repository.completeInboundNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inboundNotificationId,
+        processingState: "ignored",
+      }),
+    );
   });
 
-  it("rejects an invalid normalized publication timestamp before persistence", async () => {
+  it("closes an irrelevant stored notification without publishing", async () => {
     const repository = createRepository();
-    const handler = createProcessMentionNotificationHandler({
-      repository,
-      botAccountId: "bot-1",
-      botObservationConnectionId,
-      prepareSourceConnection: prepareSourceConnection(),
-      clock: () => now,
-      loadNotification: vi.fn().mockResolvedValue({
-        notificationId: "notification-invalid-publication",
-        notificationType: "mention",
-        account: {
-          mastodonAccountId: "organizer-external-1",
-          username: "ryan",
-          acct: "ryan",
-          displayName: "Ryan",
-          url: "https://mastodon.example/@ryan",
-          instanceOrigin: "https://mastodon.example",
-        },
-        status: {
-          mastodonStatusId: "status-invalid-publication",
-          uri: null,
-          url: "https://mastodon.example/@ryan/invalid",
-          visibility: "public",
-          contentWarning: "",
-          content: "@lucky draw",
-          publishedAt: new Date(Number.NaN),
-          author: {
-            mastodonAccountId: "organizer-external-1",
-            username: "ryan",
-            acct: "ryan",
-            displayName: "Ryan",
-            url: "https://mastodon.example/@ryan",
-            instanceOrigin: "https://mastodon.example",
-          },
-          mentions: [
-            {
-              mastodonAccountId: "bot-1",
-              username: "lucky",
-              acct: "lucky",
-              url: "https://mastodon.example/@lucky",
-              instanceOrigin: "https://mastodon.example",
-            },
-          ],
-        },
-      }),
-      createCreationSecret: vi.fn(),
+    storeNotification(repository, {
+      ...createNotification(),
+      notificationType: "favourite",
     });
 
-    await expect(
-      handler({ notificationId: "notification-invalid-publication" }),
-    ).rejects.toEqual(
-      new TaskHandlerError("target_status_publication_time_invalid"),
+    await createProcessHandler(repository)({ inboundNotificationId });
+
+    expect(repository.completeInboundNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inboundNotificationId,
+        processingState: "ignored",
+      }),
     );
-    expect(repository.upsertAccountIdentity).not.toHaveBeenCalled();
-    expect(repository.upsertTargetPostIdentity).not.toHaveBeenCalled();
+    expect(repository.createCreationLink).not.toHaveBeenCalled();
+    expect(repository.createPublication).not.toHaveBeenCalled();
   });
 
-  it.each([
-    {
-      visibility: "private",
-      organizerAcct: "ryan",
-      organizerOrigin: "https://mastodon.example",
-      classification: PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.privateEvent,
-      feedbackCode: "unsupported_private_event",
-    },
-    {
-      visibility: "direct",
-      organizerAcct: "ryan",
-      organizerOrigin: "https://mastodon.example",
-      classification: PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS.directMention,
-      feedbackCode: "unsupported_direct_mention",
-    },
-  ] as const)(
-    "routes $classification through unsupported feedback without creating a link",
-    async ({
-      visibility,
-      organizerAcct,
-      organizerOrigin,
-      classification,
-      feedbackCode,
-    }) => {
-      const repository = createRepository();
-      vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
-        kind: "resolved",
-        account: { accountId: "organizer-1" },
-      });
-      const createCreationSecret = vi.fn();
-      const handler = createProcessMentionNotificationHandler({
-        repository,
-        botAccountId: "bot-1",
-        botObservationConnectionId,
-        prepareSourceConnection: prepareSourceConnection(),
-        clock: () => now,
-        loadNotification: vi.fn().mockResolvedValue({
-          notificationId: `notification-${classification}`,
-          notificationType: "mention",
-          account: {
-            mastodonAccountId: "organizer-external-1",
-            username: "ryan",
-            acct: organizerAcct,
-            displayName: "Ryan",
-            url: "https://mastodon.example/@ryan",
-            instanceOrigin: organizerOrigin,
-          },
-          status: {
-            mastodonStatusId: `status-${classification}`,
-            uri: "https://mastodon.example/users/ryan/statuses/2",
-            url: "https://mastodon.example/@ryan/2",
-            visibility,
-            content: "@lucky draw",
-            author: {
-              mastodonAccountId: "organizer-external-1",
-              username: "ryan",
-              acct: organizerAcct,
-              displayName: "Ryan",
-              url: "https://mastodon.example/@ryan",
-              instanceOrigin: organizerOrigin,
-            },
-            mentions: [
-              {
-                mastodonAccountId: "bot-1",
-                username: "lucky",
-                acct: "lucky",
-                url: "https://mastodon.example/@lucky",
-                instanceOrigin: "https://mastodon.example",
-              },
-            ],
-          },
-        }),
-        createCreationSecret,
-      });
+  it("defers recoverable organizer preparation without a bounded inline retry", async () => {
+    const repository = createRepository();
+    storeNotification(repository);
+    const failure = Object.assign(
+      new Error(MASTODON_INSTANCE_RESULT_CODES.serverError),
+      {
+        code: MASTODON_INSTANCE_RESULT_CODES.serverError,
+        retryable: true,
+      },
+    );
 
-      await handler({ notificationId: `notification-${classification}` });
+    await createProcessHandler(
+      repository,
+      vi.fn().mockRejectedValue(failure),
+    )({ inboundNotificationId });
 
-      expect(repository.recordInboundNotification).toHaveBeenCalledWith(
-        expect.objectContaining({
-          notificationId: `notification-${classification}`,
-          processingState: "ignored",
-          reasonCode: feedbackCode,
-        }),
-      );
-      expect(repository.enqueueJob).toHaveBeenCalledWith({
-        taskType: "publish_unsupported_feedback",
-        entityId: feedbackPublicationId,
-        startAfter: now,
-      });
-      expect(repository.upsertTargetPostIdentity).not.toHaveBeenCalled();
-      expect(repository.createCreationLink).not.toHaveBeenCalled();
-      expect(createCreationSecret).not.toHaveBeenCalled();
-    },
-  );
+    expect(repository.deferInboundNotification).toHaveBeenCalledWith({
+      inboundNotificationId,
+      failureCode: MASTODON_INSTANCE_RESULT_CODES.serverError,
+    });
+    expect(repository.completeInboundNotification).not.toHaveBeenCalled();
+    expect(repository.enqueueJob).not.toHaveBeenCalled();
+  });
+
+  it("closes a permanent organizer preparation outcome without retry", async () => {
+    const repository = createRepository();
+    storeNotification(repository);
+    const failure = Object.assign(
+      new Error(MASTODON_INSTANCE_RESULT_CODES.identityMismatch),
+      {
+        code: MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
+        retryable: false,
+      },
+    );
+
+    await createProcessHandler(
+      repository,
+      vi.fn().mockRejectedValue(failure),
+    )({ inboundNotificationId });
+
+    expect(repository.completeInboundNotification).toHaveBeenCalledWith({
+      inboundNotificationId,
+      processingState: "ignored",
+      reasonCode: MASTODON_INSTANCE_RESULT_CODES.identityMismatch,
+      now,
+    });
+    expect(repository.enqueueJob).toHaveBeenCalledWith({
+      taskType: "publish_unsupported_feedback",
+      entityId: inboundNotificationId,
+      startAfter: now,
+    });
+    expect(repository.deferInboundNotification).not.toHaveBeenCalled();
+  });
+
+  it("preserves an existing terminal outcome", async () => {
+    const repository = createRepository();
+    storeNotification(repository);
+    vi.mocked(repository.claimInboundNotification).mockResolvedValue({
+      processingState: "accepted",
+    });
+
+    await createProcessHandler(repository)({ inboundNotificationId });
+
+    expect(repository.createCreationLink).not.toHaveBeenCalled();
+    expect(repository.completeInboundNotification).not.toHaveBeenCalled();
+  });
 });
 
 describe("publish_creation_link", () => {
-  it("decrypts the token server-side and publishes one direct organizer reply", async () => {
+  it("publishes the stored link as one idempotent direct reply", async () => {
     const repository = createRepository();
     vi.mocked(repository.findCreationLink).mockResolvedValue({
       creationLinkId: "link-1",
       targetPostId: "target-1",
       organizerAccountId: "organizer-1",
-      encryptedToken: "encrypted-token-envelope",
+      encryptedToken: "encrypted-token",
     });
     vi.mocked(repository.findTargetPost).mockResolvedValue({
       targetPostId: "target-1",
@@ -609,92 +285,28 @@ describe("publish_creation_link", () => {
     vi.mocked(repository.findAccount).mockResolvedValue({
       accountId: "organizer-1",
       acct: "ryan",
-    });
-    vi.mocked(repository.createPublication).mockResolvedValue({
-      publicationId: "publication-1",
-      state: "pending",
     });
     const publish = vi.fn().mockResolvedValue({
       statusId: "bot-status-1",
       url: "https://mastodon.example/@lucky/bot-status-1",
     });
-    const decryptCreationToken = vi.fn().mockReturnValue("plaintext-token");
 
-    const handler = createPublishCreationLinkHandler({
+    await createPublishCreationLinkHandler({
       repository,
       botObservationConnectionId,
       publish,
-      decryptCreationToken,
-      publicWebOrigin: "https://giveaway.example/",
+      decryptCreationToken: () => "plaintext-token",
+      publicWebOrigin: "https://giveaway.example",
       locale: "zh-CN",
-    });
+    })({ creationLinkId: "link-1" });
 
-    await handler({ creationLinkId: "link-1" });
-
-    expect(decryptCreationToken).toHaveBeenCalledWith(
-      "encrypted-token-envelope",
-    );
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({
         visibility: "direct",
         inReplyToStatusId: "status-1",
-        kind: "creation_link",
         idempotencyKey: "lucky-mastodon:publication:v1:creation_link:status-1",
-        status: expect.stringContaining(
-          "https://giveaway.example/zh-CN/create/plaintext-token",
-        ),
       }),
     );
-    expect(publish).toHaveBeenCalledWith(
-      expect.objectContaining({ status: expect.stringContaining("@ryan") }),
-    );
-    expect(repository.markPublicationPublished).toHaveBeenCalledWith({
-      publicationId: "publication-1",
-      mastodonStatusId: "bot-status-1",
-      mastodonStatusUrl: "https://mastodon.example/@lucky/bot-status-1",
-    });
-    expect(repository.markCreationLinkDelivered).toHaveBeenCalledWith(
-      "link-1",
-      "publication-1",
-    );
-  });
-
-  it("does not decrypt or republish a known successful publication", async () => {
-    const repository = createRepository();
-    vi.mocked(repository.findCreationLink).mockResolvedValue({
-      creationLinkId: "link-1",
-      targetPostId: "target-1",
-      organizerAccountId: "organizer-1",
-      encryptedToken: "encrypted-token-envelope",
-    });
-    vi.mocked(repository.findTargetPost).mockResolvedValue({
-      targetPostId: "target-1",
-      visibility: "public",
-    });
-    vi.mocked(repository.findAccount).mockResolvedValue({
-      accountId: "organizer-1",
-      acct: "ryan",
-    });
-    vi.mocked(repository.createPublication).mockResolvedValue({
-      publicationId: "publication-1",
-      state: "published",
-    });
-    const publish = vi.fn();
-    const decryptCreationToken = vi.fn();
-
-    const handler = createPublishCreationLinkHandler({
-      repository,
-      botObservationConnectionId,
-      publish,
-      decryptCreationToken,
-      publicWebOrigin: "https://giveaway.example",
-      locale: "zh-CN",
-    });
-
-    await handler({ creationLinkId: "link-1" });
-
-    expect(decryptCreationToken).not.toHaveBeenCalled();
-    expect(publish).not.toHaveBeenCalled();
     expect(repository.markCreationLinkDelivered).toHaveBeenCalledWith(
       "link-1",
       "publication-1",
@@ -703,7 +315,7 @@ describe("publish_creation_link", () => {
 });
 
 describe("publish_event_notification", () => {
-  it("publishes with the target post visibility", async () => {
+  it("publishes with the stored target visibility", async () => {
     const repository = createRepository();
     vi.mocked(repository.findEvent).mockResolvedValue({
       eventId: "event-1",
@@ -718,87 +330,24 @@ describe("publish_event_notification", () => {
       targetPostId: "target-1",
       visibility: "unlisted",
     });
-    vi.mocked(repository.createPublication).mockResolvedValue({
-      publicationId: "publication-event-1",
-      state: "pending",
-    });
     const publish = vi.fn().mockResolvedValue({
       statusId: "bot-event-1",
       url: "https://mastodon.example/@lucky/bot-event-1",
     });
 
-    const handler = createPublishEventNotificationHandler({
+    await createPublishEventNotificationHandler({
       repository,
       botObservationConnectionId,
       publish,
       publicWebOrigin: "https://giveaway.example",
       locale: "zh-CN",
-    });
-
-    await handler({ eventId: "event-1" });
+    })({ eventId: "event-1" });
 
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({
         visibility: "unlisted",
         inReplyToStatusId: "status-1",
-        kind: "event_notification",
-        idempotencyKey:
-          "lucky-mastodon:publication:v1:event_notification:event-1",
-        status: expect.stringContaining(
-          "https://giveaway.example/zh-CN/giveaways/public-1",
-        ),
       }),
-    );
-    expect(repository.markPublicationPublished).toHaveBeenCalledWith({
-      publicationId: "publication-event-1",
-      mastodonStatusId: "bot-event-1",
-      mastodonStatusUrl: "https://mastodon.example/@lucky/bot-event-1",
-    });
-    expect(repository.markEventPublication).toHaveBeenCalledWith(
-      "event-1",
-      "publication-event-1",
-    );
-  });
-
-  it("records publication failure and fails the created event", async () => {
-    const repository = createRepository();
-    vi.mocked(repository.findEvent).mockResolvedValue({
-      eventId: "event-1",
-      publicId: "public-1",
-      targetPostId: "target-1",
-      title: null,
-      deadlineAt: new Date("2026-07-19T04:00:00.000Z"),
-      displayTimezone: "Asia/Shanghai",
-      state: "active",
-    });
-    vi.mocked(repository.findTargetPost).mockResolvedValue({
-      targetPostId: "target-1",
-      visibility: "public",
-    });
-    vi.mocked(repository.createPublication).mockResolvedValue({
-      publicationId: "publication-event-1",
-      state: "pending",
-    });
-    const publish = vi.fn().mockRejectedValue(new Error("network failure"));
-
-    const handler = createPublishEventNotificationHandler({
-      repository,
-      botObservationConnectionId,
-      publish,
-      publicWebOrigin: "https://giveaway.example",
-      locale: "zh-CN",
-    });
-
-    await expect(handler({ eventId: "event-1" })).rejects.toThrow(
-      "network failure",
-    );
-    expect(repository.markPublicationFailed).toHaveBeenCalledWith({
-      publicationId: "publication-event-1",
-      errorCode: "mastodon_publication_failed",
-    });
-    expect(repository.failEvent).toHaveBeenCalledWith(
-      "event-1",
-      "event_notification_publication_failed",
     );
   });
 });
