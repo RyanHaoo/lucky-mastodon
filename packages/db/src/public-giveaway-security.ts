@@ -15,6 +15,23 @@ const CREDENTIAL_ENVELOPE_AAD = Buffer.from(
 );
 
 export const CREATION_LINK_TTL_MS = 24 * 60 * 60 * 1_000;
+export const CONFIRMATION_DRAFT_SCHEMA_VERSION = 1;
+
+export interface ConfirmationDraftValues {
+  title: string;
+  deadline: string;
+  displayTimezone: string;
+  winnerCount: string;
+  eligibilityRule: string;
+}
+
+const CONFIRMATION_DRAFT_FIELD_LIMITS = {
+  title: 2_048,
+  deadline: 128,
+  displayTimezone: 128,
+  winnerCount: 64,
+  eligibilityRule: 64,
+} as const satisfies Record<keyof ConfirmationDraftValues, number>;
 
 export interface CreationToken {
   token: string;
@@ -71,6 +88,39 @@ export function createCreationToken(
 
 export function createSessionReference(): string {
   return createHighEntropyToken();
+}
+
+export function validateConfirmationDraftValues(
+  input: unknown,
+): ConfirmationDraftValues {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new TypeError("Confirmation draft must contain allowlisted fields.");
+  }
+  const record = input as Record<string, unknown>;
+  const fields = Object.keys(CONFIRMATION_DRAFT_FIELD_LIMITS);
+  if (
+    Object.keys(record).length !== fields.length ||
+    Object.keys(record).some((field) => !fields.includes(field))
+  ) {
+    throw new TypeError(
+      "Confirmation draft must contain only allowlisted fields.",
+    );
+  }
+
+  const result = {} as Record<keyof ConfirmationDraftValues, string>;
+  for (const field of fields as (keyof ConfirmationDraftValues)[]) {
+    const value = record[field];
+    if (typeof value !== "string") {
+      throw new TypeError(`Confirmation draft ${field} must be a string.`);
+    }
+    if (value.length > CONFIRMATION_DRAFT_FIELD_LIMITS[field]) {
+      throw new RangeError(
+        `Confirmation draft ${field} exceeds its size limit.`,
+      );
+    }
+    result[field] = value;
+  }
+  return result;
 }
 
 export function digestSessionReference(sessionReference: string): string {

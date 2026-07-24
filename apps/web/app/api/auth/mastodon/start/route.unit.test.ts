@@ -72,4 +72,23 @@ describe("Mastodon OAuth start route", () => {
       expect.anything(),
     );
   });
+
+  it("returns temporary guidance without creating an OAuth cookie", async () => {
+    startOAuth.mockResolvedValue({
+      ok: false,
+      code: "instance_temporarily_unavailable",
+      redirectPath: "/zh-CN/create/token-1",
+    });
+
+    const response = await GET(
+      new Request(
+        "https://app.example/api/auth/mastodon/start?creationToken=token-1&locale=zh-CN",
+      ),
+    );
+
+    expect(response.headers.get("location")).toBe(
+      "https://app.example/zh-CN/create/token-1?oauthError=instance_temporarily_unavailable",
+    );
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
 });

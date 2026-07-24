@@ -2,7 +2,10 @@ import { getWebMessages } from "@lucky-mastodon/i18n/web";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConfirmationActionState } from "@/app/[locale]/create/[token]/create-flow";
+import type {
+  ConfirmationActionState,
+  ConfirmationValues,
+} from "@/app/[locale]/create/[token]/create-flow";
 import type { TimezoneChoice } from "@/lib/timezones";
 import {
   type AssistanceAction,
@@ -166,6 +169,64 @@ describe("ConfirmationForm", () => {
     );
     expect(winnerInput).toHaveValue(21);
     expect(winnerInput).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("restores every persisted raw value with its original labels", async () => {
+    renderForm(undefined, {
+      initialValues: {
+        title: " 周末抽奖 ",
+        deadline: "2026-07-20T12:30",
+        displayTimezone: "Asia/Shanghai",
+        winnerCount: "02",
+        eligibilityRule: "favorite_only",
+      },
+    });
+
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
+      " 周末抽奖 ",
+    );
+    expect(screen.getByLabelText(messages.fields.deadline)).toHaveValue(
+      "2026-07-20T12:30",
+    );
+    expect(
+      screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
+    ).toHaveTextContent("UTC+08:00 · 上海");
+    expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveValue(2);
+    expect(
+      screen.getByRole("radio", {
+        name: new RegExp(messages.fields.favoriteOnly),
+      }),
+    ).toBeChecked();
+  });
+
+  it("focuses temporary feedback and offers semantic reauthorization without losing values", async () => {
+    const user = userEvent.setup();
+    const action: ConfirmationAction = vi.fn(async (_state, formData) => ({
+      status: "error" as const,
+      code: "reauthorization_required" as const,
+      values: {
+        title: String(formData.get("title")),
+        deadline: String(formData.get("deadline")),
+        displayTimezone: String(formData.get("displayTimezone")),
+        winnerCount: String(formData.get("winnerCount")),
+        eligibilityRule: String(formData.get("eligibilityRule")),
+      },
+    }));
+    renderForm(action);
+    await fillRequiredFields(user);
+    await user.type(screen.getByLabelText(messages.fields.title), "保留的标题");
+
+    await user.click(screen.getByRole("button", { name: messages.submit }));
+
+    const feedback = await screen.findByRole("alert");
+    expect(feedback).toHaveFocus();
+    expect(feedback).toHaveTextContent(messages.errors.reauthorizationRequired);
+    expect(
+      screen.getByRole("link", { name: messages.reauthorize }),
+    ).toHaveAttribute("href", "/api/auth/mastodon/start?creationToken=token-1");
+    expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
+      "保留的标题",
+    );
   });
 
   it("shows confirmation pending feedback immediately and scopes it to confirmation", async () => {
@@ -469,6 +530,7 @@ function renderForm(
   options: {
     assistance?: AssistanceCapability;
     assistanceAction?: AssistanceAction;
+    initialValues?: ConfirmationValues;
   } = {},
 ) {
   return render(
@@ -481,7 +543,9 @@ function renderForm(
         targetPostUrl: "https://social.example/@organizer/1",
         visibility: "public",
       }}
+      initialValues={options.initialValues}
       messages={messages}
+      reauthorizationUrl="/api/auth/mastodon/start?creationToken=token-1"
       timezoneChoices={timezoneChoices}
     />,
   );

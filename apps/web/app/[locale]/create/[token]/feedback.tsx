@@ -10,6 +10,8 @@ const oauthFailureKeys = {
   instance_redirect_rejected: "instanceUnsafe",
   instance_unreachable: "instanceUnavailable",
   instance_rate_limited: "instanceUnavailable",
+  instance_temporarily_unavailable: "instanceTemporarilyUnavailable",
+  authorization_temporarily_unavailable: "authorizationTemporarilyUnavailable",
   instance_response_invalid: "instanceMalformed",
   instance_target_unsupported: "instanceIncompatible",
   invalid_state: "invalidState",

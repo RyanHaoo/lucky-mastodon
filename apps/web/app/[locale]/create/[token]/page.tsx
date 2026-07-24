@@ -58,7 +58,12 @@ export default async function CreatePage({
       <CreateShell>
         <CreateFailureFeedback
           title={messages.failureTitle}
-          message={oauthError ?? messages.failures.invalidLink}
+          message={
+            oauthError ??
+            (flow.status === "expired_link"
+              ? messages.failures.expiredLink
+              : messages.failures.invalidLink)
+          }
         />
       </CreateShell>
     );
@@ -127,6 +132,10 @@ export default async function CreatePage({
   }
 
   const action = confirmPublicGiveaway.bind(null, token, typedLocale);
+  const reauthorizationUrl = `/api/auth/mastodon/start?${new URLSearchParams({
+    creationToken: token,
+    locale: typedLocale,
+  }).toString()}`;
   const assistanceAction = requestGiveawayAssistance.bind(null, token);
   const assistance = flow.creationLinkUsed
     ? { state: "unavailable" as const }
@@ -153,7 +162,9 @@ export default async function CreatePage({
           visibility:
             flow.targetPost.visibility === "unlisted" ? "unlisted" : "public",
         }}
+        initialValues={flow.initialValues}
         messages={messages.confirmation}
+        reauthorizationUrl={reauthorizationUrl}
         timezoneChoices={buildTimezoneChoices()}
       />
     </CreateShell>

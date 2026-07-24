@@ -488,6 +488,66 @@ export const webSessions = pgTable(
   (table) => [index("web_sessions_organizer_idx").on(table.organizerAccountId)],
 );
 
+export const confirmationDrafts = pgTable(
+  "confirmation_drafts",
+  {
+    confirmationDraftId: uuid("confirmation_draft_id")
+      .defaultRandom()
+      .primaryKey(),
+    creationLinkId: uuid("creation_link_id")
+      .notNull()
+      .references(() => creationLinks.creationLinkId, { onDelete: "cascade" })
+      .unique(),
+    organizerAccountId: uuid("organizer_account_id")
+      .notNull()
+      .references(() => accounts.accountId),
+    schemaVersion: integer("schema_version").notNull(),
+    title: text("title").notNull(),
+    deadline: text("deadline").notNull(),
+    displayTimezone: text("display_timezone").notNull(),
+    winnerCount: text("winner_count").notNull(),
+    eligibilityRule: text("eligibility_rule").notNull(),
+    expiresAt: timestamp("expires_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+    createdAt: timestamps.createdAt,
+    updatedAt: timestamps.updatedAt,
+  },
+  (table) => [
+    index("confirmation_drafts_organizer_idx").on(table.organizerAccountId),
+    index("confirmation_drafts_expiry_idx").on(table.expiresAt),
+    check(
+      "confirmation_drafts_schema_version_check",
+      sql`${table.schemaVersion} = 1`,
+    ),
+    check(
+      "confirmation_drafts_expiry_check",
+      sql`${table.expiresAt} > ${table.createdAt}`,
+    ),
+    check(
+      "confirmation_drafts_title_size_check",
+      sql`length(${table.title}) <= 2048`,
+    ),
+    check(
+      "confirmation_drafts_deadline_size_check",
+      sql`length(${table.deadline}) <= 128`,
+    ),
+    check(
+      "confirmation_drafts_timezone_size_check",
+      sql`length(${table.displayTimezone}) <= 128`,
+    ),
+    check(
+      "confirmation_drafts_winner_count_size_check",
+      sql`length(${table.winnerCount}) <= 64`,
+    ),
+    check(
+      "confirmation_drafts_eligibility_size_check",
+      sql`length(${table.eligibilityRule}) <= 64`,
+    ),
+  ],
+);
+
 export const publicGiveaways = pgTable(
   "public_giveaways",
   {

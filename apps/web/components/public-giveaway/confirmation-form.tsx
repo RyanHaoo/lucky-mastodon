@@ -72,7 +72,9 @@ interface ConfirmationFormProps {
   assistanceAction: AssistanceAction;
   assistance: AssistanceCapability;
   context: ConfirmationContext;
+  initialValues?: ConfirmationValues | null;
   messages: ConfirmationMessages;
+  reauthorizationUrl: string;
   timezoneChoices: readonly TimezoneChoice[];
 }
 
@@ -103,6 +105,8 @@ const errorMessageKeys = {
   invalid_link: "invalidLink",
   integrity_failure: "integrityFailure",
   authorization_invalid: "authorizationInvalid",
+  confirmation_temporarily_unavailable: "confirmationTemporarilyUnavailable",
+  reauthorization_required: "reauthorizationRequired",
   unsupported_input: "unsupportedInput",
   submission_failed: "submissionFailed",
 } as const satisfies Record<
@@ -115,11 +119,20 @@ export function ConfirmationForm({
   assistanceAction,
   assistance,
   context,
+  initialValues: restoredValues,
   messages,
+  reauthorizationUrl,
   timezoneChoices,
 }: ConfirmationFormProps) {
-  const [state, formAction] = useActionState(action, initialActionState);
-  const [draft, setDraft] = useState<Draft>(() => createInitialDraft());
+  const [state, formAction] = useActionState(
+    action,
+    restoredValues
+      ? ({ status: "idle", values: restoredValues } as const)
+      : initialActionState,
+  );
+  const [draft, setDraft] = useState<Draft>(() =>
+    createInitialDraft(restoredValues),
+  );
   const [disclosureAccepted, setDisclosureAccepted] = useState(false);
   const [attemptsRemaining, setAttemptsRemaining] = useState(
     assistance.state === "enabled" ? assistance.remainingAttempts : 0,
@@ -165,7 +178,10 @@ export function ConfirmationForm({
   }, [state.status]);
 
   useEffect(() => {
-    if (state.status === "error") validationSummary.current?.focus();
+    if (state.status === "error") {
+      setDraft(createInitialDraft(state.values));
+      validationSummary.current?.focus();
+    }
     if (state.status === "success") {
       terminalConfirmation.current = true;
       if (activeRequest.current) clearTimeout(activeRequest.current.timer);
@@ -427,6 +443,11 @@ export function ConfirmationForm({
               ),
             )}
           </ul>
+          {state.code === "reauthorization_required" ? (
+            <Button asChild className="mt-2" variant="outline">
+              <a href={reauthorizationUrl}>{messages.reauthorize}</a>
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -584,11 +605,15 @@ export function ConfirmationForm({
   );
 }
 
-function createInitialDraft(): Draft {
+function createInitialDraft(values: ConfirmationValues | null = null): Draft {
   return Object.fromEntries(
-    Object.entries(initialValues).map(([field, value]) => [
+    Object.entries(values ?? initialValues).map(([field, value]) => [
       field,
-      { value, provenance: "empty", revision: 0 },
+      {
+        value,
+        provenance: values && value.length > 0 ? "organizer" : "empty",
+        revision: 0,
+      },
     ]),
   ) as Draft;
 }

@@ -21,6 +21,9 @@
       "instanceIncompatible": "该实例缺少创建抽奖所需的兼容能力。请从发布账号重新发布创建请求。",
       "instanceUnsafe": "该实例的连接目标未通过安全检查，已停止授权。请联系服务运营者。",
       "instanceUnavailable": "暂时无法连接该实例。请稍后从原创建链接重试。",
+      "instanceTemporarilyUnavailable": "该实例暂时不可用。创建链接仍然有效，请稍后从原链接重试。",
+      "authorizationTemporarilyUnavailable": "暂时无法完成授权。没有创建任何抽奖；请稍后从原创建链接重新授权。",
+      "expiredLink": "创建链接已过期。实例维护不会延长有效期，请重新提及 Bot 获取新链接。",
       "instanceMalformed": "该实例返回了无法安全处理的数据，已停止授权。请联系站点管理员。",
       "invalidState": "授权会话已失效。请从创建链接重新开始授权。",
       "oauthDenied": "授权已取消。你可以重新开始授权。",
@@ -103,6 +106,7 @@
       },
       "submit": "创建抽奖",
       "submitting": "正在创建…",
+      "reauthorize": "重新授权并恢复设置",
       "success": {
         "created": "抽奖已创建。",
         "alreadyCreated": "这个抽奖已经创建，已为你恢复原结果。",
@@ -122,6 +126,8 @@
         "invalidLink": "创建链接无效、已过期或已使用。",
         "integrityFailure": "已创建的抽奖状态异常，无法安全恢复。请联系站点管理员。",
         "authorizationInvalid": "活动授权或原帖已失效。请重新开始授权。",
+        "confirmationTemporarilyUnavailable": "暂时无法向实例核验设置。没有创建重复或不完整的抽奖；你的全部设置已保存，请稍后重试。",
+        "reauthorizationRequired": "授权已失效。你的全部设置已保存，请从当前创建链接重新授权。",
         "unsupportedInput": "提交内容包含暂不支持的设置。",
         "submissionFailed": "暂时无法创建抽奖，请稍后重试。"
       }

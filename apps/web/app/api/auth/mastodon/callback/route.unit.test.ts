@@ -91,6 +91,29 @@ describe("Mastodon OAuth callback route", () => {
     );
   });
 
+  it("returns to the same creation link after a temporary callback failure", async () => {
+    completeOAuth.mockResolvedValue({
+      ok: false,
+      code: "authorization_temporarily_unavailable",
+      redirectPath: "/zh-CN/create/token-1",
+    });
+
+    const response = await GET(
+      new Request(
+        "https://app.example/api/auth/mastodon/callback?state=state-1&code=code-1",
+        { headers: { cookie: "lucky_oauth_attempt=browser-nonce" } },
+      ),
+    );
+
+    expect(response.headers.get("location")).toBe(
+      "https://app.example/zh-CN/create/token-1?oauthError=authorization_temporarily_unavailable",
+    );
+    expect(response.headers.get("set-cookie")).not.toContain("lucky_session=");
+    expect(response.headers.get("set-cookie")).toContain(
+      "lucky_oauth_attempt=;",
+    );
+  });
+
   it("clears the browser-bound attempt after a replay is refused", async () => {
     completeOAuth.mockResolvedValue({
       ok: false,

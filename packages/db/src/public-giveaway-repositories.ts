@@ -18,6 +18,11 @@ import {
   type LuckyMastodonJobPayload,
   type LuckyMastodonJobQueue,
 } from "./job-queue.js";
+import {
+  CONFIRMATION_DRAFT_SCHEMA_VERSION,
+  type ConfirmationDraftValues,
+  validateConfirmationDraftValues,
+} from "./public-giveaway-security.js";
 import * as schema from "./schema.js";
 
 const MAX_AUTHORIZATION_CHECK_LEAD_TIME_MS = 2_147_483_647 * 1_000;
@@ -27,6 +32,8 @@ export type AccountRecord = typeof schema.accounts.$inferSelect;
 export type TargetPostRecord = typeof schema.targetPosts.$inferSelect;
 export type CreationLinkRecord = typeof schema.creationLinks.$inferSelect;
 export type WebSessionRecord = typeof schema.webSessions.$inferSelect;
+export type ConfirmationDraftRecord =
+  typeof schema.confirmationDrafts.$inferSelect;
 export type PublicGiveawayRecord = typeof schema.publicGiveaways.$inferSelect;
 export type CandidateSnapshotRecord =
   typeof schema.candidateSnapshots.$inferSelect;
@@ -2088,6 +2095,110 @@ export class PublicGiveawayRepository {
     return link ?? null;
   }
 
+  async upsertConfirmationDraft(input: {
+    creationLinkId: string;
+    organizerAccountId: string;
+    values: ConfirmationDraftValues;
+    now: Date;
+  }): Promise<ConfirmationDraftRecord> {
+    const values = validateConfirmationDraftValues(input.values);
+    return this.database.transaction(async (transaction) => {
+      const [link] = await transaction
+        .select()
+        .from(schema.creationLinks)
+        .where(eq(schema.creationLinks.creationLinkId, input.creationLinkId))
+        .for("update")
+        .limit(1);
+      if (
+        !link ||
+        link.organizerAccountId !== input.organizerAccountId ||
+        link.usedAt !== null ||
+        link.expiresAt === null ||
+        link.expiresAt.getTime() <= input.now.getTime()
+      ) {
+        throw new Error("CONFIRMATION_DRAFT_BINDING_INVALID");
+      }
+
+      const [draft] = await transaction
+        .insert(schema.confirmationDrafts)
+        .values({
+          creationLinkId: link.creationLinkId,
+          organizerAccountId: link.organizerAccountId,
+          schemaVersion: CONFIRMATION_DRAFT_SCHEMA_VERSION,
+          ...values,
+          expiresAt: link.expiresAt,
+          createdAt: input.now,
+          updatedAt: input.now,
+        })
+        .onConflictDoUpdate({
+          target: schema.confirmationDrafts.creationLinkId,
+          set: {
+            organizerAccountId: link.organizerAccountId,
+            schemaVersion: CONFIRMATION_DRAFT_SCHEMA_VERSION,
+            ...values,
+            expiresAt: link.expiresAt,
+            updatedAt: input.now,
+          },
+        })
+        .returning();
+      if (!draft) throw new Error("Confirmation draft upsert returned no row.");
+      return draft;
+    });
+  }
+
+  async findConfirmationDraft(input: {
+    creationLinkId: string;
+    organizerAccountId: string;
+    now: Date;
+  }): Promise<ConfirmationDraftRecord | null> {
+    const [draft] = await this.database
+      .select()
+      .from(schema.confirmationDrafts)
+      .where(
+        and(
+          eq(schema.confirmationDrafts.creationLinkId, input.creationLinkId),
+          eq(
+            schema.confirmationDrafts.organizerAccountId,
+            input.organizerAccountId,
+          ),
+          gt(schema.confirmationDrafts.expiresAt, input.now),
+        ),
+      )
+      .limit(1);
+    return draft ?? null;
+  }
+
+  async deleteConfirmationDraft(input: {
+    creationLinkId: string;
+    organizerAccountId: string;
+  }): Promise<boolean> {
+    const deleted = await this.database
+      .delete(schema.confirmationDrafts)
+      .where(
+        and(
+          eq(schema.confirmationDrafts.creationLinkId, input.creationLinkId),
+          eq(
+            schema.confirmationDrafts.organizerAccountId,
+            input.organizerAccountId,
+          ),
+        ),
+      )
+      .returning({
+        confirmationDraftId: schema.confirmationDrafts.confirmationDraftId,
+      });
+    return deleted.length > 0;
+  }
+
+  async deleteExpiredConfirmationDrafts(now: Date): Promise<number> {
+    const deleted = await this.database
+      .delete(schema.confirmationDrafts)
+      .where(sql`${schema.confirmationDrafts.expiresAt} <= ${now}`)
+      .returning({
+        confirmationDraftId: schema.confirmationDrafts.confirmationDraftId,
+      });
+    return deleted.length;
+  }
+
   async reserveAiAssistanceAttempt(
     tokenDigest: string,
     now: Date,
@@ -2216,6 +2327,11 @@ export class PublicGiveawayRepository {
         if (!existingEvent) {
           throw new Error("CREATION_LINK_INTEGRITY_ERROR");
         }
+        await transaction
+          .delete(schema.confirmationDrafts)
+          .where(
+            eq(schema.confirmationDrafts.creationLinkId, link.creationLinkId),
+          );
         return { kind: "already_created", event: existingEvent };
       }
 
@@ -2333,6 +2449,12 @@ export class PublicGiveawayRepository {
         .update(schema.creationLinks)
         .set({ usedAt: input.now })
         .where(eq(schema.creationLinks.creationLinkId, link.creationLinkId));
+
+      await transaction
+        .delete(schema.confirmationDrafts)
+        .where(
+          eq(schema.confirmationDrafts.creationLinkId, link.creationLinkId),
+        );
 
       await this.enqueueInTransaction(
         transaction,

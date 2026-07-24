@@ -12,6 +12,7 @@ import {
   getCreationTokenExpiresAt,
   isCreationTokenExpired,
   parseCredentialEncryptionKey,
+  validateConfirmationDraftValues,
 } from "./public-giveaway-security.js";
 
 const TEST_KEY = Buffer.alloc(32, 0x2a).toString("base64");
@@ -161,5 +162,31 @@ describe("versioned credential envelopes", () => {
     const differentKey = Buffer.alloc(32, 0x2b).toString("base64");
 
     expect(() => decryptCredential(envelope, differentKey)).toThrow();
+  });
+});
+
+describe("confirmation draft values", () => {
+  const values = {
+    title: " 周末抽奖 ",
+    deadline: "2026-07-30T20:00",
+    displayTimezone: "Asia/Shanghai",
+    winnerCount: "2",
+    eligibilityRule: "favorite_only",
+  };
+
+  it("preserves every allowlisted raw string exactly", () => {
+    expect(validateConfirmationDraftValues(values)).toEqual(values);
+  });
+
+  it("rejects unknown, non-string, and oversized fields", () => {
+    expect(() =>
+      validateConfirmationDraftValues({ ...values, hidden: "secret" }),
+    ).toThrow("allowlisted");
+    expect(() =>
+      validateConfirmationDraftValues({ ...values, winnerCount: 2 }),
+    ).toThrow("string");
+    expect(() =>
+      validateConfirmationDraftValues({ ...values, title: "x".repeat(2049) }),
+    ).toThrow("size");
   });
 });

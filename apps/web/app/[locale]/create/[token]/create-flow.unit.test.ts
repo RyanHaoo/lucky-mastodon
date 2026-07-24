@@ -1,4 +1,8 @@
 import { getWebMessages } from "@lucky-mastodon/i18n/web";
+import {
+  INSTANCE_FAILURE_CODES,
+  InstanceOperationError,
+} from "@lucky-mastodon/mastodon";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -131,6 +135,15 @@ function createRepository(): CreationFlowRepository {
     }),
     findWebSession: vi.fn().mockResolvedValue(null),
     createWebSession: vi.fn().mockResolvedValue({ sessionId: "session-1" }),
+    upsertConfirmationDraft: vi.fn().mockImplementation(async (input) => ({
+      ...input.values,
+      creationLinkId: input.creationLinkId,
+      organizerAccountId: input.organizerAccountId,
+      schemaVersion: 1,
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+    })),
+    findConfirmationDraft: vi.fn().mockResolvedValue(null),
+    deleteConfirmationDraft: vi.fn().mockResolvedValue(false),
     bindResolvedInstanceRepresentations: vi
       .fn()
       .mockResolvedValue({ kind: "resolved" }),
@@ -217,6 +230,68 @@ describe("creation-link loading", () => {
       }),
     ).resolves.toEqual({ status: "invalid_link" });
   });
+
+  it("deletes a private draft when its delivered creation link expires", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
+      deliveredAt: new Date("2026-07-17T02:00:00.000Z"),
+      validitySecondsApplied: 86_400,
+      expiresAt: NOW,
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    });
+
+    await expect(
+      loadCreationFlow({
+        token: TOKEN,
+        now: NOW,
+        repository,
+        pendingGrants: createMemoryPendingGrantStore(),
+      }),
+    ).resolves.toEqual({ status: "expired_link" });
+    expect(repository.deleteConfirmationDraft).toHaveBeenCalledWith({
+      creationLinkId: "link-1",
+      organizerAccountId: "account-1",
+    });
+  });
+
+  it("restores the exact bound draft only after the organizer session and grant are valid", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    vi.mocked(repository.findConfirmationDraft).mockResolvedValue({
+      creationLinkId: "link-1",
+      organizerAccountId: "account-1",
+      schemaVersion: 1,
+      title: " 周末抽奖 ",
+      deadline: "2026-07-20T20:00",
+      displayTimezone: "Asia/Shanghai",
+      winnerCount: "02",
+      eligibilityRule: "favorite_only",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+    });
+
+    await expect(
+      loadCreationFlow({
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        now: NOW,
+        repository,
+        pendingGrants: authorizedPendingGrants(),
+      }),
+    ).resolves.toMatchObject({
+      status: "confirmation",
+      initialValues: {
+        title: " 周末抽奖 ",
+        winnerCount: "02",
+      },
+    });
+  });
 });
 
 describe("configured-origin OAuth", () => {
@@ -257,6 +332,27 @@ describe("configured-origin OAuth", () => {
         ],
       }),
     );
+  });
+
+  it("classifies a recoverable instance failure while starting OAuth as temporary", async () => {
+    await expect(
+      startMastodonOAuth(
+        { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+        {
+          repository,
+          resolveInstanceOAuthClient: async () => {
+            throw new InstanceOperationError({
+              classification: "recoverable_definite",
+              code: INSTANCE_FAILURE_CODES.timeout,
+            });
+          },
+          attempts: createMemoryOAuthAttemptStore(),
+        },
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: "instance_temporarily_unavailable",
+    });
   });
 
   it("adds search scope only when the bound connection lacks a target representation", async () => {
@@ -367,6 +463,47 @@ describe("configured-origin OAuth", () => {
     expect(getWebMessages("zh-CN").PublicGiveaway.failures.oauthDenied).toBe(
       "授权已取消。你可以重新开始授权。",
     );
+    expect(repository.createWebSession).not.toHaveBeenCalled();
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("returns to the same link with temporary guidance when OAuth exchange is interrupted", async () => {
+    const attempts = createMemoryOAuthAttemptStore();
+    const started = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
+    );
+    if (!started.ok) throw new Error("Expected OAuth start to succeed");
+    vi.mocked(oauthClient.exchangeCode).mockRejectedValue(
+      new InstanceOperationError({
+        classification: "recoverable_ambiguous",
+        code: INSTANCE_FAILURE_CODES.connection,
+      }),
+    );
+
+    await expect(
+      completeMastodonOAuth(
+        {
+          state: started.state,
+          code: "authorization-code",
+          browserNonce: started.browserNonce,
+          now: NOW,
+        },
+        {
+          repository,
+          attempts,
+          pendingGrants: createMemoryPendingGrantStore(),
+        },
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      code: "authorization_temporarily_unavailable",
+      redirectPath: "/zh-CN/create/creation-token",
+    });
     expect(repository.createWebSession).not.toHaveBeenCalled();
     expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
   });
@@ -1199,7 +1336,7 @@ describe("confirmation action", () => {
       ),
     ).resolves.toMatchObject({
       status: "error",
-      code: "authorization_invalid",
+      code: "reauthorization_required",
     });
 
     expect(revalidatePendingGrant).toHaveBeenCalledWith({
@@ -1209,6 +1346,84 @@ describe("confirmation action", () => {
     expect(discardPendingGrant).toHaveBeenCalledWith(grant);
     expect(pendingGrants.get(SESSION_REFERENCE, NOW)).toBeNull();
     expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("preserves the valid grant and exact draft on recoverable confirmation failure", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    const pendingGrants = authorizedPendingGrants();
+    const revalidatePendingGrant = vi.fn().mockRejectedValue(
+      new InstanceOperationError({
+        classification: "recoverable_definite",
+        code: INSTANCE_FAILURE_CODES.serverUnavailable,
+      }),
+    );
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        formData: validFormData(),
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants,
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant,
+        discardPendingGrant,
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "error",
+      code: "confirmation_temporarily_unavailable",
+    });
+    expect(repository.upsertConfirmationDraft).toHaveBeenCalledWith({
+      creationLinkId: "link-1",
+      organizerAccountId: "account-1",
+      values: expect.objectContaining({
+        title: "Summer giveaway",
+        winnerCount: "1",
+      }),
+      now: NOW,
+    });
+    expect(pendingGrants.get(SESSION_REFERENCE, NOW)).not.toBeNull();
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("preserves the draft and requests reauthorization when the grant expired", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+
+    await expect(
+      confirmPublicGiveawayWithDependencies(
+        {
+          token: TOKEN,
+          sessionReference: SESSION_REFERENCE,
+          formData: validFormData(),
+          now: NOW,
+        },
+        {
+          repository,
+          pendingGrants: createMemoryPendingGrantStore(),
+          authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
+          credentialEncryptionKey:
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          revalidatePendingGrant: acceptPendingGrant,
+          discardPendingGrant,
+        },
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      code: "reauthorization_required",
+    });
+    expect(repository.upsertConfirmationDraft).toHaveBeenCalledOnce();
   });
 
   it("recovers the stored event after a committed response loss without a pending grant", async () => {

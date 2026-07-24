@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import {
+  type ConfirmationDraftValues,
   createSessionReference as createOpaqueSessionReference,
   digestCreationToken,
   digestSessionReference,
@@ -8,6 +9,10 @@ import {
 } from "@lucky-mastodon/db";
 import { validateWinnerCount } from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
+import {
+  classifyInstanceError,
+  INSTANCE_FAILURE_CODES,
+} from "@lucky-mastodon/mastodon";
 import sanitizeHtml from "sanitize-html";
 import {
   type FilteredModelProposalResult,
@@ -58,6 +63,13 @@ interface WebSessionView {
   organizerAccountId: string;
 }
 
+interface ConfirmationDraftView extends ConfirmationDraftValues {
+  creationLinkId: string;
+  organizerAccountId: string;
+  schemaVersion: number;
+  expiresAt: Date;
+}
+
 interface AccountRepresentationView {
   account: { accountId: string };
   representation: { mastodonAccountId: string };
@@ -105,6 +117,21 @@ export interface CreationFlowRepository {
     expiresAt: Date;
     lastSeenAt: Date;
   }): Promise<unknown>;
+  upsertConfirmationDraft(input: {
+    creationLinkId: string;
+    organizerAccountId: string;
+    values: ConfirmationDraftValues;
+    now: Date;
+  }): Promise<ConfirmationDraftView>;
+  findConfirmationDraft(input: {
+    creationLinkId: string;
+    organizerAccountId: string;
+    now: Date;
+  }): Promise<ConfirmationDraftView | null>;
+  deleteConfirmationDraft(input: {
+    creationLinkId: string;
+    organizerAccountId: string;
+  }): Promise<boolean>;
   bindResolvedInstanceRepresentations(input: {
     instanceConnectionId: string;
     account: {
@@ -354,6 +381,7 @@ export type CreationFlowState =
       organizer: AccountView;
       aiAssistanceAttemptCount: number;
       creationLinkUsed: boolean;
+      initialValues: ConfirmationValues | null;
     };
 
 export async function loadCreationFlow(input: {
@@ -375,6 +403,12 @@ export async function loadCreationFlow(input: {
     return { status: "pending_delivery" };
   }
   if (availability === "expired") {
+    await input.repository
+      .deleteConfirmationDraft({
+        creationLinkId: link.creationLinkId,
+        organizerAccountId: link.organizerAccountId,
+      })
+      .catch(() => undefined);
     return { status: "expired_link" };
   }
 
@@ -412,6 +446,7 @@ export async function loadCreationFlow(input: {
       organizer,
       aiAssistanceAttemptCount: link.aiAssistanceAttemptCount,
       creationLinkUsed: true,
+      initialValues: null,
     };
   }
 
@@ -432,6 +467,13 @@ export async function loadCreationFlow(input: {
     organizer,
     aiAssistanceAttemptCount: link.aiAssistanceAttemptCount,
     creationLinkUsed: false,
+    initialValues: confirmationValuesFromDraft(
+      await input.repository.findConfirmationDraft({
+        creationLinkId: link.creationLinkId,
+        organizerAccountId: link.organizerAccountId,
+        now: input.now,
+      }),
+    ),
   };
 }
 
@@ -670,6 +712,8 @@ export type OAuthFailureCode =
   | "instance_rate_limited"
   | "instance_response_invalid"
   | "instance_target_unsupported"
+  | "instance_temporarily_unavailable"
+  | "authorization_temporarily_unavailable"
   | "invalid_state"
   | "oauth_denied"
   | "oauth_exchange_failed"
@@ -822,8 +866,12 @@ export async function startMastodonOAuth(
     oauthClient = await dependencies.resolveInstanceOAuthClient(
       link.instanceConnectionId,
     );
-  } catch {
-    return { ok: false, code: "instance_incompatible", redirectPath };
+  } catch (error) {
+    return {
+      ok: false,
+      code: oauthStartFailureFrom(error),
+      redirectPath,
+    };
   }
   const origin = normalizeOrigin(oauthClient.origin);
   if (!origin) {
@@ -970,8 +1018,12 @@ export async function completeMastodonOAuth(
       codeVerifier: attempt.codeVerifier,
       requiredScopes: attempt.requiredScopes,
     });
-  } catch {
-    return { ok: false, code: "oauth_exchange_failed", redirectPath };
+  } catch (error) {
+    return {
+      ok: false,
+      code: oauthCallbackFailureFrom(error, "oauth_exchange_failed"),
+      redirectPath,
+    };
   }
 
   let identity: Awaited<ReturnType<MastodonOAuthClient["verifyCredentials"]>>;
@@ -980,9 +1032,13 @@ export async function completeMastodonOAuth(
       grant.accessToken,
       attempt.canonicalActorUri,
     );
-  } catch {
+  } catch (error) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-    return { ok: false, code: "oauth_exchange_failed", redirectPath };
+    return {
+      ok: false,
+      code: oauthCallbackFailureFrom(error, "oauth_exchange_failed"),
+      redirectPath,
+    };
   }
 
   if (!hasRequiredScopes(grant.scopes, attempt.requiredScopes)) {
@@ -1077,9 +1133,13 @@ export async function completeMastodonOAuth(
     if (!binding || binding.kind !== "resolved") {
       throw new Error("Resolved identity binding conflicts");
     }
-  } catch {
+  } catch (error) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
-    return { ok: false, code: "target_mismatch", redirectPath };
+    return {
+      ok: false,
+      code: oauthCallbackFailureFrom(error, "target_mismatch"),
+      redirectPath,
+    };
   }
 
   const sessionReference =
@@ -1256,6 +1316,8 @@ export type ConfirmationErrorCode =
   | "invalid_link"
   | "integrity_failure"
   | "authorization_invalid"
+  | "confirmation_temporarily_unavailable"
+  | "reauthorization_required"
   | "unsupported_input"
   | "submission_failed";
 
@@ -1317,6 +1379,19 @@ export async function confirmPublicGiveawayWithDependencies(
     return { status: "error", code: "unauthorized", values };
   }
 
+  if (
+    getCreationLinkAvailability(link, input.now) === "expired" ||
+    getCreationLinkAvailability(link, input.now) === "pending_delivery"
+  ) {
+    await dependencies.repository
+      .deleteConfirmationDraft({
+        creationLinkId: link.creationLinkId,
+        organizerAccountId: link.organizerAccountId,
+      })
+      .catch(() => undefined);
+    return { status: "error", code: "invalid_link", values };
+  }
+
   const publicId = dependencies.createPublicId?.() ?? randomUUID();
   if (link.usedAt) {
     try {
@@ -1346,6 +1421,21 @@ export async function confirmPublicGiveawayWithDependencies(
         values,
       };
     }
+  }
+
+  try {
+    await dependencies.repository.upsertConfirmationDraft({
+      creationLinkId: link.creationLinkId,
+      organizerAccountId: link.organizerAccountId,
+      values,
+      now: input.now,
+    });
+  } catch (error) {
+    return {
+      status: "error",
+      code: confirmationErrorFrom(error),
+      values,
+    };
   }
 
   const unsupportedInput = [...input.formData.keys()].some(
@@ -1430,7 +1520,7 @@ export async function confirmPublicGiveawayWithDependencies(
     grant.targetPostId !== link.targetPostId ||
     grant.instanceConnectionId !== link.instanceConnectionId
   ) {
-    return { status: "error", code: "unauthorized", values };
+    return { status: "error", code: "reauthorization_required", values };
   }
 
   const targetPost = await dependencies.repository.findTargetPost(
@@ -1447,10 +1537,17 @@ export async function confirmPublicGiveawayWithDependencies(
       grant,
       visibility: targetPost.visibility,
     });
-  } catch {
+  } catch (error) {
+    if (isRecoverableInstanceFailure(error)) {
+      return {
+        status: "error",
+        code: "confirmation_temporarily_unavailable",
+        values,
+      };
+    }
     dependencies.pendingGrants.delete(input.sessionReference);
     await dependencies.discardPendingGrant(grant).catch(() => undefined);
-    return { status: "error", code: "authorization_invalid", values };
+    return { status: "error", code: "reauthorization_required", values };
   }
 
   const encryptedCredential = JSON.stringify(
@@ -1503,6 +1600,43 @@ function confirmationErrorFrom(error: unknown): ConfirmationErrorCode {
     return "authorization_invalid";
   }
   return "submission_failed";
+}
+
+function confirmationValuesFromDraft(
+  draft: ConfirmationDraftView | null,
+): ConfirmationValues | null {
+  if (!draft || draft.schemaVersion !== 1) return null;
+  return {
+    title: draft.title,
+    deadline: draft.deadline,
+    displayTimezone: draft.displayTimezone,
+    winnerCount: draft.winnerCount,
+    eligibilityRule: draft.eligibilityRule,
+  };
+}
+
+function isRecoverableInstanceFailure(error: unknown): boolean {
+  const outcome = classifyInstanceError(error, { operation: "read" });
+  return outcome.classification.startsWith("recoverable");
+}
+
+function oauthStartFailureFrom(error: unknown): OAuthFailureCode {
+  const outcome = classifyInstanceError(error, { operation: "read" });
+  if (outcome.classification.startsWith("recoverable")) {
+    return outcome.code === INSTANCE_FAILURE_CODES.rateLimited
+      ? "instance_rate_limited"
+      : "instance_temporarily_unavailable";
+  }
+  return "instance_incompatible";
+}
+
+function oauthCallbackFailureFrom(
+  error: unknown,
+  permanentFallback: OAuthFailureCode,
+): OAuthFailureCode {
+  return isRecoverableInstanceFailure(error)
+    ? "authorization_temporarily_unavailable"
+    : permanentFallback;
 }
 
 function confirmationSuccess(

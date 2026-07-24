@@ -87,11 +87,19 @@ describe("catalog accessors", () => {
         alreadyCreated: expect.any(String),
         view: expect.any(String),
       },
+      reauthorize: expect.any(String),
       errors: {
         eligibilityRequired: expect.any(String),
         invalidTimezone: expect.any(String),
         integrityFailure: expect.any(String),
+        confirmationTemporarilyUnavailable: expect.any(String),
+        reauthorizationRequired: expect.any(String),
       },
+    });
+    expect(getWebMessages("zh-CN").PublicGiveaway.failures).toMatchObject({
+      expiredLink: expect.any(String),
+      instanceTemporarilyUnavailable: expect.any(String),
+      authorizationTemporarilyUnavailable: expect.any(String),
     });
   });
 });
