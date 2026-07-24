@@ -103,6 +103,19 @@ export function createMastodonStreamingServer(
     }
     return recipients;
   });
+  const unsubscribeFaults = store.subscribeToFaults((fault) => {
+    if (
+      fault.phase !== "stream_active" ||
+      (fault.kind !== "disconnect" && fault.kind !== "connection_reset")
+    ) {
+      return;
+    }
+    for (const [socket, connection] of connections) {
+      if (store.originKind(connection.origin) === fault.origin) {
+        socket.terminate();
+      }
+    }
+  });
 
   webSocketServer.on("connection", (socket, request) => {
     const url = new URL(request.url ?? "/", getRequestOrigin(request));
@@ -141,6 +154,29 @@ export function createMastodonStreamingServer(
       socket.destroy();
       return true;
     }
+    const fault = store.consumeFault(
+      store.originKind(origin),
+      "stream_connect",
+    );
+    if (fault) {
+      if (
+        fault.kind === "maintenance" ||
+        fault.kind === "rate_limit" ||
+        fault.kind === "permanent_rejection"
+      ) {
+        const status =
+          fault.kind === "rate_limit"
+            ? "429 Too Many Requests"
+            : fault.kind === "permanent_rejection"
+              ? "403 Forbidden"
+              : "503 Service Unavailable";
+        socket.write(
+          `HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+        );
+      }
+      socket.destroy();
+      return true;
+    }
 
     webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {
       webSocketServer.emit("connection", webSocket, request);
@@ -152,6 +188,7 @@ export function createMastodonStreamingServer(
     handleUpgrade,
     close(): void {
       unsubscribe();
+      unsubscribeFaults();
       for (const socket of connections.keys()) {
         socket.terminate();
       }

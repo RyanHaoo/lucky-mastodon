@@ -16,7 +16,10 @@ function createClient(): LocalTestClient {
       publications: [],
       registrations: 0,
       revocations: 0,
+      faults: [],
     })),
+    configureMastodonFault: vi.fn(),
+    clearMastodonFault: vi.fn(),
     configureModel: vi.fn(async ({ scenario, delayMs = 0 }) => ({
       scenario,
       delayMs,
@@ -36,6 +39,7 @@ function createClient(): LocalTestClient {
           publicationAttempts: 0,
           publicationCount: 0,
           publications: [],
+          faults: [],
         },
         model: {
           scenario: "complete",

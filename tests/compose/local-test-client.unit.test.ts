@@ -37,6 +37,7 @@ function createFakeFetch(
   let modelScenario = "complete";
   let delayMs = 0;
   let notificationEmissions = 0;
+  let faults: Record<string, unknown>[] = [];
   const creationOrigin = options.creationOrigin ?? expectedWebOrigin;
 
   return (async (input, init) => {
@@ -56,6 +57,7 @@ function createFakeFetch(
         notificationEmissions: 0,
         publicationAttempts: 0,
         publications: [],
+        faults: [],
       });
     }
     if (url.pathname === "/model/__test/scenario") {
@@ -70,6 +72,44 @@ function createFakeFetch(
         delayMs,
         requestCount: 0,
         invalidEnvelopeCount: 0,
+      });
+    }
+    if (url.pathname === "/mastodon/__test/fault" && init?.method === "PUT") {
+      const inputBody = JSON.parse(String(init.body)) as Record<
+        string,
+        unknown
+      >;
+      const fault: Record<string, unknown> = { ...inputBody, hits: 0 };
+      faults = [
+        ...faults.filter(
+          (candidate) =>
+            candidate.origin !== fault.origin ||
+            candidate.phase !== fault.phase,
+        ),
+        fault,
+      ];
+      return json(fault);
+    }
+    if (
+      url.pathname === "/mastodon/__test/fault" &&
+      init?.method === "DELETE"
+    ) {
+      const origin = url.searchParams.get("origin");
+      const phase = url.searchParams.get("phase");
+      faults = faults.filter(
+        (fault) =>
+          (origin !== null && fault.origin !== origin) ||
+          (phase !== null && fault.phase !== phase),
+      );
+      return json({
+        scenario: mastodonScenario,
+        organizerOrigin,
+        notificationEmissions,
+        publicationAttempts: 0,
+        publications: [],
+        faults,
+        registrations: 0,
+        revocations: 0,
       });
     }
     if (url.pathname === "/mastodon/__test/notifications") {
@@ -94,6 +134,7 @@ function createFakeFetch(
                   idempotencyKey: "mention:creation_link:3000",
                 },
               ],
+        faults,
       });
     }
     if (url.pathname === "/model/__test/state") {
@@ -265,5 +306,58 @@ describe("createLocalTestClient", () => {
         signal: abortController.signal,
       }),
     ).rejects.toMatchObject({ code: "ABORTED" });
+  });
+
+  it("configures and clears an origin-scoped phase fault through the typed boundary", async () => {
+    const client = createLocalTestClient({
+      externalFakeOrigin,
+      expectedWebOrigin,
+      fetch: createFakeFetch(),
+    });
+
+    await expect(
+      client.configureMastodonFault({
+        origin: "other",
+        phase: "favorite_page",
+        kind: "rate_limit",
+        remaining: 2,
+        retryAfterSeconds: 30,
+        cursor: "favorite-page-2",
+      }),
+    ).resolves.toMatchObject({
+      origin: "other",
+      phase: "favorite_page",
+      kind: "rate_limit",
+      hits: 0,
+    });
+    await expect(
+      client.clearMastodonFault({
+        origin: "other",
+        phase: "favorite_page",
+      }),
+    ).resolves.toMatchObject({ faults: [] });
+  });
+
+  it("rejects invalid fault controls before issuing a request", async () => {
+    let requests = 0;
+    const fakeFetch = createFakeFetch();
+    const client = createLocalTestClient({
+      externalFakeOrigin,
+      expectedWebOrigin,
+      fetch: (async (...arguments_) => {
+        requests += 1;
+        return fakeFetch(...arguments_);
+      }) as typeof fetch,
+    });
+
+    await expect(
+      client.configureMastodonFault({
+        origin: "configured",
+        phase: "publication",
+        kind: "timeout",
+        remaining: 0,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_OPTIONS" });
+    expect(requests).toBe(0);
   });
 });

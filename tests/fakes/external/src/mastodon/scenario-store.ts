@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import type {
   CapturedMastodonPublication,
+  MastodonFaultConfiguration,
+  MastodonFaultPhase,
+  MastodonFaultSnapshot,
   MastodonOrganizerOrigin,
   MastodonScenarioName,
   MastodonScenarioSnapshot,
   MastodonVisibility,
 } from "../contracts.js";
+import { mastodonFaultFamilyForPhase } from "../contracts.js";
 
 export type {
   CapturedMastodonPublication,
@@ -228,6 +232,10 @@ export class MastodonScenarioStore {
   private readonly registrations = new Map<string, RegisteredApplication>();
   private restoreConfiguredCanonicalUris = false;
   private organizerTokenScopes = new Set<string>();
+  private readonly faults = new Map<string, MastodonFaultSnapshot>();
+  private readonly faultListeners = new Set<
+    (fault: MastodonFaultSnapshot) => void
+  >();
 
   constructor(private readonly otherMastodonOrigin = "https://other.example") {}
 
@@ -247,6 +255,7 @@ export class MastodonScenarioStore {
     this.registrations.clear();
     this.restoreConfiguredCanonicalUris = false;
     this.organizerTokenScopes.clear();
+    this.faults.clear();
   }
 
   setScenario(
@@ -270,7 +279,83 @@ export class MastodonScenarioStore {
       publications: structuredClone(this.publications),
       registrations: this.registrations.size,
       revocations: this.revocationCount,
+      faults: [...this.faults.values()].map((fault) => structuredClone(fault)),
     };
+  }
+
+  configureFault(input: MastodonFaultConfiguration): MastodonFaultSnapshot {
+    const fault: MastodonFaultSnapshot = {
+      ...input,
+      family: mastodonFaultFamilyForPhase(input.phase),
+      hits: 0,
+    };
+    this.faults.set(this.faultKey(input.origin, input.phase), fault);
+    for (const listener of this.faultListeners) listener(fault);
+    return structuredClone(fault);
+  }
+
+  clearFault(input?: {
+    origin?: MastodonOrganizerOrigin;
+    phase?: MastodonFaultPhase;
+  }): void {
+    for (const [key, fault] of this.faults) {
+      if (
+        (input?.origin === undefined || fault.origin === input.origin) &&
+        (input?.phase === undefined || fault.phase === input.phase)
+      ) {
+        this.faults.delete(key);
+      }
+    }
+  }
+
+  consumeFault(
+    origin: MastodonOrganizerOrigin,
+    phase: MastodonFaultPhase,
+    cursor?: string | null,
+  ): MastodonFaultSnapshot | undefined {
+    const key = this.faultKey(origin, phase);
+    const fault = this.faults.get(key);
+    if (
+      !fault ||
+      (fault.cursor !== undefined && fault.cursor !== (cursor ?? null))
+    ) {
+      return undefined;
+    }
+    const consumed = { ...fault, hits: fault.hits + 1 };
+    if (fault.remaining === undefined) {
+      this.faults.set(key, consumed);
+    } else if (fault.remaining > 1) {
+      this.faults.set(key, {
+        ...consumed,
+        remaining: fault.remaining - 1,
+      });
+    } else {
+      this.faults.delete(key);
+    }
+    if (fault.kind === "idempotency_expired") {
+      this.publicationsByIdempotencyKey.clear();
+    }
+    return consumed;
+  }
+
+  originKind(origin: string): MastodonOrganizerOrigin {
+    return normalizeOrigin(origin) === this.otherMastodonOrigin
+      ? "other"
+      : "configured";
+  }
+
+  subscribeToFaults(
+    listener: (fault: MastodonFaultSnapshot) => void,
+  ): () => void {
+    this.faultListeners.add(listener);
+    return () => this.faultListeners.delete(listener);
+  }
+
+  private faultKey(
+    origin: MastodonOrganizerOrigin,
+    phase: MastodonFaultPhase,
+  ): string {
+    return `${origin}:${phase}`;
   }
 
   isExternalFailure(): boolean {
@@ -609,6 +694,26 @@ export class MastodonScenarioStore {
         mentions: [],
       },
     };
+  }
+
+  listPublicationStatuses(origin: string): readonly MastodonStatusFixture[] {
+    return this.publications.map((publication) => {
+      const status = this.getStatus(origin);
+      return {
+        ...status,
+        id: publication.id,
+        in_reply_to_id: publication.inReplyToId,
+        in_reply_to_account_id: publication.inReplyToId
+          ? mastodonFakeIds.organizerAccount
+          : null,
+        visibility: publication.visibility,
+        uri: `${normalizeOrigin(origin)}/users/lucky_bot/statuses/${publication.id}`,
+        url: `${normalizeOrigin(origin)}/@lucky_bot/${publication.id}`,
+        content: `<p>${publication.status}</p>`,
+        account: this.getBotAccount(origin),
+        mentions: [],
+      };
+    });
   }
 
   getFavouritePage(

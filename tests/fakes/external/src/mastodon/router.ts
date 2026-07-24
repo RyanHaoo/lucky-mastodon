@@ -1,7 +1,12 @@
 import express, { type Request, Router } from "express";
 import {
+  isMastodonFaultConfiguration,
+  isMastodonFaultPhase,
   isMastodonOrganizerOrigin,
   isMastodonScenarioName,
+  type MastodonFaultSnapshot,
+} from "../contracts.js";
+import {
   isMastodonVisibility,
   type MastodonScenarioStore,
   mastodonFakeIds,
@@ -68,6 +73,55 @@ function sendExternalFailure(response: express.Response): void {
   response.status(503).json({ error: "Service Unavailable" });
 }
 
+function consumeFault(
+  store: MastodonScenarioStore,
+  request: Request,
+  phase: Parameters<MastodonScenarioStore["consumeFault"]>[1],
+  otherMastodonOrigin?: string,
+  cursor?: string | null,
+): MastodonFaultSnapshot | undefined {
+  const origin = getOrigin(request, otherMastodonOrigin);
+  return store.consumeFault(store.originKind(origin), phase, cursor);
+}
+
+function applyStandardFault(
+  fault: MastodonFaultSnapshot | undefined,
+  response: express.Response,
+): boolean {
+  if (!fault) return false;
+  switch (fault.kind) {
+    case "timeout": {
+      setTimeout(() => {
+        if (!response.headersSent) {
+          response.status(504).json({ error: "upstream_timeout" });
+        }
+      }, fault.delayMs ?? 30_000);
+      return true;
+    }
+    case "connection_reset":
+    case "disconnect":
+      response.destroy();
+      return true;
+    case "maintenance":
+      response.status(503).json({ error: "temporarily_unavailable" });
+      return true;
+    case "rate_limit":
+      response.set(
+        "retry-after",
+        String(Math.max(1, fault.retryAfterSeconds ?? 60)),
+      );
+      response.status(429).json({ error: "rate_limited" });
+      return true;
+    case "permanent_rejection":
+      response.status(403).json({ error: "permission_denied" });
+      return true;
+    case "accepted_then_lost":
+    case "partial_page":
+    case "idempotency_expired":
+      return false;
+  }
+}
+
 export function createMastodonRouter(
   store: MastodonScenarioStore,
   options: { readonly otherMastodonOrigin?: string } = {},
@@ -98,6 +152,32 @@ export function createMastodonRouter(
     response.status(200).json(store.snapshot());
   });
 
+  router.put("/mastodon/__test/fault", (request, response) => {
+    if (!isMastodonFaultConfiguration(request.body)) {
+      response.status(400).json({ error: "invalid_mastodon_fault" });
+      return;
+    }
+    const fault = store.configureFault(request.body);
+    response.status(200).json(fault);
+  });
+
+  router.delete("/mastodon/__test/fault", (request, response) => {
+    const origin = request.query.origin;
+    const phase = request.query.phase;
+    if (
+      (origin !== undefined && !isMastodonOrganizerOrigin(origin)) ||
+      (phase !== undefined && !isMastodonFaultPhase(phase))
+    ) {
+      response.status(400).json({ error: "invalid_mastodon_fault" });
+      return;
+    }
+    store.clearFault({
+      ...(origin === undefined ? {} : { origin }),
+      ...(phase === undefined ? {} : { phase }),
+    });
+    response.status(200).json(store.snapshot());
+  });
+
   router.post("/mastodon/__test/notifications", (_request, response) => {
     const recipients = store.emitNotification();
     response.status(202).json({ recipients });
@@ -109,6 +189,19 @@ export function createMastodonRouter(
   });
 
   router.get("/.well-known/oauth-authorization-server", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "instance_metadata",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     const origin = getOrigin(request, options.otherMastodonOrigin);
     const scenario = store.snapshot().scenario;
     if (scenario === "rate-limited") {
@@ -153,6 +246,19 @@ export function createMastodonRouter(
   });
 
   router.post("/api/v1/apps", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "app_registration",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     const redirectUris = request.body?.redirect_uris;
     const scopes = getString(request.body?.scopes);
     if (
@@ -173,6 +279,19 @@ export function createMastodonRouter(
   });
 
   router.get("/oauth/authorize", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "oauth_authorize",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     const responseType = getString(request.query.response_type);
     const clientId = getString(request.query.client_id);
     const redirectUri = getString(request.query.redirect_uri);
@@ -224,6 +343,19 @@ export function createMastodonRouter(
   });
 
   router.post("/oauth/token", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "oauth_token",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     const grantType = getString(request.body?.grant_type);
     const code = getString(request.body?.code);
     const clientId = getString(request.body?.client_id);
@@ -257,6 +389,19 @@ export function createMastodonRouter(
   });
 
   router.post("/oauth/revoke", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "token_revoke",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     if (!store.revokeToken(getString(request.body?.token))) {
       response.status(400).json({ error: "invalid_token" });
       return;
@@ -281,6 +426,19 @@ export function createMastodonRouter(
   });
 
   router.get("/api/v1/accounts/verify_credentials", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "credential_verify",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     const token = getBearerToken(request);
     if (!store.isOrganizerToken(token) && !store.isBotToken(token)) {
       sendInvalidToken(response);
@@ -311,6 +469,19 @@ export function createMastodonRouter(
   });
 
   router.get("/api/v2/instance", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "instance_metadata",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     if (store.isExternalFailure()) {
       sendExternalFailure(response);
       return;
@@ -390,6 +561,19 @@ export function createMastodonRouter(
       sendInvalidToken(response);
       return;
     }
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "notification_read",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
 
     if (request.params.id !== mastodonFakeIds.mentionNotification) {
       response.status(404).json({ error: "Record not found" });
@@ -406,6 +590,27 @@ export function createMastodonRouter(
       .json(
         store.getNotification(getOrigin(request, options.otherMastodonOrigin)),
       );
+  });
+
+  router.get("/api/v1/notifications", (request, response) => {
+    if (!store.isBotToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    const fault = consumeFault(
+      store,
+      request,
+      "notification_list",
+      options.otherMastodonOrigin,
+      getString(request.query.min_id),
+    );
+    if (applyStandardFault(fault, response)) return;
+    const notification = store.getNotification(
+      getOrigin(request, options.otherMastodonOrigin),
+    );
+    response
+      .status(200)
+      .json(fault?.kind === "partial_page" ? [] : [notification]);
   });
 
   router.get("/api/v1/accounts/:id", (request, response) => {
@@ -438,6 +643,14 @@ export function createMastodonRouter(
       response.status(404).json({ error: "Record not found" });
       return;
     }
+    const fault = consumeFault(
+      store,
+      request,
+      "favorite_page",
+      options.otherMastodonOrigin,
+      getString(request.query.max_id),
+    );
+    if (applyStandardFault(fault, response)) return;
 
     if (store.shouldFailFavoriteCollection()) {
       sendExternalFailure(response);
@@ -458,10 +671,29 @@ export function createMastodonRouter(
       response.set("link", `<${next.toString()}>; rel="next"`);
     }
 
-    response.status(200).json(page.accounts);
+    response
+      .status(200)
+      .json(
+        fault?.kind === "partial_page"
+          ? page.accounts.slice(0, 1)
+          : page.accounts,
+      );
   });
 
   router.get("/api/v1/statuses/:id", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "target_read",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     if (
       request.params.id !== mastodonFakeIds.targetStatus &&
       request.params.id !== mastodonFakeIds.remoteTargetStatus
@@ -481,6 +713,19 @@ export function createMastodonRouter(
   });
 
   router.get("/api/v2/search", (request, response) => {
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "target_search",
+          options.otherMastodonOrigin,
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     if (!store.isOrganizerToken(getBearerToken(request))) {
       sendInvalidToken(response);
       return;
@@ -512,16 +757,51 @@ export function createMastodonRouter(
       sendInvalidToken(response);
       return;
     }
+    const fault = consumeFault(
+      store,
+      request,
+      "block_page",
+      options.otherMastodonOrigin,
+      getString(request.query.max_id),
+    );
+    if (applyStandardFault(fault, response)) return;
 
     if (store.isExternalFailure()) {
       sendExternalFailure(response);
       return;
     }
 
+    const blocked = store.getBlockedAccounts(
+      getOrigin(request, options.otherMastodonOrigin),
+    );
+    response
+      .status(200)
+      .json(fault?.kind === "partial_page" ? blocked.slice(0, 1) : blocked);
+  });
+
+  router.get("/api/v1/accounts/:id/statuses", (request, response) => {
+    if (!store.isBotToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    if (
+      applyStandardFault(
+        consumeFault(
+          store,
+          request,
+          "publication_reconciliation",
+          options.otherMastodonOrigin,
+          getString(request.query.max_id),
+        ),
+        response,
+      )
+    ) {
+      return;
+    }
     response
       .status(200)
       .json(
-        store.getBlockedAccounts(
+        store.listPublicationStatuses(
           getOrigin(request, options.otherMastodonOrigin),
         ),
       );
@@ -532,6 +812,14 @@ export function createMastodonRouter(
       sendInvalidToken(response);
       return;
     }
+
+    const fault = consumeFault(
+      store,
+      request,
+      "publication",
+      options.otherMastodonOrigin,
+    );
+    if (applyStandardFault(fault, response)) return;
 
     if (store.shouldFailPublication()) {
       sendExternalFailure(response);
@@ -555,6 +843,10 @@ export function createMastodonRouter(
       getOrigin(request, options.otherMastodonOrigin),
     );
 
+    if (fault?.kind === "accepted_then_lost") {
+      response.destroy();
+      return;
+    }
     response.status(200).json(publication.status);
   });
 

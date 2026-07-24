@@ -4,9 +4,9 @@ import { runDevSystemConsole } from "./dev-console.ts";
 import {
   captureComposeDiagnostics,
   cleanupComposeStack,
+  createComposeLocalTestClient,
   startComposeStack,
 } from "./harness.ts";
-import { createLocalTestClient } from "./local-test-client.ts";
 
 async function main(): Promise<void> {
   const context = await createComposeContext("dev");
@@ -24,9 +24,9 @@ async function main(): Promise<void> {
   let diagnosticsCaptured = false;
   try {
     const webOrigin = await startComposeStack(runner);
-    const client = createLocalTestClient({
-      externalFakeOrigin: context.externalFakeOrigin,
-      expectedWebOrigin: webOrigin,
+    const client = createComposeLocalTestClient({
+      ...context,
+      webOrigin,
     });
     console.info("DEV_SYSTEM_READY");
     console.info(`project=${context.projectName}`);

@@ -287,13 +287,13 @@ the transport-level system suite.
 real services, wall-clock waits, or raw transport calls outside the typed test
 boundary.
 
-- [ ] T088 [P] Add failing contract tests for phase-specific timeout, reset, disconnect, maintenance, rate-limit, ambiguous acceptance, definitive rejection, partial-page, and recovery controls in `tests/fakes/external/src/contracts.unit.test.ts`
-- [ ] T089 [P] Add failing fake Mastodon tests for stream disconnect/reconnect, mention pagination, own-status reconciliation, idempotency-window expiry, organizer paging interruption, OAuth failures, and accepted-then-lost responses in `tests/fakes/external/src/mastodon/instance-outage-recovery.unit.test.ts`
-- [ ] T090 [P] Add failing typed-client and harness tests for configuring faults independently by origin, connection phase, operation family, duration override, and recovery action in `tests/compose/local-test-client.unit.test.ts` and `tests/compose/harness.unit.test.ts`
-- [ ] T091 Implement the typed outage scenario contracts and state transitions in `tests/fakes/external/src/contracts.ts` and `tests/fakes/external/src/mastodon/scenario-store.ts`
-- [ ] T092 Implement fake REST, OAuth, and streaming interruption/recovery behavior in `tests/fakes/external/src/mastodon/router.ts` and `tests/fakes/external/src/mastodon/streaming.ts`
-- [ ] T093 Extend only the shared `createLocalTestClient` boundary and Compose scenario context with the new typed controls in `tests/compose/local-test-client.ts`, `tests/compose/context.ts`, and `tests/compose/harness.ts`
-- [ ] T094 Run the Group J green gate against `tests/fakes/external/src/contracts.unit.test.ts`, `tests/fakes/external/src/mastodon/instance-outage-recovery.unit.test.ts`, `tests/compose/local-test-client.unit.test.ts`, and `tests/compose/harness.unit.test.ts`: focused tests, fake-service and root typechecks, then `npm run precommit`
+- [X] T088 [P] Add failing contract tests for phase-specific timeout, reset, disconnect, maintenance, rate-limit, ambiguous acceptance, definitive rejection, partial-page, and recovery controls in `tests/fakes/external/src/contracts.unit.test.ts`
+- [X] T089 [P] Add failing fake Mastodon tests for stream disconnect/reconnect, mention pagination, own-status reconciliation, idempotency-window expiry, organizer paging interruption, OAuth failures, and accepted-then-lost responses in `tests/fakes/external/src/mastodon/instance-outage-recovery.unit.test.ts`
+- [X] T090 [P] Add failing typed-client and harness tests for configuring faults independently by origin, connection phase, operation family, duration override, and recovery action in `tests/compose/local-test-client.unit.test.ts` and `tests/compose/harness.unit.test.ts`
+- [X] T091 Implement the typed outage scenario contracts and state transitions in `tests/fakes/external/src/contracts.ts` and `tests/fakes/external/src/mastodon/scenario-store.ts`
+- [X] T092 Implement fake REST, OAuth, and streaming interruption/recovery behavior in `tests/fakes/external/src/mastodon/router.ts` and `tests/fakes/external/src/mastodon/streaming.ts`
+- [X] T093 Extend only the shared `createLocalTestClient` boundary and Compose scenario context with the new typed controls in `tests/compose/local-test-client.ts`, `tests/compose/context.ts`, and `tests/compose/harness.ts`
+- [X] T094 Run the Group J green gate against `tests/fakes/external/src/contracts.unit.test.ts`, `tests/fakes/external/src/mastodon/instance-outage-recovery.unit.test.ts`, `tests/compose/local-test-client.unit.test.ts`, and `tests/compose/harness.unit.test.ts`: focused tests, fake-service and root typechecks, then `npm run precommit`
 
 **Testing gate**: T088-T090 fail before T091-T093; T094 passes; every fault can
 be scoped to one origin/family and cleared deterministically, and no new harness

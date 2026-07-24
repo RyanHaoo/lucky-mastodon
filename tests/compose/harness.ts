@@ -13,6 +13,14 @@ import {
   redact,
   removeEnvironmentFile,
 } from "./context.ts";
+import { createLocalTestClient } from "./local-test-client.ts";
+
+export function createComposeLocalTestClient(context: ComposeContext) {
+  return createLocalTestClient({
+    externalFakeOrigin: context.mastodonControlOrigin,
+    expectedWebOrigin: context.webOrigin,
+  });
+}
 
 export async function startComposeStack(
   runner: CommandRunner,

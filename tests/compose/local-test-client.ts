@@ -1,7 +1,12 @@
 import {
+  isMastodonFaultConfiguration,
+  isMastodonFaultPhase,
   isMastodonOrganizerOrigin,
   isMastodonScenarioName,
   isModelScenarioName,
+  type MastodonFaultConfiguration,
+  type MastodonFaultPhase,
+  type MastodonFaultSnapshot,
   type MastodonOrganizerOrigin,
   type MastodonScenarioName,
   type MastodonScenarioSnapshot,
@@ -9,7 +14,14 @@ import {
   type ModelScenarioSnapshot,
 } from "@lucky-mastodon/external-fakes/contracts";
 
-export type { MastodonOrganizerOrigin } from "@lucky-mastodon/external-fakes/contracts";
+export type {
+  MastodonFaultConfiguration,
+  MastodonFaultFamily,
+  MastodonFaultKind,
+  MastodonFaultPhase,
+  MastodonFaultSnapshot,
+  MastodonOrganizerOrigin,
+} from "@lucky-mastodon/external-fakes/contracts";
 
 export const creationMastodonScenarioNames = [
   "supported-public",
@@ -100,6 +112,13 @@ export interface SanitizedLocalTestState {
     readonly publicationAttempts: number;
     readonly publicationCount: number;
     readonly publications: readonly SanitizedMastodonPublication[];
+    readonly faults: readonly {
+      readonly origin: MastodonOrganizerOrigin;
+      readonly phase: MastodonFaultPhase;
+      readonly kind: MastodonFaultSnapshot["kind"];
+      readonly family: MastodonFaultSnapshot["family"];
+      readonly hits: number;
+    }[];
   };
   readonly model: ModelScenarioSnapshot;
 }
@@ -114,6 +133,13 @@ export interface LocalTestClient {
     readonly scenario: MastodonScenarioName;
     readonly organizerOrigin: MastodonOrganizerOrigin;
     readonly preserveState?: boolean;
+  }): Promise<MastodonScenarioSnapshot>;
+  configureMastodonFault(
+    input: MastodonFaultConfiguration,
+  ): Promise<MastodonFaultSnapshot>;
+  clearMastodonFault(input?: {
+    readonly origin?: MastodonOrganizerOrigin;
+    readonly phase?: MastodonFaultPhase;
   }): Promise<MastodonScenarioSnapshot>;
   readState(): Promise<SanitizedLocalTestState>;
 }
@@ -297,6 +323,47 @@ export function createLocalTestClient(
     });
   }
 
+  async function configureMastodonFault(
+    input: MastodonFaultConfiguration,
+  ): Promise<MastodonFaultSnapshot> {
+    if (!isMastodonFaultConfiguration(input)) {
+      throw new LocalTestClientError(
+        "INVALID_OPTIONS",
+        "Invalid Mastodon fault configuration.",
+      );
+    }
+    return requestJson<MastodonFaultSnapshot>("/mastodon/__test/fault", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  }
+
+  async function clearMastodonFault(
+    input: {
+      readonly origin?: MastodonOrganizerOrigin;
+      readonly phase?: MastodonFaultPhase;
+    } = {},
+  ): Promise<MastodonScenarioSnapshot> {
+    if (
+      (input.origin !== undefined &&
+        !isMastodonOrganizerOrigin(input.origin)) ||
+      (input.phase !== undefined && !isMastodonFaultPhase(input.phase))
+    ) {
+      throw new LocalTestClientError(
+        "INVALID_OPTIONS",
+        "Invalid Mastodon fault selector.",
+      );
+    }
+    const query = new URLSearchParams();
+    if (input.origin) query.set("origin", input.origin);
+    if (input.phase) query.set("phase", input.phase);
+    return requestJson<MastodonScenarioSnapshot>(
+      `/mastodon/__test/fault${query.size > 0 ? `?${query}` : ""}`,
+      { method: "DELETE" },
+    );
+  }
+
   async function readRawState(): Promise<{
     mastodon: MastodonScenarioSnapshot;
     model: ModelScenarioSnapshot;
@@ -325,6 +392,13 @@ export function createLocalTestClient(
               ? "unsupported_feedback"
               : "other",
           visibility: publication.visibility,
+        })),
+        faults: mastodon.faults.map((fault) => ({
+          origin: fault.origin,
+          phase: fault.phase,
+          kind: fault.kind,
+          family: fault.family,
+          hits: fault.hits,
         })),
       },
       model,
@@ -482,6 +556,8 @@ export function createLocalTestClient(
 
   return {
     configureMastodon,
+    configureMastodonFault,
+    clearMastodonFault,
     configureModel,
     prepareCreationFlow,
     prepareUnsupportedFlow,

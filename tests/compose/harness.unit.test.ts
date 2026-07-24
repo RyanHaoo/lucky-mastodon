@@ -99,6 +99,8 @@ describe("createComposeContext", () => {
       expect(test.projectName).toMatch(/^lucky-mastodon-test-/u);
       expect(dev.projectName).not.toBe(test.projectName);
       expect(dev.databaseUrl).not.toBe(test.databaseUrl);
+      expect(dev.mastodonControlOrigin).toBe(dev.externalFakeOrigin);
+      expect(test.mastodonControlOrigin).toBe(test.externalFakeOrigin);
       expect(dev.commandEnvironment).toMatchObject({
         COMPOSE_ANSI: "never",
         COMPOSE_PROGRESS: "plain",

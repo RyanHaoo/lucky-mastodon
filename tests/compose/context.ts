@@ -20,6 +20,7 @@ export interface ComposeContext {
   externalFakeOrigin: string;
   otherMastodonOrigin: string;
   images: string[];
+  mastodonControlOrigin: string;
   postgresDatabase: string;
   postgresPassword: string;
   postgresPort: number;
@@ -114,6 +115,7 @@ export async function createComposeContext(
       `${projectName}-worker:${applicationVersion}`,
       `${projectName}-external-fakes:${applicationVersion}`,
     ],
+    mastodonControlOrigin: externalFakeOrigin,
     postgresDatabase: values.POSTGRES_DB,
     postgresPassword,
     postgresPort,

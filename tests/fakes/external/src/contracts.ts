@@ -31,6 +31,66 @@ export type MastodonOrganizerOrigin = (typeof mastodonOrganizerOrigins)[number];
 
 export type MastodonVisibility = "public" | "unlisted" | "private" | "direct";
 
+export const mastodonFaultPhases = [
+  "stream_connect",
+  "stream_active",
+  "notification_list",
+  "notification_read",
+  "instance_metadata",
+  "app_registration",
+  "oauth_authorize",
+  "oauth_token",
+  "credential_verify",
+  "target_search",
+  "target_read",
+  "block_page",
+  "favorite_page",
+  "publication",
+  "publication_reconciliation",
+  "token_revoke",
+] as const;
+
+export type MastodonFaultPhase = (typeof mastodonFaultPhases)[number];
+
+export const mastodonFaultKinds = [
+  "timeout",
+  "connection_reset",
+  "disconnect",
+  "maintenance",
+  "rate_limit",
+  "accepted_then_lost",
+  "permanent_rejection",
+  "partial_page",
+  "idempotency_expired",
+] as const;
+
+export type MastodonFaultKind = (typeof mastodonFaultKinds)[number];
+
+export const mastodonFaultFamilies = [
+  "bot_notifications",
+  "bot_publication",
+  "organizer_setup",
+  "organizer_authorization",
+  "organizer_freeze",
+] as const;
+
+export type MastodonFaultFamily = (typeof mastodonFaultFamilies)[number];
+
+export interface MastodonFaultConfiguration {
+  readonly origin: MastodonOrganizerOrigin;
+  readonly phase: MastodonFaultPhase;
+  readonly kind: MastodonFaultKind;
+  readonly remaining?: number;
+  readonly delayMs?: number;
+  readonly retryAfterSeconds?: number;
+  readonly cursor?: string | null;
+}
+
+export interface MastodonFaultSnapshot extends MastodonFaultConfiguration {
+  readonly family: MastodonFaultFamily;
+  readonly hits: number;
+}
+
 export interface CapturedMastodonPublication {
   readonly id: string;
   readonly status: string;
@@ -47,6 +107,7 @@ export interface MastodonScenarioSnapshot {
   readonly publications: readonly CapturedMastodonPublication[];
   readonly registrations: number;
   readonly revocations: number;
+  readonly faults: readonly MastodonFaultSnapshot[];
 }
 
 export function isMastodonOrganizerOrigin(
@@ -65,6 +126,110 @@ export function isMastodonScenarioName(
     typeof value === "string" &&
     mastodonScenarioNames.some((scenario) => scenario === value)
   );
+}
+
+export function isMastodonFaultPhase(
+  value: unknown,
+): value is MastodonFaultPhase {
+  return (
+    typeof value === "string" &&
+    mastodonFaultPhases.some((phase) => phase === value)
+  );
+}
+
+export function isMastodonFaultKind(
+  value: unknown,
+): value is MastodonFaultKind {
+  return (
+    typeof value === "string" &&
+    mastodonFaultKinds.some((kind) => kind === value)
+  );
+}
+
+export function isMastodonFaultConfiguration(
+  value: unknown,
+): value is MastodonFaultConfiguration {
+  if (typeof value !== "object" || value === null) return false;
+  const input = value as Record<string, unknown>;
+  if (
+    !isMastodonOrganizerOrigin(input.origin) ||
+    !isMastodonFaultPhase(input.phase) ||
+    !isMastodonFaultKind(input.kind) ||
+    (input.remaining !== undefined &&
+      (!Number.isSafeInteger(input.remaining) ||
+        (input.remaining as number) <= 0)) ||
+    (input.delayMs !== undefined &&
+      (!Number.isSafeInteger(input.delayMs) ||
+        (input.delayMs as number) < 0 ||
+        (input.delayMs as number) > 60_000)) ||
+    (input.retryAfterSeconds !== undefined &&
+      (!Number.isSafeInteger(input.retryAfterSeconds) ||
+        (input.retryAfterSeconds as number) <= 0)) ||
+    (input.cursor !== undefined &&
+      input.cursor !== null &&
+      typeof input.cursor !== "string")
+  ) {
+    return false;
+  }
+  if (input.delayMs !== undefined && input.kind !== "timeout") return false;
+  if (input.retryAfterSeconds !== undefined && input.kind !== "rate_limit") {
+    return false;
+  }
+  if (
+    (input.kind === "accepted_then_lost" ||
+      input.kind === "idempotency_expired") &&
+    input.phase !== "publication"
+  ) {
+    return false;
+  }
+  if (
+    input.kind === "disconnect" &&
+    input.phase !== "stream_connect" &&
+    input.phase !== "stream_active"
+  ) {
+    return false;
+  }
+  const pagedPhases: readonly MastodonFaultPhase[] = [
+    "notification_list",
+    "block_page",
+    "favorite_page",
+    "publication_reconciliation",
+  ];
+  if (
+    (input.kind === "partial_page" || input.cursor !== undefined) &&
+    !pagedPhases.includes(input.phase)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function mastodonFaultFamilyForPhase(
+  phase: MastodonFaultPhase,
+): MastodonFaultFamily {
+  switch (phase) {
+    case "stream_connect":
+    case "stream_active":
+    case "notification_list":
+    case "notification_read":
+      return "bot_notifications";
+    case "publication":
+    case "publication_reconciliation":
+      return "bot_publication";
+    case "instance_metadata":
+    case "app_registration":
+      return "organizer_setup";
+    case "oauth_authorize":
+    case "oauth_token":
+    case "credential_verify":
+    case "target_search":
+    case "token_revoke":
+      return "organizer_authorization";
+    case "target_read":
+    case "block_page":
+    case "favorite_page":
+      return "organizer_freeze";
+  }
 }
 
 export const modelScenarioNames = [
