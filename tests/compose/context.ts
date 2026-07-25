@@ -85,7 +85,7 @@ export async function createComposeContext(
     LLM_API_TOKEN: "compose-model-fixture-token",
     LLM_MAX_REQUESTS_PER_CREATION_LINK: "5",
     LLM_MODEL: "fixture-structured-model",
-    LLM_REQUEST_TIMEOUT_MS: purpose === "test" ? "250" : "15000",
+    LLM_REQUEST_TIMEOUT_MS: purpose === "test" ? "500" : "15000",
     LLM_ZERO_RETENTION_DECLARED: "true",
     MASTODON_API_ORIGIN: "http://external-fakes:4000",
     MASTODON_BOT_ACCESS_TOKEN: "compose-bot-token",

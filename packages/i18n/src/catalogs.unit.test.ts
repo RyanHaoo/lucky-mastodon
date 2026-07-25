@@ -62,9 +62,10 @@ describe("catalog accessors", () => {
   it("exposes the complete manual and assisted giveaway-creation copy", () => {
     expect(getWebMessages("zh-CN").PublicGiveaway.confirmation).toMatchObject({
       context: {
-        organizer: expect.any(String),
         targetPost: expect.any(String),
-        visibility: expect.any(String),
+        contentWarning: expect.any(String),
+        public: expect.any(String),
+        unlisted: expect.any(String),
       },
       fields: {
         title: expect.any(String),
@@ -78,20 +79,23 @@ describe("catalog accessors", () => {
       },
       timezone: {
         searchPlaceholder: expect.any(String),
-        fallback: expect.any(String),
         results: expect.stringContaining("{count}"),
       },
       ai: {
-        disclosureTitle: expect.any(String),
+        infoLabel: expect.any(String),
+        infoTitle: expect.any(String),
+        usageSummary: expect.any(String),
         hostDeclaration: expect.any(String),
         provenance: expect.any(String),
         limitReached: expect.any(String),
         timeout: expect.any(String),
         providerUnavailable: expect.any(String),
+        request: expect.any(String),
       },
       success: {
         created: expect.any(String),
         alreadyCreated: expect.any(String),
+        redirecting: expect.any(String),
         view: expect.any(String),
       },
       reauthorize: expect.any(String),

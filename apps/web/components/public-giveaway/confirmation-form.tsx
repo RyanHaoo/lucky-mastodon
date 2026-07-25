@@ -10,6 +10,7 @@ import {
   Check,
   Gift,
   Heart,
+  Info,
   LoaderCircle,
   MessageCircle,
   Repeat2,
@@ -68,20 +69,14 @@ interface DraftField {
 type DraftTextField = Exclude<keyof ConfirmationValues, "eligibilityRules">;
 type Draft = Record<DraftTextField, DraftField>;
 
-interface ConfirmationContext {
-  organizerAcct: string;
-  targetPostUrl: string;
-  visibility: "public" | "unlisted";
-}
-
 interface ConfirmationFormProps {
   action: ConfirmationAction;
   assistanceAction: AssistanceAction;
   assistance: AssistanceCapability;
-  context: ConfirmationContext;
   initialValues?: ConfirmationValues | null;
   messages: ConfirmationMessages;
   reauthorizationUrl: string;
+  targetPostPreview: React.ReactNode;
   timezoneChoices: readonly TimezoneChoice[];
 }
 
@@ -127,10 +122,10 @@ export function ConfirmationForm({
   action,
   assistanceAction,
   assistance,
-  context,
   initialValues: restoredValues,
   messages,
   reauthorizationUrl,
+  targetPostPreview,
   timezoneChoices,
 }: ConfirmationFormProps) {
   const [state, formAction] = useActionState(
@@ -145,16 +140,12 @@ export function ConfirmationForm({
   const [eligibilityRules, setEligibilityRules] = useState<EligibilityRule[]>(
     () => [...(restoredValues?.eligibilityRules ?? [])],
   );
-  const [disclosureAccepted, setDisclosureAccepted] = useState(false);
   const [attemptsRemaining, setAttemptsRemaining] = useState(
     assistance.state === "enabled" ? assistance.remainingAttempts : 0,
   );
   const [assistanceStatus, setAssistanceStatus] = useState<AssistanceUiStatus>({
     kind: "idle",
   });
-  const [timezoneOrigin, setTimezoneOrigin] = useState<
-    "detected" | "fallback" | null
-  >(null);
   const detectedTimezone = useRef(false);
   const validationSummary = useRef<HTMLDivElement>(null);
   const nextRequestId = useRef(0);
@@ -186,7 +177,6 @@ export function ConfirmationForm({
         },
       };
     });
-    setTimezoneOrigin(initial.usedFallback ? "fallback" : "detected");
   }, [state.status]);
 
   useEffect(() => {
@@ -200,6 +190,14 @@ export function ConfirmationForm({
       if (activeRequest.current) clearTimeout(activeRequest.current.timer);
       activeRequest.current = null;
     }
+  }, [state]);
+
+  useEffect(() => {
+    if (state.status !== "success") return;
+    const redirectTimer = window.setTimeout(() => {
+      window.location.assign(state.publicUrl);
+    }, 3_000);
+    return () => window.clearTimeout(redirectTimer);
   }, [state]);
 
   useEffect(
@@ -242,7 +240,6 @@ export function ConfirmationForm({
   async function requestAssistance() {
     if (
       assistance.state !== "enabled" ||
-      !disclosureAccepted ||
       attemptsRemaining < 1 ||
       assistanceStatus.kind === "pending" ||
       terminalConfirmation.current
@@ -372,6 +369,9 @@ export function ConfirmationForm({
         </div>
         <div className="space-y-2">
           <p className="text-lg font-semibold">{successMessage}</p>
+          <p className="text-sm text-muted-foreground">
+            {messages.success.redirecting}
+          </p>
           <a
             className="inline-flex items-center gap-1 text-sm font-medium text-sky-700 underline underline-offset-4"
             href={state.publicUrl}
@@ -385,61 +385,31 @@ export function ConfirmationForm({
   }
 
   const fieldErrors = state.status === "error" ? state.fieldErrors : undefined;
-  const preview = createDeadlinePreview(
-    draft.deadline.value,
-    draft.displayTimezone.value,
-    wallTime,
-    displayedTimezoneChoices,
-    messages,
-  );
 
   return (
     <form action={formAction} className="space-y-8" noValidate>
-      <header className="space-y-3">
-        <p className="text-xs font-semibold tracking-[0.16em] text-muted-foreground uppercase">
-          {messages.eyebrow}
-        </p>
+      <header>
         <h1 className="text-3xl font-semibold tracking-tight">
           {messages.title}
         </h1>
-        <p className="max-w-2xl leading-7 text-muted-foreground">
-          {messages.description}
-        </p>
       </header>
 
-      <section className="grid gap-4 rounded-xl border bg-muted/30 p-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="space-y-3">
-          <ContextRow
-            label={messages.context.organizer}
-            value={`@${context.organizerAcct}`}
-          />
-          <ContextRow
-            label={messages.context.visibility}
-            value={
-              context.visibility === "public"
-                ? messages.context.public
-                : messages.context.unlisted
-            }
-          />
+      {assistance.state === "enabled" ? (
+        <div className="[&>article]:rounded-b-none [&>article]:border-b-0 [&>article]:shadow-none">
+          {targetPostPreview}
+          <div className="rounded-b-2xl border border-t-0 bg-card px-5 py-3">
+            <AssistancePanel
+              capability={assistance}
+              messages={messages}
+              onRequest={requestAssistance}
+              remaining={attemptsRemaining}
+              status={assistanceStatus}
+            />
+          </div>
         </div>
-        <a
-          className="inline-flex h-fit items-center gap-1 text-sm font-medium text-sky-700 underline underline-offset-4"
-          href={context.targetPostUrl}
-        >
-          {messages.context.targetPost}
-          <ArrowUpRight aria-hidden="true" className="size-4" />
-        </a>
-      </section>
-
-      <AssistancePanel
-        capability={assistance}
-        consent={disclosureAccepted}
-        messages={messages}
-        onConsentChange={setDisclosureAccepted}
-        onRequest={requestAssistance}
-        remaining={attemptsRemaining}
-        status={assistanceStatus}
-      />
+      ) : (
+        targetPostPreview
+      )}
 
       {state.status === "error" ? (
         <div
@@ -467,7 +437,6 @@ export function ConfirmationForm({
       <div className="grid gap-6 sm:grid-cols-2">
         <Field
           className="sm:col-span-2"
-          description={messages.fields.titleDescription}
           error={
             fieldErrors?.title &&
             messages.errors[errorMessageKeys[fieldErrors.title]]
@@ -482,6 +451,7 @@ export function ConfirmationForm({
             maxLength={200}
             name="title"
             onChange={(event) => updateField("title", event.target.value)}
+            placeholder={messages.fields.titlePlaceholder}
             type="text"
             value={draft.title.value}
           />
@@ -489,7 +459,6 @@ export function ConfirmationForm({
         </Field>
 
         <Field
-          description={messages.fields.deadlineDescription}
           error={
             fieldErrors?.deadline &&
             messages.errors[errorMessageKeys[fieldErrors.deadline]]
@@ -511,7 +480,6 @@ export function ConfirmationForm({
         </Field>
 
         <Field
-          description={messages.timezone.help}
           error={
             fieldErrors?.displayTimezone &&
             messages.errors[errorMessageKeys[fieldErrors.displayTimezone]]
@@ -534,17 +502,10 @@ export function ConfirmationForm({
             onValueChange={(value) => updateField("displayTimezone", value)}
             value={draft.displayTimezone.value}
           />
-          {timezoneOrigin &&
-          draft.displayTimezone.provenance === "automatic" ? (
-            <p className="text-xs text-muted-foreground">
-              {messages.timezone[timezoneOrigin]}
-            </p>
-          ) : null}
           <ProvenanceMarker field={draft.displayTimezone} messages={messages} />
         </Field>
 
         <Field
-          description={messages.fields.winnerCountDescription}
           error={
             fieldErrors?.winnerCount &&
             messages.errors[errorMessageKeys[fieldErrors.winnerCount]]
@@ -561,6 +522,7 @@ export function ConfirmationForm({
             min={1}
             name="winnerCount"
             onChange={(event) => updateField("winnerCount", event.target.value)}
+            placeholder={messages.fields.winnerCountPlaceholder}
             required
             step={1}
             type="number"
@@ -621,9 +583,11 @@ export function ConfirmationForm({
                     <Icon aria-hidden="true" className="size-4" />
                     {messages.fields[rule]}
                   </span>
-                  <span className="block text-xs leading-5 text-muted-foreground">
-                    {messages.fields[`${rule}Description`]}
-                  </span>
+                  {rule === "reply" ? (
+                    <span className="block text-xs leading-5 text-muted-foreground">
+                      {messages.fields.replyDescription}
+                    </span>
+                  ) : null}
                 </span>
               </label>
             );
@@ -635,16 +599,6 @@ export function ConfirmationForm({
           ) : null}
         </fieldset>
       </div>
-
-      <section className="rounded-lg border-l-4 border-l-sky-600 bg-sky-50/60 p-4 dark:bg-sky-950/20">
-        <p className="text-sm font-semibold">{messages.preview.title}</p>
-        <p
-          className="mt-1 text-sm leading-6 text-muted-foreground"
-          aria-live="polite"
-        >
-          {preview}
-        </p>
-      </section>
 
       <SubmitButton messages={messages} />
     </form>
@@ -666,120 +620,31 @@ function createInitialDraft(values: ConfirmationValues | null = null): Draft {
   };
 }
 
-function createDeadlinePreview(
-  deadline: string,
-  timezone: string,
-  wallTime: ReturnType<typeof resolveWallTime> | null,
-  choices: readonly TimezoneChoice[],
-  messages: ConfirmationMessages,
-): string {
-  if (!deadline || !timezone) return messages.preview.empty;
-  if (!wallTime?.ok) return messages.preview.invalid;
-  const zone = choices.find((choice) => choice.id === timezone);
-  const local = new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: timezone,
-  }).format(wallTime.instant);
-  return `${local} · ${zone?.displayLabel ?? timezone}`;
-}
-
-function ContextRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid grid-cols-[7rem_1fr] gap-3 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
-    </div>
-  );
-}
-
 function AssistancePanel({
   capability,
-  consent,
   messages,
-  onConsentChange,
   onRequest,
   remaining,
   status,
 }: {
   capability: AssistanceCapability;
-  consent: boolean;
   messages: ConfirmationMessages;
-  onConsentChange: (accepted: boolean) => void;
   onRequest: () => void;
   remaining: number;
   status: AssistanceUiStatus;
 }) {
   const ai = messages.ai;
+  const [showInfo, setShowInfo] = useState(false);
   if (capability.state === "unavailable") return null;
-  if (capability.state !== "enabled") {
-    return (
-      <section className="space-y-2 rounded-xl border bg-muted/20 p-5">
-        <div className="flex items-center gap-2">
-          <Sparkles aria-hidden="true" className="size-4" />
-          <h2 className="font-semibold">{ai.title}</h2>
-        </div>
-        <p className="text-sm leading-6 text-muted-foreground">
-          {capability.state === "not_configured"
-            ? ai.notConfigured
-            : ai.invalidConfiguration}
-        </p>
-      </section>
-    );
-  }
+  if (capability.state !== "enabled") return null;
 
   const feedback = assistanceFeedback(status, messages);
   const exhausted = remaining < 1;
   return (
-    <section className="space-y-5 rounded-xl border bg-card p-5 shadow-sm">
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
-          <Sparkles aria-hidden="true" className="size-4" />
-        </span>
-        <div className="space-y-1">
-          <h2 className="font-semibold">{ai.title}</h2>
-          <p className="text-sm leading-6 text-muted-foreground">
-            {ai.description}
-          </p>
-        </div>
-      </div>
-
-      <div className="space-y-3 rounded-lg border bg-muted/25 p-4 text-sm">
-        <p className="font-medium">{ai.disclosureTitle}</p>
-        <p className="leading-6 text-muted-foreground">
-          {ai.disclosureDescription}
-        </p>
-        <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-          <li>{ai.sentContentWarning}</li>
-          <li>{ai.sentVisibleBody}</li>
-          <li>{ai.excluded}</li>
-          <li>{ai.purpose}</li>
-        </ul>
-        <p className="rounded-md border-l-2 border-l-sky-600 pl-3 leading-6">
-          {ai.hostDeclaration}
-        </p>
-        <label className="flex cursor-pointer items-start gap-3 pt-1">
-          <input
-            checked={consent}
-            className="mt-1 size-4 accent-current"
-            onChange={(event) => onConsentChange(event.target.checked)}
-            type="checkbox"
-          />
-          <span className="leading-6">{ai.consent}</span>
-        </label>
-      </div>
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-muted-foreground">
-          {ai.attemptsRemaining.replace("{count}", String(remaining))}
-        </p>
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button
-          disabled={!consent || exhausted || status.kind === "pending"}
+          disabled={exhausted || status.kind === "pending"}
           onClick={onRequest}
           type="button"
           variant="outline"
@@ -795,7 +660,32 @@ function AssistancePanel({
               ? ai.request
               : ai.retry}
         </Button>
+        <button
+          aria-expanded={showInfo}
+          aria-label={ai.infoLabel}
+          className="inline-flex max-w-full items-center gap-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
+          onClick={() => setShowInfo((current) => !current)}
+          type="button"
+        >
+          {ai.usageSummary}
+          <Info aria-hidden="true" className="size-4 shrink-0" />
+        </button>
       </div>
+      {showInfo ? (
+        <div className="space-y-3 rounded-lg border bg-muted/25 p-4 text-sm leading-6">
+          <p className="font-medium">{ai.infoTitle}</p>
+          <p className="text-muted-foreground">{ai.disclosureDescription}</p>
+          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+            <li>{ai.sentContentWarning}</li>
+            <li>{ai.sentVisibleBody}</li>
+            <li>{ai.excluded}</li>
+            <li>{ai.purpose}</li>
+          </ul>
+          <p className="border-l-2 border-l-sky-600 pl-3">
+            {ai.hostDeclaration}
+          </p>
+        </div>
+      ) : null}
       {exhausted || feedback ? (
         <output className="block text-sm leading-6" aria-live="polite">
           {exhausted ? ai.limitReached : feedback}
@@ -892,7 +782,7 @@ function Field({
 }: {
   children: React.ReactNode;
   className?: string;
-  description: string;
+  description?: string;
   error?: string | false;
   label: string;
   name: string;
@@ -902,12 +792,14 @@ function Field({
       <label className="block text-sm font-medium" htmlFor={name}>
         {label}
       </label>
-      <p
-        className="text-xs leading-5 text-muted-foreground"
-        id={`${name}-help`}
-      >
-        {description}
-      </p>
+      {description ? (
+        <p
+          className="text-xs leading-5 text-muted-foreground"
+          id={`${name}-help`}
+        >
+          {description}
+        </p>
+      ) : null}
       {children}
       {error ? (
         <p className="text-xs text-destructive" id={`${name}-error`}>

@@ -2,8 +2,6 @@ import type {
   PublicGiveawayTimeline,
   PublicGiveawayTimelineEntry,
 } from "@lucky-mastodon/db";
-import { formatEligibilityRuleSummary } from "@lucky-mastodon/i18n";
-import parse from "html-react-parser";
 import {
   Ban,
   Check,
@@ -12,7 +10,7 @@ import {
   Clock3,
   ExternalLink,
 } from "lucide-react";
-import sanitizeHtml from "sanitize-html";
+import { TargetPostPreview } from "./target-post-preview";
 
 export interface PublicDetailsMessages {
   defaultTitle: string;
@@ -55,6 +53,7 @@ export interface PublicDetailsMessages {
   values: {
     public: string;
     unlisted: string;
+    publicGiveaway: string;
     noWinner: string;
     everyoneWins: string;
     selectedWinners: string;
@@ -116,24 +115,11 @@ export function PublicGiveawayDetails({
     eventStart?.kind === "event-start" ? eventStart.displayTimezone : undefined;
   const formatDate = createDateFormatter(locale, displayTimezone);
   const pageTitle = timeline.title ?? messages.defaultTitle;
-  const eligibilitySummary = formatEligibilityRuleSummary(
-    timeline.eligibilityRules,
-    messages.eligibility,
-  );
-
   return (
     <main className="min-h-full bg-background text-foreground">
       <header className="border-b bg-background">
         <div className="mx-auto flex min-h-16 w-full max-w-5xl items-center justify-between gap-4 px-5 sm:px-8">
           <p className="text-lg font-semibold">Lucky Mastodon</p>
-          <a
-            className="inline-flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:rounded-sm focus-visible:outline-2"
-            href={timeline.targetPostUrl}
-            rel="noreferrer"
-          >
-            <span>{messages.targetPost}</span>
-            <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
-          </a>
         </div>
       </header>
 
@@ -143,19 +129,6 @@ export function PublicGiveawayDetails({
             {pageTitle}
           </h1>
         </div>
-
-        <section
-          aria-labelledby="eligibility-summary"
-          className="mb-5 border-y border-border py-4"
-        >
-          <h2
-            className="text-sm font-medium text-muted-foreground"
-            id="eligibility-summary"
-          >
-            {messages.fields.eligibility}
-          </h2>
-          <p className="mt-1 text-base font-medium">{eligibilitySummary}</p>
-        </section>
 
         <ol className="relative ml-4 border-l border-emerald-600/50 sm:ml-5">
           {timeline.entries.map((entry, index) => (
@@ -262,32 +235,15 @@ function StageContent({
     case "event-start":
       return (
         <div className="space-y-4">
-          <section className="border-b pb-4">
-            <h3 className="font-medium text-muted-foreground">
-              {messages.fields.targetSnapshot}
-            </h3>
-            <div className="mt-2 space-y-2 break-words [&_a]:text-sky-700 [&_a]:underline [&_a]:underline-offset-4 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
-              {parse(sanitizeTargetSnapshot(entry.targetPostContentHtml))}
-            </div>
-          </section>
+          <TargetPostPreview
+            authorAcct={entry.targetAuthorAcct}
+            content={entry.targetPostContentHtml}
+            openLabel={messages.targetPost}
+            targetPostUrl={entry.targetPostUrl}
+            visibilityLabel={messages.values[entry.visibility]}
+          />
           <DetailsGrid>
             <DataRow label={messages.fields.title} value={entry.title} />
-            <DataRow
-              label={messages.fields.targetAuthor}
-              value={`@${entry.targetAuthorAcct}`}
-            />
-            <DataRow
-              label={messages.fields.targetPost}
-              value={
-                <ExternalTextLink href={entry.targetPostUrl}>
-                  {entry.targetPostUrl}
-                </ExternalTextLink>
-              }
-            />
-            <DataRow
-              label={messages.fields.startedAt}
-              value={formatDate(entry.occurredAt)}
-            />
             <DataRow
               label={messages.fields.deadline}
               value={formatDate(entry.deadlineAt)}
@@ -302,7 +258,7 @@ function StageContent({
             />
             <DataRow
               label={messages.fields.visibility}
-              value={messages.values[entry.visibility]}
+              value={messages.values.publicGiveaway}
             />
           </DetailsGrid>
         </div>
@@ -396,16 +352,6 @@ function StageContent({
               ))}
             </ol>
           </section>
-          <DetailsGrid>
-            <DataRow
-              label={messages.fields.snapshotDigest}
-              value={
-                <code className="break-all font-mono text-xs">
-                  {entry.snapshotDigest}
-                </code>
-              }
-            />
-          </DetailsGrid>
         </div>
       );
     case "result":
@@ -528,31 +474,6 @@ function createDateFormatter(locale: string, timeZone?: string) {
     timeZone,
   });
   return (value: Date) => formatter.format(value);
-}
-
-function sanitizeTargetSnapshot(value: string): string {
-  return sanitizeHtml(value, {
-    allowedTags: [
-      "p",
-      "br",
-      "a",
-      "strong",
-      "em",
-      "ul",
-      "ol",
-      "li",
-      "blockquote",
-      "code",
-    ],
-    allowedAttributes: { a: ["href", "rel"] },
-    allowedSchemes: ["http", "https"],
-    transformTags: {
-      a: (_tagName, attributes) => ({
-        tagName: "a",
-        attribs: { href: attributes.href ?? "", rel: "noreferrer" },
-      }),
-    },
-  });
 }
 
 function outcomeMessage(

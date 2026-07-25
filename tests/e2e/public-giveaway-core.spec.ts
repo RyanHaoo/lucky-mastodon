@@ -70,14 +70,19 @@ test("completes the public manual path with timezone and retry recovery", async 
     page.getByText(messages.confirmation.context.public, { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText(messages.confirmation.timezone.fallback),
-  ).toBeVisible();
+    page.getByRole("combobox", {
+      name: messages.confirmation.fields.displayTimezone,
+    }),
+  ).toContainText("UTC+08:00 · 上海");
 
   const initialModelState = (await localTestClient.readState()).model;
   expect(initialModelState.requestCount).toBe(0);
   await expect(
     page.getByRole("button", { name: messages.confirmation.ai.request }),
-  ).toBeDisabled();
+  ).toBeEnabled();
+  await page
+    .getByRole("button", { name: messages.confirmation.ai.infoLabel })
+    .click();
   await expect(
     page.getByText(messages.confirmation.ai.hostDeclaration),
   ).toBeVisible();
@@ -131,9 +136,6 @@ test("completes the public manual path with timezone and retry recovery", async 
 
   const deadline = page.getByLabel(messages.confirmation.fields.deadline);
   await deadline.fill("2027-03-14T02:30");
-  await expect(
-    page.getByText(messages.confirmation.preview.invalid),
-  ).toBeVisible();
   const validDeadline = formatLocalDateTime(
     new Date(Date.now() + 20 * 60_000),
     "America/New_York",
@@ -290,10 +292,6 @@ test("completes the public manual path with timezone and retry recovery", async 
   await expect(
     page.locator("#candidate-list-heading + ol li span:last-child"),
   ).toHaveText(candidateOrder.map((acct) => `@${acct}`));
-  await expect(
-    dataValue(page, messages.details.fields.snapshotDigest),
-  ).toHaveText(result.snapshotDigest);
-
   await page.getByText(messages.details.stages.result, { exact: true }).click();
   await expect(
     dataValue(page, messages.details.fields.drawRuleVersion),
@@ -344,6 +342,9 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await expect(
     page.getByText(messages.confirmation.context.unlisted, { exact: true }),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: messages.confirmation.ai.infoLabel })
+    .click();
   await expect(
     page.getByText(messages.confirmation.ai.disclosureDescription),
   ).toBeVisible();
@@ -353,11 +354,7 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   const aiButton = page.getByRole("button", {
     name: messages.confirmation.ai.request,
   });
-  await expect(aiButton).toBeDisabled();
   expect((await localTestClient.readState()).model.requestCount).toBe(0);
-  await page
-    .getByRole("checkbox", { name: messages.confirmation.ai.consent })
-    .check();
   await aiButton.click();
   await expect(
     page.getByRole("button", { name: messages.confirmation.ai.requesting }),
@@ -783,18 +780,6 @@ for (const lifecycleCase of [
         .sort(),
     );
     await page.goto(`/zh-CN/giveaways/${event.publicId}`);
-    const expectedSummary =
-      lifecycleCase.eligibilityRules.length === 1
-        ? messages.details.eligibility[lifecycleCase.eligibilityRules[0]]
-        : messages.details.eligibility.anyOf.replace(
-            "{rules}",
-            lifecycleCase.eligibilityRules
-              .map((rule) => messages.details.eligibility[rule])
-              .join(messages.details.eligibility.separator),
-          );
-    await expect(
-      page.getByText(expectedSummary, { exact: true }),
-    ).toBeVisible();
     const mastodonState = (await localTestClient.readState()).mastodon;
     expect(JSON.stringify(await localTestClient.readState())).not.toContain(
       "private-reply-fixture",

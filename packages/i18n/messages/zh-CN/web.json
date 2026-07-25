@@ -35,13 +35,10 @@
       "targetMismatch": "目标嘟文无法在发布者实例上完成权威校验。请重新发布受支持的创建请求。"
     },
     "confirmation": {
-      "eyebrow": "创建抽奖",
-      "title": "确认抽奖设置",
-      "description": "先检查从嘟文继承的信息，再补全抽奖设置。只有点击创建后，抽奖才会正式发布。",
+      "title": "创建抽奖",
       "context": {
-        "organizer": "组织者",
         "targetPost": "目标嘟文",
-        "visibility": "继承的可见性",
+        "contentWarning": "内容警告",
         "public": "公开",
         "unlisted": "不公开列出"
       },
@@ -55,44 +52,30 @@
         "favoriteOnly": "收藏目标嘟文",
         "boost": "转发目标嘟文",
         "reply": "直接回复目标嘟文",
-        "titleDescription": "留空时使用默认标题，最多 200 个字符。",
-        "deadlineDescription": "按所选时区填写，且必须比当前时间至少晚 5 分钟。",
-        "winnerCountDescription": "请输入 1 到 20 之间的整数。",
+        "titlePlaceholder": "留空时使用默认标题，最多 200 个字符",
+        "winnerCountPlaceholder": "1 到 20 之间的整数",
         "eligibilityAny": "可选择一项或多项；完成任意一项即可参与。",
-        "favoriteDescription": "截止前收藏目标嘟文的账号可参与抽奖。",
-        "boostDescription": "截止前转发目标嘟文的账号可参与抽奖。",
         "replyDescription": "截止前以公开或不公开列出的可见性直接回复目标嘟文的账号可参与抽奖。"
       },
       "timezone": {
         "placeholder": "选择时区",
         "searchPlaceholder": "搜索 UTC 偏移、城市或 IANA 时区",
-        "help": "列表使用截止时刻对应的 UTC 偏移；搜索文字不会作为时区提交。",
-        "detected": "已按浏览器时区自动选择。",
-        "fallback": "未识别浏览器时区，已使用 UTC+08:00 · 上海。",
         "results": "找到 {count} 个时区",
         "noResults": "没有匹配的时区"
       },
-      "preview": {
-        "title": "截止时间预览",
-        "empty": "选择时区并填写截止时间后，将在这里显示准确时刻。",
-        "invalid": "这个本地时间在所选时区中无效或不唯一，请调整后重试。"
-      },
       "validationSummary": "请检查以下设置",
       "ai": {
-        "title": "用 AI 填写建议",
-        "description": "AI 只提出可编辑建议，不会选择参与规则，也不会创建抽奖。",
-        "notConfigured": "此站点未启用 AI 填写，仍可手动完成全部设置。",
-        "invalidConfiguration": "AI 填写暂不可用，仍可手动完成全部设置。",
-        "disclosureTitle": "发送前确认",
+        "infoLabel": "查看大模型数据说明",
+        "infoTitle": "大模型数据说明",
         "disclosureDescription": "点击填写建议后，目标嘟文的内容警告和正文会以纯文本发送给站点配置的模型服务。",
         "sentContentWarning": "发送：内容警告",
         "sentVisibleBody": "发送：可见正文",
         "excluded": "不会发送：图片、其他媒体、媒体描述、账号资料、授权信息或当前表单内容",
         "purpose": "用途：从嘟文中提取标题、截止时间、获奖人数和时区建议",
         "hostDeclaration": "站点托管者声明：配置的服务不会保留提交内容，也不会将其用于训练。",
-        "consent": "我已了解以上内容，并同意本次发送",
-        "request": "填写建议",
-        "requesting": "正在生成建议…",
+        "request": "自动识别抽奖设置",
+        "usageSummary": "使用该功能时您的嘟文会被发送至第三方大模型",
+        "requesting": "正在识别…",
         "attemptsRemaining": "剩余 {count} 次",
         "full": "已填写全部可用建议，请逐项检查。",
         "partial": "已填写部分建议，其余设置请手动完成。",
@@ -107,7 +90,7 @@
         "failed": "暂时无法生成建议，请重试或手动完成。",
         "noSourceContent": "目标嘟文没有可发送的文本，请手动完成。",
         "provenance": "AI 建议",
-        "retry": "重新填写建议"
+        "retry": "再次识别"
       },
       "submit": "创建抽奖",
       "submitting": "正在创建…",
@@ -115,6 +98,7 @@
       "success": {
         "created": "抽奖已创建。",
         "alreadyCreated": "这个抽奖已经创建，已为你恢复原结果。",
+        "redirecting": "3 秒后自动跳转到抽奖详情页。",
         "view": "查看公开抽奖"
       },
       "errors": {
@@ -177,17 +161,17 @@
         "startedAt": "开始时间",
         "deadline": "截止时间",
         "timezone": "显示时区",
-        "winnerCount": "请求获奖者数量",
+        "winnerCount": "中奖名额",
         "eligibility": "参与资格规则",
-        "visibility": "目标嘟文可见性",
+        "visibility": "抽奖类型",
         "targetSnapshot": "目标嘟文摘要",
         "freezeStartedAt": "冻结开始时间",
         "freezeBlockedAt": "首次受阻时间",
         "freezeRecoveryExpiresAt": "恢复期限",
         "freezeCompletedAt": "冻结完成时间",
-        "candidateCount": "候选者数量",
-        "candidates": "候选者名单（按抽签顺序）",
-        "snapshotDigest": "候选者快照摘要",
+        "candidateCount": "参与者数量",
+        "candidates": "参与者名单（按抽签顺序）",
+        "snapshotDigest": "参与者快照摘要",
         "outcome": "抽奖结果",
         "winners": "获奖者",
         "drawRuleVersion": "抽奖规则版本",
@@ -206,8 +190,9 @@
       "values": {
         "public": "公开",
         "unlisted": "不公开列出",
-        "noWinner": "没有符合条件的候选者",
-        "everyoneWins": "所有候选者均获奖",
+        "noWinner": "没有符合条件的参与者",
+        "everyoneWins": "所有参与者均获奖",
+        "publicGiveaway": "公开抽奖",
         "selectedWinners": "已使用公开随机数选出获奖者",
         "randomnessNotRequired": "本次抽奖不需要公开随机数",
         "failure": "活动未能完成。内部错误信息和私密数据不会公开。",
@@ -216,21 +201,21 @@
         "canceled": "活动已取消。"
       },
       "stages": {
-        "eventStart": "活动已开始",
+        "eventStart": "抽奖已创建",
         "eventUpdate": "活动设置已更新",
         "ongoing": "活动进行中",
         "drawing": "正在冻结名单并生成结果",
         "drawingDelayed": "抽奖延迟",
-        "frozen": "候选者名单已冻结",
+        "frozen": "参与者名单已冻结",
         "result": "结果已生成",
         "published": "结果已发布",
         "publicationFailed": "机器人嘟文发布失败",
         "failed": "活动失败",
         "canceled": "活动已取消"
       },
-      "ongoingDescription": "活动尚未到达冻结时间。为避免影响参与行为，候选者身份和数量暂不公开。",
-      "drawingDescription": "系统正在冻结候选者名单并生成结果。未完成的名单和数量不会提前公开。",
-      "drawingDelayedDescription": "发布者实例暂时不可用，系统将在恢复期限前自动继续。未完成的候选名单、人数和实例信息不会公开。",
+      "ongoingDescription": "活动尚未到达冻结时间。为避免影响参与行为，参与者身份和数量暂不公开。",
+      "drawingDescription": "系统正在冻结参与者名单并生成结果。未完成的名单和数量不会提前公开。",
+      "drawingDelayedDescription": "发布者实例暂时不可用，系统将在恢复期限前自动继续。未完成的参与者名单、人数和实例信息不会公开。",
       "publishedDescription": "活动生命周期已结束，不会再发生后续变更。"
     }
   }

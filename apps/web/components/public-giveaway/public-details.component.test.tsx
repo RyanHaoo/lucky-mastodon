@@ -19,17 +19,17 @@ const messages: PublicDetailsMessages = {
     startedAt: "开始时间",
     deadline: "截止时间",
     timezone: "显示时区",
-    winnerCount: "请求获奖者数量",
+    winnerCount: "中奖名额",
     eligibility: "参与资格规则",
-    visibility: "目标嘟文可见性",
+    visibility: "抽奖类型",
     targetSnapshot: "目标嘟文摘要",
     freezeStartedAt: "冻结开始时间",
     freezeBlockedAt: "首次受阻时间",
     freezeRecoveryExpiresAt: "恢复期限",
     freezeCompletedAt: "冻结完成时间",
-    candidateCount: "候选者数量",
-    candidates: "候选者名单",
-    snapshotDigest: "候选者快照摘要",
+    candidateCount: "参与者数量",
+    candidates: "参与者名单",
+    snapshotDigest: "参与者快照摘要",
     outcome: "抽奖结果",
     winners: "获奖者",
     drawRuleVersion: "抽奖规则版本",
@@ -48,8 +48,9 @@ const messages: PublicDetailsMessages = {
   values: {
     public: "公开",
     unlisted: "不公开列出",
+    publicGiveaway: "公开抽奖",
     noWinner: "没有获奖者",
-    everyoneWins: "所有候选者均获奖",
+    everyoneWins: "所有参与者均获奖",
     selectedWinners: "已选出获奖者",
     randomnessNotRequired: "本次抽奖不需要公开随机数",
     failure: "活动未能完成。公开信息已隐藏。",
@@ -58,12 +59,12 @@ const messages: PublicDetailsMessages = {
     canceled: "活动已取消。",
   },
   stages: {
-    eventStart: "活动已开始",
+    eventStart: "抽奖已创建",
     eventUpdate: "活动设置已更新",
     ongoing: "活动进行中",
     drawing: "正在冻结名单并生成结果",
     drawingDelayed: "抽奖延迟",
-    frozen: "候选者名单已冻结",
+    frozen: "参与者名单已冻结",
     result: "结果已生成",
     published: "结果已发布",
     publicationFailed: "机器人嘟文发布失败",
@@ -71,7 +72,7 @@ const messages: PublicDetailsMessages = {
     canceled: "活动已取消",
   },
   ongoingDescription: "活动尚未到达冻结时间。",
-  drawingDescription: "候选者名单尚未完成，不会提前公开。",
+  drawingDescription: "参与者名单尚未完成，不会提前公开。",
   drawingDelayedDescription: "系统将在恢复期限前自动继续。",
   publishedDescription: "活动生命周期已结束，不会再发生后续变更。",
 };
@@ -125,7 +126,7 @@ const completedTimeline = {
 } satisfies PublicGiveawayTimeline;
 
 describe("PublicGiveawayDetails", () => {
-  it("keeps the inclusive-OR rule summary visible outside collapsed timeline stages", () => {
+  it("does not render a standalone eligibility summary", () => {
     const { container } = render(
       <PublicGiveawayDetails
         locale="zh-CN"
@@ -146,13 +147,13 @@ describe("PublicGiveawayDetails", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: messages.fields.eligibility }),
-    ).toBeVisible();
+      screen.queryByRole("heading", { name: messages.fields.eligibility }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByText(
+      screen.queryByText(
         "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文、直接回复目标嘟文",
       ),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
     expect(container.querySelector("details[open]")).toBeNull();
     expect(container).not.toHaveTextContent("reply body");
     expect(container).not.toHaveTextContent("source evidence");
@@ -233,16 +234,22 @@ describe("PublicGiveawayDetails", () => {
     expect(published).not.toBeNull();
 
     await user.click(screen.getByText(messages.stages.eventStart));
-    const snapshotHeading = within(eventStart as HTMLElement).getByText(
-      messages.fields.targetSnapshot,
-    );
-    const titleLabel = within(eventStart as HTMLElement).getByText(
-      messages.fields.title,
-    );
     expect(
-      snapshotHeading.compareDocumentPosition(titleLabel) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
+      within(eventStart as HTMLElement).getByRole("article"),
+    ).toBeVisible();
+    expect(
+      within(eventStart as HTMLElement).getByRole("link", {
+        name: messages.targetPost,
+      }),
+    ).toHaveAttribute("href", completedTimeline.targetPostUrl);
+    expect(
+      within(eventStart as HTMLElement).getByText(messages.fields.title),
+    ).toBeVisible();
+    expect(
+      within(eventStart as HTMLElement).queryByText(
+        messages.fields.targetSnapshot,
+      ),
+    ).not.toBeInTheDocument();
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("[onclick]")).toBeNull();
     expect(screen.getByText("抽奖正文")).toBeVisible();
@@ -250,7 +257,7 @@ describe("PublicGiveawayDetails", () => {
     await user.click(screen.getByText(messages.stages.frozen));
     expect(within(frozen as HTMLElement).getByText("@alice")).toBeVisible();
     expect(within(frozen as HTMLElement).getByText("@bob")).toBeVisible();
-    expect(within(frozen as HTMLElement).getByText("digest-123")).toBeVisible();
+    expect(within(frozen as HTMLElement).queryByText("digest-123")).toBeNull();
 
     await user.click(screen.getByText(messages.stages.result));
     expect(within(result as HTMLElement).queryByText("@bob")).toBeNull();

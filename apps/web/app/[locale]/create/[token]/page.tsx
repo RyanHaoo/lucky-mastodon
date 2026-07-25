@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { hasLocale } from "next-intl";
 import { setRequestLocale } from "next-intl/server";
 import { ConfirmationForm } from "@/components/public-giveaway/confirmation-form";
+import { TargetPostPreview } from "@/components/public-giveaway/target-post-preview";
 import { Button } from "@/components/ui/button";
 import { routing } from "@/i18n/routing";
 import { getPublicGiveawayWebRuntime } from "@/lib/public-giveaway-runtime";
@@ -156,15 +157,24 @@ export default async function CreatePage({
         action={action}
         assistance={assistance}
         assistanceAction={assistanceAction}
-        context={{
-          organizerAcct: flow.organizer.acct,
-          targetPostUrl: flow.targetPost.url,
-          visibility:
-            flow.targetPost.visibility === "unlisted" ? "unlisted" : "public",
-        }}
         initialValues={flow.initialValues}
         messages={messages.confirmation}
         reauthorizationUrl={reauthorizationUrl}
+        targetPostPreview={
+          <TargetPostPreview
+            authorAcct={flow.organizer.acct}
+            content={flow.targetPost.contentSnapshot}
+            contentWarning={flow.targetPost.contentWarningSnapshot}
+            contentWarningLabel={messages.confirmation.context.contentWarning}
+            openLabel={messages.confirmation.context.targetPost}
+            targetPostUrl={flow.targetPost.url}
+            visibilityLabel={
+              flow.targetPost.visibility === "unlisted"
+                ? messages.confirmation.context.unlisted
+                : messages.confirmation.context.public
+            }
+          />
+        }
         timezoneChoices={buildTimezoneChoices()}
       />
     </CreateShell>

@@ -42,10 +42,36 @@ describe("ConfirmationForm", () => {
   it("does not expose assistance controls for an already-used recovery link", () => {
     renderForm(undefined, { assistance: { state: "unavailable" } });
 
-    expect(screen.queryByText(messages.ai.title)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: messages.ai.request }),
     ).not.toBeInTheDocument();
+  });
+
+  it("places the automatic setup action and disclosure in the post preview footer", async () => {
+    const user = userEvent.setup();
+    renderForm(undefined, { assistance: enabledAssistance() });
+
+    const preview = screen.getByTestId("target-post-preview");
+    const requestButton = screen.getByRole("button", {
+      name: messages.ai.request,
+    });
+    const disclosureButton = screen.getByRole("button", {
+      name: messages.ai.infoLabel,
+    });
+
+    expect(preview.parentElement).toContainElement(requestButton);
+    expect(preview.parentElement).toContainElement(disclosureButton);
+    expect(screen.getByText(messages.ai.usageSummary)).toBeVisible();
+    expect(
+      screen.queryByText(messages.ai.attemptsRemaining.replace("{count}", "5")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(messages.ai.hostDeclaration),
+    ).not.toBeInTheDocument();
+
+    await user.click(disclosureButton);
+
+    expect(screen.getByText(messages.ai.hostDeclaration)).toBeVisible();
   });
 
   it("starts with three unchecked accessible OR-rule checkboxes", async () => {
@@ -119,7 +145,7 @@ describe("ConfirmationForm", () => {
     ).toHaveTextContent("UTC+08:00 · 上海");
   });
 
-  it("uses and discloses the Shanghai fallback for an unsupported browser zone", async () => {
+  it("uses the Shanghai fallback for an unsupported browser zone", async () => {
     vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({
       locale: "zh-CN",
       calendar: "gregory",
@@ -128,27 +154,15 @@ describe("ConfirmationForm", () => {
     });
     renderForm();
 
-    expect(await screen.findByText(messages.timezone.fallback)).toBeVisible();
     expect(
       screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
     ).toHaveTextContent("UTC+08:00 · 上海");
   });
 
-  it("renders an exact deadline preview in the selected timezone", async () => {
-    const user = userEvent.setup();
+  it("does not render a separate deadline preview", async () => {
     renderForm();
 
-    await user.type(
-      screen.getByLabelText(messages.fields.deadline),
-      "2026-07-20T12:30",
-    );
-
-    expect(screen.getByText(messages.preview.title)).toBeVisible();
-    expect(
-      screen.getByText(
-        (content) => content.includes("2026") && content.includes("UTC+08:00"),
-      ),
-    ).toBeVisible();
+    expect(screen.queryByText("截止时间预览")).not.toBeInTheDocument();
   });
 
   it("announces validation summary, focuses it, and preserves all input", async () => {
@@ -314,6 +328,7 @@ describe("ConfirmationForm", () => {
       expect(
         screen.getByRole("link", { name: messages.success.view }),
       ).toHaveAttribute("href", "/zh-CN/giveaways/public-1");
+      expect(screen.getByText(messages.success.redirecting)).toBeVisible();
     },
   );
 
@@ -340,7 +355,13 @@ describe("ConfirmationForm", () => {
       assistance: enabledAssistance(),
       assistanceAction,
     });
-    await screen.findByText(messages.timezone.detected);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: messages.fields.displayTimezone,
+        }),
+      ).toHaveTextContent("UTC+08:00 · 上海"),
+    );
     await user.type(screen.getByLabelText(messages.fields.title), "我的标题");
     const boostRule = screen.getByRole("checkbox", {
       name: new RegExp(messages.fields.boost),
@@ -350,11 +371,8 @@ describe("ConfirmationForm", () => {
     const requestButton = screen.getByRole("button", {
       name: messages.ai.request,
     });
-    expect(requestButton).toBeDisabled();
+    expect(requestButton).toBeEnabled();
     expect(assistanceAction).not.toHaveBeenCalled();
-    await user.click(
-      screen.getByRole("checkbox", { name: messages.ai.consent }),
-    );
     await user.click(requestButton);
 
     await waitFor(() => expect(assistanceAction).toHaveBeenCalledOnce());
@@ -405,9 +423,12 @@ describe("ConfirmationForm", () => {
       assistance: enabledAssistance(),
       assistanceAction,
     });
-    await screen.findByText(messages.timezone.detected);
-    await user.click(
-      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: messages.fields.displayTimezone,
+        }),
+      ).toHaveTextContent("UTC+08:00 · 上海"),
     );
     await user.click(screen.getByRole("button", { name: messages.ai.request }));
     expect(
@@ -464,9 +485,12 @@ describe("ConfirmationForm", () => {
       assistance: { ...enabledAssistance(), timeoutMs: 20 },
       assistanceAction,
     });
-    await screen.findByText(messages.timezone.detected);
-    await user.click(
-      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: messages.fields.displayTimezone,
+        }),
+      ).toHaveTextContent("UTC+08:00 · 上海"),
     );
     await user.click(screen.getByRole("button", { name: messages.ai.request }));
 
@@ -526,9 +550,12 @@ describe("ConfirmationForm", () => {
       assistance: { ...enabledAssistance(), timeoutMs: 20 },
       assistanceAction,
     });
-    await screen.findByText(messages.timezone.detected);
-    await user.click(
-      screen.getByRole("checkbox", { name: messages.ai.consent }),
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: messages.fields.displayTimezone,
+        }),
+      ).toHaveTextContent("UTC+08:00 · 上海"),
     );
     await user.click(screen.getByRole("button", { name: messages.ai.request }));
     await screen.findByText(messages.ai.timeout);
@@ -577,14 +604,10 @@ function renderForm(
       action={action ?? vi.fn()}
       assistance={options.assistance ?? { state: "not_configured" }}
       assistanceAction={options.assistanceAction ?? vi.fn()}
-      context={{
-        organizerAcct: "organizer",
-        targetPostUrl: "https://social.example/@organizer/1",
-        visibility: "public",
-      }}
       initialValues={options.initialValues}
       messages={messages}
       reauthorizationUrl="/api/auth/mastodon/start?creationToken=token-1"
+      targetPostPreview={<div data-testid="target-post-preview" />}
       timezoneChoices={timezoneChoices}
     />,
   );

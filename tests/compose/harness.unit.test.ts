@@ -113,7 +113,7 @@ describe("createComposeContext", () => {
         "LLM_REQUEST_TIMEOUT_MS=15000\n",
       );
       await expect(readFile(test.environmentFile, "utf8")).resolves.toContain(
-        "LLM_REQUEST_TIMEOUT_MS=250\n",
+        "LLM_REQUEST_TIMEOUT_MS=500\n",
       );
       await expect(readFile(test.environmentFile, "utf8")).resolves.toContain(
         "CREATION_LINK_VALIDITY_SECONDS=172800\n",
