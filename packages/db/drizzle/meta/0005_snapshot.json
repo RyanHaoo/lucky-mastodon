@@ -2221,7 +2221,7 @@
         },
         "public_giveaways_freeze_delayed_boundary_check": {
           "name": "public_giveaways_freeze_delayed_boundary_check",
-          "value": "\"public_giveaways\".\"state\" <> 'freeze_delayed' OR (\"public_giveaways\".\"freeze_blocked_at\" IS NOT NULL AND \"public_giveaways\".\"freeze_recovery_expires_at\" IS NOT NULL)"
+          "value": "\"public_giveaways\".\"state\"::text <> 'freeze_delayed' OR (\"public_giveaways\".\"freeze_blocked_at\" IS NOT NULL AND \"public_giveaways\".\"freeze_recovery_expires_at\" IS NOT NULL)"
         },
         "public_giveaways_freeze_completion_check": {
           "name": "public_giveaways_freeze_completion_check",

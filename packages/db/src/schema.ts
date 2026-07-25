@@ -613,7 +613,7 @@ export const publicGiveaways = pgTable(
     ),
     check(
       "public_giveaways_freeze_delayed_boundary_check",
-      sql`${table.state} <> 'freeze_delayed' OR (${table.freezeBlockedAt} IS NOT NULL AND ${table.freezeRecoveryExpiresAt} IS NOT NULL)`,
+      sql`${table.state}::text <> 'freeze_delayed' OR (${table.freezeBlockedAt} IS NOT NULL AND ${table.freezeRecoveryExpiresAt} IS NOT NULL)`,
     ),
     check(
       "public_giveaways_freeze_completion_check",
