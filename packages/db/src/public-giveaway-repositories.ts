@@ -21,6 +21,9 @@ import {
 import {
   CONFIRMATION_DRAFT_SCHEMA_VERSION,
   type ConfirmationDraftValues,
+  type ConfirmationDraftValuesV2,
+  type PersistedEligibilityRuleSet,
+  parsePersistedEligibilityRuleSet,
   validateConfirmationDraftValues,
 } from "./public-giveaway-security.js";
 import * as schema from "./schema.js";
@@ -32,8 +35,33 @@ export type AccountRecord = typeof schema.accounts.$inferSelect;
 export type TargetPostRecord = typeof schema.targetPosts.$inferSelect;
 export type CreationLinkRecord = typeof schema.creationLinks.$inferSelect;
 export type WebSessionRecord = typeof schema.webSessions.$inferSelect;
-export type ConfirmationDraftRecord =
+type StoredConfirmationDraftRecord =
   typeof schema.confirmationDrafts.$inferSelect;
+export type ConfirmationDraftRecord = Omit<
+  StoredConfirmationDraftRecord,
+  "eligibilityRules"
+> & {
+  readonly eligibilityRules: readonly ("favorite" | "boost" | "reply")[];
+  readonly eligibilityRule: string;
+};
+
+function projectConfirmationDraftRecord(
+  draft: StoredConfirmationDraftRecord,
+): ConfirmationDraftRecord {
+  return {
+    ...draft,
+    eligibilityRules: draft.eligibilityRules as readonly (
+      | "favorite"
+      | "boost"
+      | "reply"
+    )[],
+    eligibilityRule:
+      draft.eligibilityRules.length === 1 &&
+      draft.eligibilityRules[0] === "favorite"
+        ? "favorite_only"
+        : "",
+  };
+}
 export type PublicGiveawayRecord = typeof schema.publicGiveaways.$inferSelect;
 export type CandidateSnapshotRecord =
   typeof schema.candidateSnapshots.$inferSelect;
@@ -2015,6 +2043,29 @@ export class PublicGiveawayRepository {
       ) {
         throw new Error("CREATION_LINK_BINDING_INVALID");
       }
+      if (input.boundBotAccountId) {
+        const [botRepresentation] = await transaction
+          .select({
+            accountId: schema.accountRepresentations.accountId,
+          })
+          .from(schema.accountRepresentations)
+          .where(
+            and(
+              eq(
+                schema.accountRepresentations.accountId,
+                input.boundBotAccountId,
+              ),
+              eq(
+                schema.accountRepresentations.instanceConnectionId,
+                input.instanceConnectionId,
+              ),
+            ),
+          )
+          .limit(1);
+        if (!botRepresentation) {
+          throw new Error("CREATION_LINK_BOT_BINDING_INVALID");
+        }
+      }
 
       const [created] = await transaction
         .insert(schema.creationLinks)
@@ -2035,7 +2086,8 @@ export class PublicGiveawayRepository {
       }
       if (
         existing.organizerAccountId !== input.organizerAccountId ||
-        existing.instanceConnectionId !== input.instanceConnectionId
+        existing.instanceConnectionId !== input.instanceConnectionId ||
+        existing.boundBotAccountId !== (input.boundBotAccountId ?? null)
       ) {
         throw new Error("CREATION_LINK_BINDING_CONFLICT");
       }
@@ -2098,10 +2150,33 @@ export class PublicGiveawayRepository {
   async upsertConfirmationDraft(input: {
     creationLinkId: string;
     organizerAccountId: string;
-    values: ConfirmationDraftValues;
+    values:
+      | (Omit<ConfirmationDraftValuesV2, "eligibilityRules"> & {
+          eligibilityRules: readonly unknown[];
+        })
+      | ConfirmationDraftValues;
     now: Date;
   }): Promise<ConfirmationDraftRecord> {
-    const values = validateConfirmationDraftValues(input.values);
+    const validatedValues = validateConfirmationDraftValues(
+      "eligibilityRules" in input.values
+        ? input.values
+        : {
+            title: input.values.title,
+            deadline: input.values.deadline,
+            displayTimezone: input.values.displayTimezone,
+            winnerCount: input.values.winnerCount,
+            eligibilityRules:
+              input.values.eligibilityRule === "favorite_only"
+                ? ["favorite"]
+                : input.values.eligibilityRule === ""
+                  ? []
+                  : [input.values.eligibilityRule],
+          },
+    );
+    const values = {
+      ...validatedValues,
+      eligibilityRules: [...validatedValues.eligibilityRules],
+    };
     return this.database.transaction(async (transaction) => {
       const [link] = await transaction
         .select()
@@ -2142,7 +2217,7 @@ export class PublicGiveawayRepository {
         })
         .returning();
       if (!draft) throw new Error("Confirmation draft upsert returned no row.");
-      return draft;
+      return projectConfirmationDraftRecord(draft);
     });
   }
 
@@ -2165,7 +2240,7 @@ export class PublicGiveawayRepository {
         ),
       )
       .limit(1);
-    return draft ?? null;
+    return draft ? projectConfirmationDraftRecord(draft) : null;
   }
 
   async deleteConfirmationDraft(input: {
@@ -2290,7 +2365,8 @@ export class PublicGiveawayRepository {
     deadlineAt: Date;
     displayTimezone: string;
     winnerCount: number;
-    eligibilityRule: "favorite_only";
+    eligibilityRule?: "favorite_only";
+    eligibilityRules?: readonly unknown[];
     scopeSet: string[];
     encryptedCredential: string;
     authorizationCheckLeadTimeMs: number;
@@ -2298,6 +2374,24 @@ export class PublicGiveawayRepository {
     eventPublicationTaskIdempotencyKey: string;
     now: Date;
   }): Promise<CreateEventWithAuthorizationResult> {
+    let eligibilityRules: PersistedEligibilityRuleSet;
+    let candidatePolicyVersion: "legacy_favorite_v1" | "engagement_or_v1";
+    if (input.eligibilityRules !== undefined) {
+      try {
+        eligibilityRules = parsePersistedEligibilityRuleSet(
+          input.eligibilityRules,
+        );
+      } catch {
+        throw new Error("ELIGIBILITY_RULES_INVALID");
+      }
+      candidatePolicyVersion = "engagement_or_v1";
+    } else if (input.eligibilityRule === "favorite_only") {
+      eligibilityRules = parsePersistedEligibilityRuleSet(["favorite"]);
+      candidatePolicyVersion = "legacy_favorite_v1";
+    } else {
+      throw new Error("ELIGIBILITY_RULES_INVALID");
+    }
+
     if (
       !Number.isSafeInteger(input.authorizationCheckLeadTimeMs) ||
       input.authorizationCheckLeadTimeMs < 1 ||
@@ -2348,6 +2442,12 @@ export class PublicGiveawayRepository {
 
       if (link.instanceConnectionId !== input.instanceConnectionId) {
         throw new Error("CREATION_AUTHORIZATION_BINDING_INVALID");
+      }
+      if (
+        candidatePolicyVersion === "engagement_or_v1" &&
+        link.boundBotAccountId === null
+      ) {
+        throw new Error("CREATION_LINK_BOT_BINDING_UNAVAILABLE");
       }
       const [[targetPost], [organizer], [connection]] = await Promise.all([
         transaction
@@ -2429,7 +2529,12 @@ export class PublicGiveawayRepository {
           deadlineAt: input.deadlineAt,
           displayTimezone: input.displayTimezone,
           winnerCount: input.winnerCount,
-          eligibilityRule: input.eligibilityRule,
+          eligibilityRules: [...eligibilityRules],
+          candidatePolicyVersion,
+          boundBotAccountId:
+            candidatePolicyVersion === "engagement_or_v1"
+              ? link.boundBotAccountId
+              : null,
         })
         .returning();
 

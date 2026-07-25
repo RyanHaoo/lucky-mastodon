@@ -32,7 +32,7 @@ authority updates.
 **Purpose**: Establish a clean baseline and protect existing user changes
 before schema/domain work begins.
 
-- [ ] T001 Record the pre-feature baseline by running `npm test`, `npm run test:integration`, `npm run precommit`, and `npm run db:migrations:check` against `packages/domain/`, `packages/db/`, `packages/mastodon/`, `apps/web/`, and `apps/worker/`; stop and document any pre-existing failure before editing these paths
+- [X] T001 Record the pre-feature baseline by running `npm test`, `npm run test:integration`, `npm run precommit`, and `npm run db:migrations:check` against `packages/domain/`, `packages/db/`, `packages/mastodon/`, `apps/web/`, and `apps/worker/`; stop and document any pre-existing failure before editing these paths
 
 ### Phase 2: Foundational Models, Persistence, and Migration
 
@@ -44,22 +44,22 @@ its commit gate.
 
 #### Red tests
 
-- [ ] T002 [P] Add failing table-driven tests for all seven canonical rule sets, empty/unknown/duplicate/malformed rejection, canonical ordering, inclusive OR, source-independent candidacy, and the 4,095 final limit in `packages/domain/src/public-giveaway-core.unit.test.ts`
-- [ ] T003 [P] Add failing schema-v2 draft tests for known rule arrays, empty draft selection, cardinality/size bounds, unknown/duplicate rejection, and version-1 favorite restoration in `packages/db/src/public-giveaway-security.unit.test.ts` and `packages/db/test/confirmation-draft.integration.test.ts`
-- [ ] T004 [P] Add failing PostgreSQL migration and repository tests for canonical rule arrays, `legacy_favorite_v1`, `engagement_or_v1`, creation-link/event bound-Bot foreign keys, active/collecting/delayed/frozen/completed/failed backfill, immutable event policy, and unchanged frozen candidate/result rows in `packages/db/test/public-giveaway-core.integration.test.ts` and `packages/db/test/public-giveaway-result.integration.test.ts`
+- [X] T002 [P] Add failing table-driven tests for all seven canonical rule sets, empty/unknown/duplicate/malformed rejection, canonical ordering, inclusive OR, source-independent candidacy, and the 4,095 final limit in `packages/domain/src/public-giveaway-core.unit.test.ts`
+- [X] T003 [P] Add failing schema-v2 draft tests for known rule arrays, empty draft selection, cardinality/size bounds, unknown/duplicate rejection, and version-1 favorite restoration in `packages/db/src/public-giveaway-security.unit.test.ts` and `packages/db/test/confirmation-draft.integration.test.ts`
+- [X] T004 [P] Add failing PostgreSQL migration and repository tests for canonical rule arrays, `legacy_favorite_v1`, `engagement_or_v1`, creation-link/event bound-Bot foreign keys, active/collecting/delayed/frozen/completed/failed backfill, immutable event policy, and unchanged frozen candidate/result rows in `packages/db/test/public-giveaway-core.integration.test.ts` and `packages/db/test/public-giveaway-result.integration.test.ts`
 
 #### Implementation
 
-- [ ] T005 Implement and export `EligibilityRule`, canonical non-empty `EligibilityRuleSet`, strict validation, inclusive-OR helpers, and the 4,095 candidate invariant in `packages/domain/src/public-giveaway-core.ts` and `packages/domain/src/index.ts`
-- [ ] T006 Add event rule arrays, candidate policy version, creation-link/event bound-Bot references, draft schema-v2 arrays, and canonical/check constraints in `packages/db/src/schema.ts`; generate `packages/db/drizzle/0006_engagement_rule_combinations.sql`, `packages/db/drizzle/meta/0006_snapshot.json`, and update `packages/db/drizzle/meta/_journal.json`
-- [ ] T007 Implement schema-v2 confirmation draft validation, version-1 favorite restoration, empty-draft preservation, and strict known-value allowlisting in `packages/db/src/public-giveaway-security.ts`
-- [ ] T008 Implement atomic creation-link/event Bot binding, canonical rule persistence, policy-version mapping, immutable event creation, and migration-compatible repository projections in `packages/db/src/public-giveaway-repositories.ts`
-- [ ] T009 Export the new domain/database contracts without adding app imports or generic shared utilities in `packages/db/src/index.ts` and `packages/domain/src/index.ts`
+- [X] T005 Implement and export `EligibilityRule`, canonical non-empty `EligibilityRuleSet`, strict validation, inclusive-OR helpers, and the 4,095 candidate invariant in `packages/domain/src/public-giveaway-core.ts` and `packages/domain/src/index.ts`
+- [X] T006 Add event rule arrays, candidate policy version, creation-link/event bound-Bot references, draft schema-v2 arrays, and canonical/check constraints in `packages/db/src/schema.ts`; generate `packages/db/drizzle/0006_engagement_rule_combinations.sql`, `packages/db/drizzle/meta/0006_snapshot.json`, and update `packages/db/drizzle/meta/_journal.json`
+- [X] T007 Implement schema-v2 confirmation draft validation, version-1 favorite restoration, empty-draft preservation, and strict known-value allowlisting in `packages/db/src/public-giveaway-security.ts`
+- [X] T008 Implement atomic creation-link/event Bot binding, canonical rule persistence, policy-version mapping, immutable event creation, and migration-compatible repository projections in `packages/db/src/public-giveaway-repositories.ts`
+- [X] T009 Export the new domain/database contracts without adding app imports or generic shared utilities in `packages/db/src/index.ts` and `packages/domain/src/index.ts`
 
 #### Group 1 test and commit gate
 
-- [ ] T010 Run the Group 1 green gate against `packages/domain/src/public-giveaway-core.unit.test.ts`, `packages/db/src/public-giveaway-security.unit.test.ts`, `packages/db/test/confirmation-draft.integration.test.ts`, `packages/db/test/public-giveaway-core.integration.test.ts`, `packages/db/test/public-giveaway-result.integration.test.ts`, and `packages/db/drizzle/`: focused unit/integration tests, Domain and DB typechecks, `npm run db:migrations:check`, `npm run precommit`, and `git diff --check`
-- [ ] T011 Commit only validated Group 1 changes under `packages/domain/`, `packages/db/`, `packages/db/drizzle/`, and the planning artifacts plus completed Group 1 checkboxes in `specs/005-engagement-rule-combinations/` with proposed message `feat(domain): model engagement eligibility rules`; do not commit if T010 fails or if staged files extend beyond the reviewed Group 1 scope
+- [X] T010 Run the Group 1 green gate against `packages/domain/src/public-giveaway-core.unit.test.ts`, `packages/db/src/public-giveaway-security.unit.test.ts`, `packages/db/test/confirmation-draft.integration.test.ts`, `packages/db/test/public-giveaway-core.integration.test.ts`, `packages/db/test/public-giveaway-result.integration.test.ts`, and `packages/db/drizzle/`: focused unit/integration tests, Domain and DB typechecks, `npm run db:migrations:check`, `npm run precommit`, and `git diff --check`
+- [X] T011 Commit only validated Group 1 changes under `packages/domain/`, `packages/db/`, `packages/db/drizzle/`, and the planning artifacts plus completed Group 1 checkboxes in `specs/005-engagement-rule-combinations/` with proposed message `feat(domain): model engagement eligibility rules`; do not commit if T010 fails or if staged files extend beyond the reviewed Group 1 scope
 
 **Testing gate**: T002-T004 fail before T005-T009; T010 passes against real
 PostgreSQL semantics; historical frozen/result material is byte-for-byte

@@ -197,10 +197,10 @@ async function createEvent(suffix = randomUUID()) {
 }
 
 describe("public giveaway product migration", () => {
-  it("uses all migrations through freeze recovery", async () => {
+  it("uses all migrations through engagement rule combinations", async () => {
     await expect(
       migrateDatabase({ connectionString, migrationsFolder }),
-    ).resolves.toBe(6);
+    ).resolves.toBe(7);
 
     const result = await pool.query<{ table_name: string }>(
       `SELECT table_name
@@ -231,6 +231,111 @@ describe("public giveaway product migration", () => {
         "winners",
       ]),
     );
+  });
+
+  it.each([
+    ["favorite"],
+    ["boost"],
+    ["reply"],
+    ["favorite", "boost"],
+    ["favorite", "reply"],
+    ["boost", "reply"],
+    ["favorite", "boost", "reply"],
+  ] as const)(
+    "persists canonical engagement policy for %j",
+    async (...eligibilityRules) => {
+      const suffix = randomUUID();
+      const { account, targetPost, connection } =
+        await createOrganizerAndPost(suffix);
+      const botIdentity = await repository.upsertAccountIdentity({
+        instanceConnectionId: connection.instanceConnectionId,
+        mastodonAccountId: `bot-${suffix}`,
+        canonicalActorUri: `https://social.test/users/bot-${suffix}`,
+        acct: `bot-${suffix}@social.test`,
+      });
+      if (botIdentity.kind !== "resolved") throw new Error("bot conflict");
+      const now = new Date("2030-01-01T00:00:00.000Z");
+      const link = await repository.createCreationLink({
+        targetPostId: targetPost.targetPostId,
+        organizerAccountId: account.accountId,
+        instanceConnectionId: connection.instanceConnectionId,
+        boundBotAccountId: botIdentity.account.accountId,
+        tokenDigest: `digest-${suffix}`,
+        encryptedToken: "v1.encrypted-link-token",
+        expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+      });
+
+      const result = await repository.createEventWithAuthorization({
+        creationLinkId: link.creationLinkId,
+        instanceConnectionId: connection.instanceConnectionId,
+        publicId: `public-${suffix}`,
+        deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
+        displayTimezone: "Asia/Shanghai",
+        winnerCount: 1,
+        eligibilityRules,
+        scopeSet: ["read:accounts", "read:blocks", "read:statuses"],
+        encryptedCredential: "v1.encrypted",
+        closeTaskIdempotencyKey: `close-${suffix}`,
+        eventPublicationTaskIdempotencyKey: `event-publication-${suffix}`,
+        now,
+      });
+
+      expect(result.event).toMatchObject({
+        eligibilityRules,
+        candidatePolicyVersion: "engagement_or_v1",
+        boundBotAccountId: botIdentity.account.accountId,
+      });
+      const changedRules =
+        eligibilityRules.length === 1 && eligibilityRules[0] === "reply"
+          ? (["favorite"] as const)
+          : (["reply"] as const);
+      await expect(
+        database
+          .update(publicGiveaways)
+          .set({ eligibilityRules: [...changedRules] })
+          .where(eq(publicGiveaways.eventId, result.event.eventId)),
+      ).rejects.toThrow();
+    },
+  );
+
+  it("rejects invalid engagement rule arrays before creating an event", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
+    const botIdentity = await repository.upsertAccountIdentity({
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `bot-${suffix}`,
+      acct: `bot-${suffix}@social.test`,
+    });
+    if (botIdentity.kind !== "resolved") throw new Error("bot conflict");
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
+      boundBotAccountId: botIdentity.account.accountId,
+      tokenDigest: `digest-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+
+    await expect(
+      repository.createEventWithAuthorization({
+        creationLinkId: link.creationLinkId,
+        instanceConnectionId: connection.instanceConnectionId,
+        publicId: `public-${suffix}`,
+        deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+        authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
+        displayTimezone: "Asia/Shanghai",
+        winnerCount: 1,
+        eligibilityRules: ["favorite", "favorite"] as never,
+        scopeSet: ["read:statuses"],
+        encryptedCredential: "v1.encrypted",
+        closeTaskIdempotencyKey: `close-${suffix}`,
+        eventPublicationTaskIdempotencyKey: `event-publication-${suffix}`,
+        now: new Date("2030-01-01T00:00:00.000Z"),
+      }),
+    ).rejects.toThrow("ELIGIBILITY_RULES_INVALID");
   });
 });
 
@@ -1140,7 +1245,9 @@ describe("event creation transaction", () => {
       deadlineAt: expectedInput.deadlineAt,
       displayTimezone: expectedInput.displayTimezone,
       winnerCount: expectedInput.winnerCount,
-      eligibilityRule: "favorite_only",
+      eligibilityRules: ["favorite"],
+      candidatePolicyVersion: "legacy_favorite_v1",
+      boundBotAccountId: null,
     });
 
     const [events, authorizations, tasks] = await Promise.all([

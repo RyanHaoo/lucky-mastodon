@@ -12,6 +12,7 @@ import {
   getCreationTokenExpiresAt,
   isCreationTokenExpired,
   parseCredentialEncryptionKey,
+  restoreConfirmationDraftValues,
   validateConfirmationDraftValues,
 } from "./public-giveaway-security.js";
 
@@ -171,14 +172,17 @@ describe("confirmation draft values", () => {
     deadline: "2026-07-30T20:00",
     displayTimezone: "Asia/Shanghai",
     winnerCount: "2",
-    eligibilityRule: "favorite_only",
+    eligibilityRules: ["favorite", "reply"],
   };
 
-  it("preserves every allowlisted raw string exactly", () => {
+  it("preserves every allowlisted value and canonical rule array exactly", () => {
     expect(validateConfirmationDraftValues(values)).toEqual(values);
+    expect(
+      validateConfirmationDraftValues({ ...values, eligibilityRules: [] }),
+    ).toEqual({ ...values, eligibilityRules: [] });
   });
 
-  it("rejects unknown, non-string, and oversized fields", () => {
+  it("rejects unknown, non-string, oversized, unknown, duplicate, and noncanonical fields", () => {
     expect(() =>
       validateConfirmationDraftValues({ ...values, hidden: "secret" }),
     ).toThrow("allowlisted");
@@ -188,5 +192,29 @@ describe("confirmation draft values", () => {
     expect(() =>
       validateConfirmationDraftValues({ ...values, title: "x".repeat(2049) }),
     ).toThrow("size");
+    for (const eligibilityRules of [
+      ["favorite", "unknown"],
+      ["favorite", "favorite"],
+      ["reply", "favorite"],
+      ["favorite", "boost", "reply", "favorite"],
+      "favorite",
+    ]) {
+      expect(() =>
+        validateConfirmationDraftValues({ ...values, eligibilityRules }),
+      ).toThrow("eligibility");
+    }
+  });
+
+  it("restores version-1 favorite-only drafts into schema version 2", () => {
+    expect(
+      restoreConfirmationDraftValues({
+        schemaVersion: 1,
+        title: values.title,
+        deadline: values.deadline,
+        displayTimezone: values.displayTimezone,
+        winnerCount: values.winnerCount,
+        eligibilityRule: "favorite_only",
+      }),
+    ).toEqual({ ...values, eligibilityRules: ["favorite"] });
   });
 });

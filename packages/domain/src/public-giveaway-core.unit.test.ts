@@ -7,16 +7,115 @@ import {
   captureFreezeRecoveryBoundary,
   createCandidateSnapshotDigest,
   createDrawRuleVersion,
+  createPublicGiveawayCandidateSnapshot,
   decideFreezeRecovery,
+  ELIGIBILITY_RULES,
   isRetryableMastodonInstanceResultCode,
   MASTODON_INSTANCE_RESULT_CODES,
+  MAX_PUBLIC_GIVEAWAY_CANDIDATES,
+  matchesEligibilityRuleSet,
   PUBLIC_GIVEAWAY_RESULT_CODES,
   PUBLIC_GIVEAWAY_STATES,
+  parseEligibilityRuleSet,
   selectDeterministicWinners,
   transitionPublicGiveawayState,
   validatePublicGiveawayDeadline,
   validateWinnerCount,
 } from "./index.js";
+
+describe("eligibility rule sets", () => {
+  it.each([
+    [["favorite"], ["favorite"]],
+    [["boost"], ["boost"]],
+    [["reply"], ["reply"]],
+    [
+      ["boost", "favorite"],
+      ["favorite", "boost"],
+    ],
+    [
+      ["reply", "favorite"],
+      ["favorite", "reply"],
+    ],
+    [
+      ["reply", "boost"],
+      ["boost", "reply"],
+    ],
+    [
+      ["reply", "favorite", "boost"],
+      ["favorite", "boost", "reply"],
+    ],
+  ])("canonicalizes the supported set %j", (input, expected) => {
+    expect(parseEligibilityRuleSet(input)).toEqual(expected);
+  });
+
+  it.each([
+    undefined,
+    null,
+    "favorite",
+    [],
+    ["favorite", "favorite"],
+    ["favorite", "unknown"],
+    ["favorite", ""],
+    [" favorite"],
+    ["favorite", 1],
+    ["favorite", "boost", "reply", "favorite"],
+  ])("rejects malformed rule input %j", (input) => {
+    expect(() => parseEligibilityRuleSet(input)).toThrow(
+      "Eligibility rule set",
+    );
+  });
+
+  it("uses one canonical atomic-rule order", () => {
+    expect(ELIGIBILITY_RULES).toEqual(["favorite", "boost", "reply"]);
+  });
+
+  it("applies inclusive OR without weighting or source dependence", () => {
+    const selected = parseEligibilityRuleSet(["favorite", "reply"]);
+
+    expect(matchesEligibilityRuleSet(selected, ["favorite"])).toBe(true);
+    expect(matchesEligibilityRuleSet(selected, ["reply", "reply"])).toBe(true);
+    expect(matchesEligibilityRuleSet(selected, ["boost"])).toBe(false);
+    expect(matchesEligibilityRuleSet(selected, [])).toBe(false);
+    expect(
+      matchesEligibilityRuleSet(
+        parseEligibilityRuleSet(["favorite", "boost", "reply"]),
+        ["boost", "reply"],
+      ),
+    ).toBe(true);
+  });
+
+  it("accepts exactly 4,095 final candidates and rejects 4,096", () => {
+    const candidates = Array.from(
+      { length: MAX_PUBLIC_GIVEAWAY_CANDIDATES + 1 },
+      (_, index) => ({
+        accountId: `account-${index}`,
+        canonicalMaterial: `acct:${index.toString().padStart(4, "0")}@test`,
+      }),
+    );
+    const common = {
+      blockedAccountIds: [],
+      applicationVersion: "0.2.0",
+      hash: () => "digest",
+    };
+
+    expect(MAX_PUBLIC_GIVEAWAY_CANDIDATES).toBe(4_095);
+    expect(
+      createPublicGiveawayCandidateSnapshot({
+        ...common,
+        favoriteCandidates: candidates.slice(0, MAX_PUBLIC_GIVEAWAY_CANDIDATES),
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      createPublicGiveawayCandidateSnapshot({
+        ...common,
+        favoriteCandidates: candidates,
+      }),
+    ).toEqual({
+      ok: false,
+      code: PUBLIC_GIVEAWAY_RESULT_CODES.candidateLimitExceeded,
+    });
+  });
+});
 
 describe("Mastodon instance outcomes", () => {
   it("keeps security and compatibility outcomes content-free and stable", () => {

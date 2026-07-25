@@ -115,6 +115,67 @@ export function isRetryableMastodonInstanceResultCode(
 
 export type PublicGiveawayState = (typeof PUBLIC_GIVEAWAY_STATES)[number];
 
+export const ELIGIBILITY_RULES = ["favorite", "boost", "reply"] as const;
+
+export type EligibilityRule = (typeof ELIGIBILITY_RULES)[number];
+export type EligibilityRuleSet = readonly [
+  EligibilityRule,
+  ...EligibilityRule[],
+];
+
+export const CANDIDATE_POLICY_VERSIONS = [
+  "legacy_favorite_v1",
+  "engagement_or_v1",
+] as const;
+
+export type CandidatePolicyVersion = (typeof CANDIDATE_POLICY_VERSIONS)[number];
+
+const eligibilityRuleOrder = new Map<EligibilityRule, number>(
+  ELIGIBILITY_RULES.map((rule, index) => [rule, index]),
+);
+const eligibilityRuleValues = new Set<unknown>(ELIGIBILITY_RULES);
+
+export function isEligibilityRule(value: unknown): value is EligibilityRule {
+  return eligibilityRuleValues.has(value);
+}
+
+export function parseEligibilityRuleSet(input: unknown): EligibilityRuleSet {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 3) {
+    throw new TypeError(
+      "Eligibility rule set must contain one to three known rules.",
+    );
+  }
+
+  const seen = new Set<EligibilityRule>();
+  for (const value of input) {
+    if (!isEligibilityRule(value) || seen.has(value)) {
+      throw new TypeError(
+        "Eligibility rule set must contain unique known rules.",
+      );
+    }
+    seen.add(value);
+  }
+
+  const rules = [...seen].sort(
+    (left, right) =>
+      (eligibilityRuleOrder.get(left) ?? Number.MAX_SAFE_INTEGER) -
+      (eligibilityRuleOrder.get(right) ?? Number.MAX_SAFE_INTEGER),
+  );
+  const first = rules[0];
+  if (!first) {
+    throw new TypeError("Eligibility rule set must not be empty.");
+  }
+  return Object.freeze([first, ...rules.slice(1)]) as EligibilityRuleSet;
+}
+
+export function matchesEligibilityRuleSet(
+  selectedRules: EligibilityRuleSet,
+  satisfiedRules: readonly EligibilityRule[],
+): boolean {
+  const selected = new Set<EligibilityRule>(selectedRules);
+  return satisfiedRules.some((rule) => selected.has(rule));
+}
+
 export const PUBLIC_GIVEAWAY_RESULT_CODES = {
   candidateLimitExceeded: "candidate_limit_exceeded",
   deadlineTooSoon: "deadline_too_soon",
@@ -150,7 +211,9 @@ export interface PublicGiveaway {
   readonly deadlineAt: Date;
   readonly displayTimezone: string;
   readonly winnerCount: number;
-  readonly eligibilityRule: "favorite_only";
+  readonly eligibilityRules: EligibilityRuleSet;
+  readonly candidatePolicyVersion: CandidatePolicyVersion;
+  readonly boundBotAccountId?: string;
   readonly state: PublicGiveawayState;
   readonly failureCode?: PublicGiveawayFailureCode;
   readonly createdAt: Date;
@@ -236,7 +299,7 @@ export interface Winner {
 
 export type DomainHashFunction = (canonicalMaterial: string) => string;
 
-export const MAX_PUBLIC_GIVEAWAY_CANDIDATES = 5_000;
+export const MAX_PUBLIC_GIVEAWAY_CANDIDATES = 4_095;
 
 export interface PublicGiveawayStateTransition {
   readonly state: PublicGiveawayState;

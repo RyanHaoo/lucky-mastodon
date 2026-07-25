@@ -79,7 +79,7 @@ const rawValues = {
   deadline: "2026-07-19T20:00",
   displayTimezone: "Asia/Shanghai",
   winnerCount: "02",
-  eligibilityRule: "favorite_only",
+  eligibilityRules: ["favorite", "reply"] as const,
 };
 
 describe("confirmation draft persistence", () => {
@@ -107,7 +107,7 @@ describe("confirmation draft persistence", () => {
     ).resolves.toMatchObject({
       ...rawValues,
       title: " replacement ",
-      schemaVersion: 1,
+      schemaVersion: 2,
       expiresAt: fixture.expiresAt,
     });
     await expect(
@@ -146,6 +146,25 @@ describe("confirmation draft persistence", () => {
         now: fixture.expiresAt,
       }),
     ).resolves.toBeNull();
+  });
+
+  it("rejects unknown, duplicate, oversized, and noncanonical rule arrays", async () => {
+    const fixture = await deliveredCreationLink();
+    for (const eligibilityRules of [
+      ["favorite", "unknown"],
+      ["favorite", "favorite"],
+      ["reply", "favorite"],
+      ["favorite", "boost", "reply", "favorite"],
+    ]) {
+      await expect(
+        repository.upsertConfirmationDraft({
+          creationLinkId: fixture.link.creationLinkId,
+          organizerAccountId: fixture.organizer.accountId,
+          values: { ...rawValues, eligibilityRules },
+          now: fixture.now,
+        }),
+      ).rejects.toThrow("eligibility");
+    }
   });
 
   it("deletes the bound draft in the successful event transaction", async () => {

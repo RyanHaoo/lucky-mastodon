@@ -15,7 +15,21 @@ const CREDENTIAL_ENVELOPE_AAD = Buffer.from(
 );
 
 export const CREATION_LINK_TTL_MS = 48 * 60 * 60 * 1_000;
-export const CONFIRMATION_DRAFT_SCHEMA_VERSION = 1;
+export const CONFIRMATION_DRAFT_SCHEMA_VERSION = 2;
+export const PERSISTED_ELIGIBILITY_RULES = [
+  "favorite",
+  "boost",
+  "reply",
+] as const;
+export type PersistedEligibilityRule =
+  (typeof PERSISTED_ELIGIBILITY_RULES)[number];
+export type PersistedEligibilityRuleSet = readonly [
+  PersistedEligibilityRule,
+  ...PersistedEligibilityRule[],
+];
+const persistedEligibilityRuleValues = new Set<unknown>(
+  PERSISTED_ELIGIBILITY_RULES,
+);
 
 export interface ConfirmationDraftValues {
   title: string;
@@ -25,13 +39,23 @@ export interface ConfirmationDraftValues {
   eligibilityRule: string;
 }
 
+export interface ConfirmationDraftValuesV2 {
+  title: string;
+  deadline: string;
+  displayTimezone: string;
+  winnerCount: string;
+  eligibilityRules: readonly PersistedEligibilityRule[];
+}
+
 const CONFIRMATION_DRAFT_FIELD_LIMITS = {
   title: 2_048,
   deadline: 128,
   displayTimezone: 128,
   winnerCount: 64,
-  eligibilityRule: 64,
-} as const satisfies Record<keyof ConfirmationDraftValues, number>;
+} as const satisfies Record<
+  Exclude<keyof ConfirmationDraftValuesV2, "eligibilityRules">,
+  number
+>;
 
 export interface CreationToken {
   token: string;
@@ -92,12 +116,15 @@ export function createSessionReference(): string {
 
 export function validateConfirmationDraftValues(
   input: unknown,
-): ConfirmationDraftValues {
+): ConfirmationDraftValuesV2 {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Confirmation draft must contain allowlisted fields.");
   }
   const record = input as Record<string, unknown>;
-  const fields = Object.keys(CONFIRMATION_DRAFT_FIELD_LIMITS);
+  const fields = [
+    ...Object.keys(CONFIRMATION_DRAFT_FIELD_LIMITS),
+    "eligibilityRules",
+  ];
   if (
     Object.keys(record).length !== fields.length ||
     Object.keys(record).some((field) => !fields.includes(field))
@@ -107,8 +134,10 @@ export function validateConfirmationDraftValues(
     );
   }
 
-  const result = {} as Record<keyof ConfirmationDraftValues, string>;
-  for (const field of fields as (keyof ConfirmationDraftValues)[]) {
+  const result = {} as Omit<ConfirmationDraftValuesV2, "eligibilityRules">;
+  for (const field of Object.keys(
+    CONFIRMATION_DRAFT_FIELD_LIMITS,
+  ) as (keyof typeof CONFIRMATION_DRAFT_FIELD_LIMITS)[]) {
     const value = record[field];
     if (typeof value !== "string") {
       throw new TypeError(`Confirmation draft ${field} must be a string.`);
@@ -120,7 +149,78 @@ export function validateConfirmationDraftValues(
     }
     result[field] = value;
   }
-  return result;
+
+  const rawRules = record.eligibilityRules;
+  if (!Array.isArray(rawRules)) {
+    throw new TypeError(
+      "Confirmation draft eligibility rules must be an array.",
+    );
+  }
+  if (rawRules.length === 0) {
+    return { ...result, eligibilityRules: [] };
+  }
+
+  let rules: PersistedEligibilityRuleSet;
+  try {
+    rules = parsePersistedEligibilityRuleSet(rawRules);
+  } catch {
+    throw new TypeError(
+      "Confirmation draft eligibility rules must be unique known values.",
+    );
+  }
+  if (rules.some((rule, index) => rawRules[index] !== rule)) {
+    throw new TypeError(
+      "Confirmation draft eligibility rules must use canonical order.",
+    );
+  }
+  return { ...result, eligibilityRules: [...rules] };
+}
+
+export function parsePersistedEligibilityRuleSet(
+  input: unknown,
+): PersistedEligibilityRuleSet {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 3) {
+    throw new TypeError("Persisted eligibility rule set is invalid.");
+  }
+  const seen = new Set<PersistedEligibilityRule>();
+  for (const value of input) {
+    if (!persistedEligibilityRuleValues.has(value)) {
+      throw new TypeError("Persisted eligibility rule set is invalid.");
+    }
+    const rule = value as PersistedEligibilityRule;
+    if (seen.has(rule)) {
+      throw new TypeError("Persisted eligibility rule set is invalid.");
+    }
+    seen.add(rule);
+  }
+  const canonical = PERSISTED_ELIGIBILITY_RULES.filter((rule) =>
+    seen.has(rule),
+  );
+  const first = canonical[0];
+  if (!first) {
+    throw new TypeError("Persisted eligibility rule set is invalid.");
+  }
+  return [first, ...canonical.slice(1)];
+}
+
+export function restoreConfirmationDraftValues(
+  input: unknown,
+): ConfirmationDraftValuesV2 {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new TypeError("Confirmation draft must contain allowlisted fields.");
+  }
+  const { schemaVersion, ...values } = input as Record<string, unknown>;
+  if (schemaVersion === 2) {
+    return validateConfirmationDraftValues(values);
+  }
+  if (schemaVersion !== 1 || values.eligibilityRule !== "favorite_only") {
+    throw new TypeError("Confirmation draft schema version is unsupported.");
+  }
+  const { eligibilityRule: _legacyRule, ...legacyValues } = values;
+  return validateConfirmationDraftValues({
+    ...legacyValues,
+    eligibilityRules: ["favorite"],
+  });
 }
 
 export function digestSessionReference(sessionReference: string): string {

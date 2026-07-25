@@ -420,6 +420,9 @@ export const creationLinks = pgTable(
     organizerAccountId: uuid("organizer_account_id")
       .notNull()
       .references(() => accounts.accountId),
+    boundBotAccountId: uuid("bound_bot_account_id").references(
+      () => accounts.accountId,
+    ),
     instanceConnectionId: uuid("instance_connection_id")
       .notNull()
       .references(() => mastodonInstanceConnections.instanceConnectionId),
@@ -507,7 +510,10 @@ export const confirmationDrafts = pgTable(
     deadline: text("deadline").notNull(),
     displayTimezone: text("display_timezone").notNull(),
     winnerCount: text("winner_count").notNull(),
-    eligibilityRule: text("eligibility_rule").notNull(),
+    eligibilityRules: text("eligibility_rules")
+      .array()
+      .default(sql`ARRAY[]::text[]`)
+      .notNull(),
     expiresAt: timestamp("expires_at", {
       mode: "date",
       withTimezone: true,
@@ -520,7 +526,7 @@ export const confirmationDrafts = pgTable(
     index("confirmation_drafts_expiry_idx").on(table.expiresAt),
     check(
       "confirmation_drafts_schema_version_check",
-      sql`${table.schemaVersion} = 1`,
+      sql`${table.schemaVersion} = 2`,
     ),
     check(
       "confirmation_drafts_expiry_check",
@@ -543,8 +549,8 @@ export const confirmationDrafts = pgTable(
       sql`length(${table.winnerCount}) <= 64`,
     ),
     check(
-      "confirmation_drafts_eligibility_size_check",
-      sql`length(${table.eligibilityRule}) <= 64`,
+      "confirmation_drafts_eligibility_rules_check",
+      sql`${table.eligibilityRules} = ARRAY[]::text[] OR ${table.eligibilityRules} IN (ARRAY['favorite']::text[], ARRAY['boost']::text[], ARRAY['reply']::text[], ARRAY['favorite', 'boost']::text[], ARRAY['favorite', 'reply']::text[], ARRAY['boost', 'reply']::text[], ARRAY['favorite', 'boost', 'reply']::text[])`,
     ),
   ],
 );
@@ -568,9 +574,16 @@ export const publicGiveaways = pgTable(
     }).notNull(),
     displayTimezone: text("display_timezone").notNull(),
     winnerCount: integer("winner_count").notNull(),
-    eligibilityRule: text("eligibility_rule")
-      .default("favorite_only")
+    eligibilityRules: text("eligibility_rules")
+      .array()
+      .default(sql`ARRAY['favorite']::text[]`)
       .notNull(),
+    candidatePolicyVersion: text("candidate_policy_version")
+      .default("legacy_favorite_v1")
+      .notNull(),
+    boundBotAccountId: uuid("bound_bot_account_id").references(
+      () => accounts.accountId,
+    ),
     state: giveawayState("state").default("active").notNull(),
     failureCode: text("failure_code"),
     latestEventPublicationId: uuid("latest_event_publication_id"),
@@ -600,8 +613,12 @@ export const publicGiveaways = pgTable(
       sql`${table.winnerCount} BETWEEN 1 AND 20`,
     ),
     check(
-      "public_giveaways_eligibility_check",
-      sql`${table.eligibilityRule} = 'favorite_only'`,
+      "public_giveaways_eligibility_rules_check",
+      sql`${table.eligibilityRules} IN (ARRAY['favorite']::text[], ARRAY['boost']::text[], ARRAY['reply']::text[], ARRAY['favorite', 'boost']::text[], ARRAY['favorite', 'reply']::text[], ARRAY['boost', 'reply']::text[], ARRAY['favorite', 'boost', 'reply']::text[])`,
+    ),
+    check(
+      "public_giveaways_candidate_policy_check",
+      sql`(${table.candidatePolicyVersion} = 'legacy_favorite_v1' AND ${table.eligibilityRules} = ARRAY['favorite']::text[]) OR (${table.candidatePolicyVersion} = 'engagement_or_v1' AND ${table.boundBotAccountId} IS NOT NULL)`,
     ),
     check(
       "public_giveaways_failure_code_check",

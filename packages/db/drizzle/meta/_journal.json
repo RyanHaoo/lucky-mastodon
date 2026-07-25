@@ -43,6 +43,13 @@
       "when": 1784905766502,
       "tag": "0005_freeze_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1784956604289,
+      "tag": "0006_engagement_rule_combinations",
+      "breakpoints": true
     }
   ]
 }
