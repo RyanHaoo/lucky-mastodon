@@ -30,9 +30,11 @@ function createFakeFetch(
     creationOrigin?: string;
     notificationRecipients?: number;
     publishCreationLink?: boolean;
+    renewalUrl?: string;
   } = {},
 ): typeof fetch {
   let mastodonScenario = "supported-public";
+  let engagementScenario = "favorite";
   let organizerOrigin = "configured";
   let modelScenario = "complete";
   let delayMs = 0;
@@ -48,15 +50,24 @@ function createFakeFetch(
       const inputBody = JSON.parse(String(init?.body)) as {
         scenario: string;
         organizerOrigin: string;
+        engagementScenario?: string;
       };
       mastodonScenario = inputBody.scenario;
       organizerOrigin = inputBody.organizerOrigin;
+      engagementScenario = inputBody.engagementScenario ?? engagementScenario;
       return json({
         scenario: mastodonScenario,
+        engagementScenario,
         organizerOrigin,
         notificationEmissions: 0,
+        favoritePageReads: 0,
+        boostPageReads: 0,
+        replyContextReads: 0,
+        replyRefreshPending: engagementScenario === "reply-refresh",
         publicationAttempts: 0,
         publications: [],
+        registrations: 0,
+        revocations: 0,
         faults: [],
       });
     }
@@ -103,8 +114,13 @@ function createFakeFetch(
       );
       return json({
         scenario: mastodonScenario,
+        engagementScenario,
         organizerOrigin,
         notificationEmissions,
+        favoritePageReads: 0,
+        boostPageReads: 0,
+        replyContextReads: 0,
+        replyRefreshPending: engagementScenario === "reply-refresh",
         publicationAttempts: 0,
         publications: [],
         faults,
@@ -119,11 +135,16 @@ function createFakeFetch(
     if (url.pathname === "/mastodon/__test/state") {
       return json({
         scenario: mastodonScenario,
+        engagementScenario,
         organizerOrigin,
         notificationEmissions,
+        favoritePageReads: 0,
+        boostPageReads: 1,
+        replyContextReads: 0,
+        replyRefreshPending: engagementScenario === "reply-refresh",
         publicationAttempts: 1,
-        publications:
-          options.publishCreationLink === false
+        publications: [
+          ...(options.publishCreationLink === false
             ? []
             : [
                 {
@@ -133,8 +154,22 @@ function createFakeFetch(
                   visibility: "direct",
                   idempotencyKey: "mention:creation_link:3000",
                 },
-              ],
+              ]),
+          ...(options.renewalUrl
+            ? [
+                {
+                  id: "5001",
+                  status: `Renew ${options.renewalUrl}`,
+                  inReplyToId: "5000",
+                  visibility: "direct",
+                  idempotencyKey: "authorization_renewal:event-1",
+                },
+              ]
+            : []),
+        ],
         faults,
+        registrations: 0,
+        revocations: 0,
       });
     }
     if (url.pathname === "/model/__test/state") {
@@ -283,9 +318,58 @@ describe("createLocalTestClient", () => {
       { id: "5000", kind: "creation_link", visibility: "direct" },
     ]);
     expect(state.mastodon.organizerOrigin).toBe("configured");
+    expect(state.mastodon.boostPageReads).toBe(1);
     expect(serialized).not.toContain("private-token");
     expect(serialized).not.toContain("idempotencyKey");
     expect(serialized).not.toContain("status");
+  });
+
+  it("configures engagement fixtures and exposes only safe collection state", async () => {
+    const client = createLocalTestClient({
+      externalFakeOrigin,
+      expectedWebOrigin,
+      fetch: createFakeFetch(),
+    });
+
+    await expect(
+      client.configureMastodon({
+        scenario: "supported-public",
+        organizerOrigin: "other",
+        engagementScenario: "reply-refresh",
+      }),
+    ).resolves.toMatchObject({
+      engagementScenario: "reply-refresh",
+      organizerOrigin: "other",
+      replyRefreshPending: true,
+    });
+
+    const state = await client.readState();
+    expect(state.mastodon).toMatchObject({
+      engagementScenario: "reply-refresh",
+      favoritePageReads: 0,
+      boostPageReads: 1,
+      replyContextReads: 0,
+      replyRefreshPending: true,
+    });
+    expect(JSON.stringify(state)).not.toContain("private-reply-fixture");
+  });
+
+  it("returns a renewal URL through the typed boundary without exposing it in state", async () => {
+    const renewalUrl = `${expectedWebOrigin}/zh-CN/renew/private-renewal-token`;
+    const client = createLocalTestClient({
+      externalFakeOrigin,
+      expectedWebOrigin,
+      fetch: createFakeFetch({ renewalUrl }),
+    });
+
+    await expect(client.waitForRenewalLink()).resolves.toEqual({ renewalUrl });
+    const state = await client.readState();
+    expect(state.mastodon.publications).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "authorization_renewal" }),
+      ]),
+    );
+    expect(JSON.stringify(state)).not.toContain("private-renewal-token");
   });
 
   it("honors an already-aborted operation", async () => {
@@ -318,22 +402,21 @@ describe("createLocalTestClient", () => {
     await expect(
       client.configureMastodonFault({
         origin: "other",
-        phase: "favorite_page",
+        phase: "reply_context",
         kind: "rate_limit",
         remaining: 2,
         retryAfterSeconds: 30,
-        cursor: "favorite-page-2",
       }),
     ).resolves.toMatchObject({
       origin: "other",
-      phase: "favorite_page",
+      phase: "reply_context",
       kind: "rate_limit",
       hits: 0,
     });
     await expect(
       client.clearMastodonFault({
         origin: "other",
-        phase: "favorite_page",
+        phase: "reply_context",
       }),
     ).resolves.toMatchObject({ faults: [] });
   });

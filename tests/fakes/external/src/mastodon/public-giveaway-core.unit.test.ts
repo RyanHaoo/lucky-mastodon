@@ -255,7 +255,7 @@ describe("deterministic Mastodon creation fake", () => {
     await expect(response.json()).resolves.toMatchObject({
       id: mastodonFakeIds.botAccount,
       username: "lucky_bot",
-      acct: "lucky_bot",
+      acct: "lucky_bot@configured.test",
       bot: true,
     });
   });

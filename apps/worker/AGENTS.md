@@ -43,10 +43,20 @@ operational liveness interface only.
   post after Mastodon's idempotency retention is no longer sufficient.
   Authentication, permission, validation, missing-resource, compatibility, and
   safety failures terminate immediately without outage retry.
-- Favorites, organizer blocks, health checks, exact target revalidation,
-  renewal warnings, revocation, and cleanup use only the event's required
-  connection and global organizer/target identities. Operator blocks apply to
-  new setup and renewal, not existing-token freeze work.
+- Favorite and boost pages, reply context, organizer blocks, health checks,
+  exact target revalidation, renewal warnings, revocation, and cleanup use only
+  the event's required connection and global organizer/target identities.
+  Operator blocks apply to new setup and renewal, not existing-token freeze
+  work.
+- Candidate freezing advances through blocks and selected favorite, boost, and
+  reply phases in canonical order with source-tagged durable progress. Union
+  identities across sources, then exclude the organizer, event-bound Bot, and
+  blocked accounts. Fail closed above 4,095 eligible accounts or on saturated
+  reply context.
+- Reply collection may project only status ID, parent ID, visibility, and author
+  identity. Never persist, log, diagnose, or pass reply content beyond the
+  transport parser. Honor bounded async refresh before committing the reply
+  phase.
 - Use `MASTODON_ORIGIN` for canonical status/account URLs and
   `MASTODON_API_ORIGIN` only as an optional configured-origin REST/WebSocket
   transport override. Other instance connections retain guarded HTTPS

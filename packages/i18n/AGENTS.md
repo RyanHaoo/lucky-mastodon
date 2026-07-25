@@ -25,6 +25,10 @@ messages/<locale>/worker.json
 - Keep `next-intl` integration, routing, navigation wrappers, request configuration, and module augmentation in `apps/web`.
 - Do not add dependencies on Next.js, React, Express, or other application frameworks.
 - Domain code should return structured codes and data; applications select and render localized messages at their boundaries.
+- Eligibility catalogs define favorite, boost, and reply labels plus one shared
+  inclusive-OR formatter contract used by public web details and Worker Bot
+  announcements. Canonical rule ordering belongs to domain data, not translated
+  copy; even a single rule must remain explicit.
 - Instance compatibility, identity, denial, renewal, retry-exhaustion, and
   cleanup states map stable content-free codes to catalog keys. Copy must not
   expose origins, provisioning kinds, provider errors, tokens, callbacks, block

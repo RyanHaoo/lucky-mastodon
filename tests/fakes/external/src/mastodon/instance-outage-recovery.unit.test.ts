@@ -208,6 +208,69 @@ describe("Mastodon instance outage controls", () => {
     await expect(favorites.json()).resolves.toHaveLength(1);
   });
 
+  it.each([
+    ["boost_page", "maintenance", "reblogged_by", 503],
+    ["reply_context", "permanent_rejection", "context", 403],
+  ] as const)(
+    "scopes %s %s failures to the selected engagement source",
+    async (phase, kind, endpoint, expectedStatus) => {
+      const { baseUrl } = await startFake();
+      await configureFault(baseUrl, {
+        origin: "other",
+        phase,
+        kind,
+        remaining: 1,
+      });
+      const headers = {
+        authorization: `Bearer ${mastodonFakeTokens.organizer}`,
+        "x-lucky-mastodon-test-origin": otherOrigin,
+      };
+      const targetId = mastodonFakeIds.remoteTargetStatus;
+
+      const unaffected = await fetch(
+        `${baseUrl}/api/v1/statuses/${targetId}/favourited_by`,
+        { headers },
+      );
+      const affected = await fetch(
+        `${baseUrl}/api/v1/statuses/${targetId}/${endpoint}`,
+        { headers },
+      );
+
+      expect(unaffected.status).toBe(200);
+      expect(affected.status).toBe(expectedStatus);
+    },
+  );
+
+  it("streams a reply response beyond the production 64 MiB guard", async () => {
+    const { baseUrl } = await startFake();
+    await configureFault(baseUrl, {
+      origin: "configured",
+      phase: "reply_context",
+      kind: "oversized_response",
+      remaining: 1,
+    });
+    const response = await fetch(
+      `${baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}/context`,
+      {
+        headers: {
+          authorization: `Bearer ${mastodonFakeTokens.organizer}`,
+        },
+      },
+    );
+    expect(response.status).toBe(200);
+    if (!response.body) throw new Error("Expected an oversized response body.");
+
+    const reader = response.body.getReader();
+    let received = 0;
+    while (received <= 64 * 1_024 * 1_024) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      received += chunk.value.byteLength;
+    }
+    await reader.cancel();
+    expect(received).toBeGreaterThan(64 * 1_024 * 1_024);
+  });
+
   it("disconnects and reconnects the notification stream on demand", async () => {
     const { baseUrl } = await startFake();
     const first = await openNotificationStream(baseUrl);

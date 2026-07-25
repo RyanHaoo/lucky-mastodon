@@ -45,6 +45,7 @@ async function main(): Promise<void> {
     await runner.run(process.execPath, playwrightArguments, {
       environment: {
         EXTERNAL_FAKE_ORIGIN: context.externalFakeOrigin,
+        MASTODON_CONTROL_ORIGIN: context.mastodonControlOrigin,
         PLAYWRIGHT_BASE_URL: webOrigin,
         PLAYWRIGHT_DATABASE_URL: context.databaseUrl,
         PLAYWRIGHT_OTHER_MASTODON_ORIGIN: context.otherMastodonOrigin,

@@ -1,4 +1,5 @@
 import {
+  isMastodonEngagementScenarioName,
   isMastodonFaultConfiguration,
   isMastodonFaultKind,
   isMastodonFaultPhase,
@@ -6,6 +7,7 @@ import {
   isModelScenarioName,
   type MastodonScenarioSnapshot,
   type ModelScenarioSnapshot,
+  mastodonEngagementScenarioNames,
   mastodonFaultFamilies,
   mastodonFaultFamilyForPhase,
   mastodonFaultKinds,
@@ -21,6 +23,9 @@ describe("external fake contracts", () => {
     expect(mastodonScenarioNames).toContain("authorization-invalid");
     expect(isMastodonScenarioName("supported-unlisted")).toBe(true);
     expect(isMastodonScenarioName("not-a-scenario")).toBe(false);
+    expect(mastodonEngagementScenarioNames).toContain("all-overlap");
+    expect(isMastodonEngagementScenarioName("reply-refresh")).toBe(true);
+    expect(isMastodonEngagementScenarioName("reply-content")).toBe(false);
   });
 
   it("exports canonical model scenario names and guard", () => {
@@ -36,6 +41,8 @@ describe("external fake contracts", () => {
         "notification_list",
         "oauth_token",
         "favorite_page",
+        "boost_page",
+        "reply_context",
         "publication",
         "publication_reconciliation",
       ]),
@@ -51,6 +58,7 @@ describe("external fake contracts", () => {
         "permanent_rejection",
         "partial_page",
         "idempotency_expired",
+        "oversized_response",
       ]),
     );
     expect(mastodonFaultFamilies).toContain("organizer_freeze");
@@ -60,6 +68,10 @@ describe("external fake contracts", () => {
     expect(mastodonFaultFamilyForPhase("publication")).toBe("bot_publication");
     expect(mastodonFaultFamilyForPhase("oauth_token")).toBe(
       "organizer_authorization",
+    );
+    expect(mastodonFaultFamilyForPhase("boost_page")).toBe("organizer_freeze");
+    expect(mastodonFaultFamilyForPhase("reply_context")).toBe(
+      "organizer_freeze",
     );
     expect(isMastodonFaultPhase("favorite_page")).toBe(true);
     expect(isMastodonFaultKind("accepted_then_lost")).toBe(true);
@@ -85,6 +97,20 @@ describe("external fake contracts", () => {
     expect(
       isMastodonFaultConfiguration({
         origin: "configured",
+        phase: "reply_context",
+        kind: "oversized_response",
+      }),
+    ).toBe(true);
+    expect(
+      isMastodonFaultConfiguration({
+        origin: "configured",
+        phase: "target_read",
+        kind: "oversized_response",
+      }),
+    ).toBe(false);
+    expect(
+      isMastodonFaultConfiguration({
+        origin: "configured",
         phase: "target_read",
         kind: "timeout",
         delayMs: 60_001,
@@ -95,8 +121,13 @@ describe("external fake contracts", () => {
   it("exposes stable snapshot shapes without store implementations", () => {
     expectTypeOf<MastodonScenarioSnapshot>().toMatchTypeOf<{
       scenario: (typeof mastodonScenarioNames)[number];
+      engagementScenario: (typeof mastodonEngagementScenarioNames)[number];
       organizerOrigin: "configured" | "other";
       notificationEmissions: number;
+      favoritePageReads: number;
+      boostPageReads: number;
+      replyContextReads: number;
+      replyRefreshPending: boolean;
       publicationAttempts: number;
       publications: readonly unknown[];
       registrations: number;

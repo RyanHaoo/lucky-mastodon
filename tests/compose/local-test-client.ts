@@ -1,9 +1,11 @@
 import {
+  isMastodonEngagementScenarioName,
   isMastodonFaultConfiguration,
   isMastodonFaultPhase,
   isMastodonOrganizerOrigin,
   isMastodonScenarioName,
   isModelScenarioName,
+  type MastodonEngagementScenarioName,
   type MastodonFaultConfiguration,
   type MastodonFaultPhase,
   type MastodonFaultSnapshot,
@@ -15,6 +17,7 @@ import {
 } from "@lucky-mastodon/external-fakes/contracts";
 
 export type {
+  MastodonEngagementScenarioName,
   MastodonFaultConfiguration,
   MastodonFaultFamily,
   MastodonFaultKind,
@@ -52,6 +55,7 @@ export type LocalTestClientErrorCode =
   | "ABORTED"
   | "CREATION_LINK_TIMEOUT"
   | "CREATION_URL_ORIGIN_MISMATCH"
+  | "RENEWAL_LINK_TIMEOUT"
   | "FAKE_REQUEST_FAILED"
   | "INVALID_OPTIONS"
   | "INVALID_SCENARIO"
@@ -88,6 +92,7 @@ export interface ConfigureModelInput {
 export interface PrepareCreationFlowInput {
   readonly organizerOrigin: MastodonOrganizerOrigin;
   readonly mastodonScenario: CreationMastodonScenarioName;
+  readonly engagementScenario?: MastodonEngagementScenarioName;
   readonly model: ConfigureModelInput;
   readonly signal?: AbortSignal;
 }
@@ -100,17 +105,30 @@ export interface PrepareUnsupportedFlowInput {
 
 export interface SanitizedMastodonPublication {
   readonly id: string;
-  readonly kind: "creation_link" | "unsupported_feedback" | "other";
+  readonly kind:
+    | "creation_link"
+    | "event_notification"
+    | "result_notification"
+    | "authorization_renewal"
+    | "unsupported_feedback"
+    | "other";
   readonly visibility: MastodonScenarioSnapshot["publications"][number]["visibility"];
 }
 
 export interface SanitizedLocalTestState {
   readonly mastodon: {
     readonly scenario: MastodonScenarioName;
+    readonly engagementScenario: MastodonEngagementScenarioName;
     readonly organizerOrigin: MastodonOrganizerOrigin;
     readonly notificationEmissions: number;
+    readonly favoritePageReads: number;
+    readonly boostPageReads: number;
+    readonly replyContextReads: number;
+    readonly replyRefreshPending: boolean;
     readonly publicationAttempts: number;
     readonly publicationCount: number;
+    readonly registrations: number;
+    readonly revocations: number;
     readonly publications: readonly SanitizedMastodonPublication[];
     readonly faults: readonly {
       readonly origin: MastodonOrganizerOrigin;
@@ -132,6 +150,7 @@ export interface LocalTestClient {
   configureMastodon(input: {
     readonly scenario: MastodonScenarioName;
     readonly organizerOrigin: MastodonOrganizerOrigin;
+    readonly engagementScenario?: MastodonEngagementScenarioName;
     readonly preserveState?: boolean;
   }): Promise<MastodonScenarioSnapshot>;
   configureMastodonFault(
@@ -147,6 +166,9 @@ export interface LocalTestClient {
   waitForCreationLink(input?: {
     readonly signal?: AbortSignal;
   }): Promise<{ creationUrl: string }>;
+  waitForRenewalLink(input?: {
+    readonly signal?: AbortSignal;
+  }): Promise<{ renewalUrl: string }>;
   readState(): Promise<SanitizedLocalTestState>;
 }
 
@@ -300,11 +322,14 @@ export function createLocalTestClient(
   async function configureMastodon(input: {
     readonly scenario: MastodonScenarioName;
     readonly organizerOrigin: MastodonOrganizerOrigin;
+    readonly engagementScenario?: MastodonEngagementScenarioName;
     readonly preserveState?: boolean;
   }): Promise<MastodonScenarioSnapshot> {
     if (
       !isMastodonScenarioName(input.scenario) ||
-      !isMastodonOrganizerOrigin(input.organizerOrigin)
+      !isMastodonOrganizerOrigin(input.organizerOrigin) ||
+      (input.engagementScenario !== undefined &&
+        !isMastodonEngagementScenarioName(input.engagementScenario))
     ) {
       throw new LocalTestClientError(
         "INVALID_SCENARIO",
@@ -386,17 +411,20 @@ export function createLocalTestClient(
     return {
       mastodon: {
         scenario: mastodon.scenario,
+        engagementScenario: mastodon.engagementScenario,
         organizerOrigin: mastodon.organizerOrigin,
         notificationEmissions: mastodon.notificationEmissions,
+        favoritePageReads: mastodon.favoritePageReads,
+        boostPageReads: mastodon.boostPageReads,
+        replyContextReads: mastodon.replyContextReads,
+        replyRefreshPending: mastodon.replyRefreshPending,
         publicationAttempts: mastodon.publicationAttempts,
         publicationCount: mastodon.publications.length,
+        registrations: mastodon.registrations,
+        revocations: mastodon.revocations,
         publications: mastodon.publications.map((publication) => ({
           id: publication.id,
-          kind: publication.idempotencyKey?.includes(":creation_link:")
-            ? "creation_link"
-            : publication.idempotencyKey?.includes(":unsupported_feedback:")
-              ? "unsupported_feedback"
-              : "other",
+          kind: classifyPublicationKind(publication.idempotencyKey),
           visibility: publication.visibility,
         })),
         faults: mastodon.faults.map((fault) => ({
@@ -413,7 +441,10 @@ export function createLocalTestClient(
 
   async function waitUntil<T>(
     probe: () => Promise<T | undefined>,
-    code: "CREATION_LINK_TIMEOUT" | "WORKER_SUBSCRIPTION_TIMEOUT",
+    code:
+      | "CREATION_LINK_TIMEOUT"
+      | "RENEWAL_LINK_TIMEOUT"
+      | "WORKER_SUBSCRIPTION_TIMEOUT",
     signal?: AbortSignal,
   ): Promise<T> {
     const deadline = clock.now() + timeoutMs;
@@ -448,6 +479,7 @@ export function createLocalTestClient(
       configureMastodon({
         scenario: input.mastodonScenario,
         organizerOrigin: input.organizerOrigin,
+        engagementScenario: input.engagementScenario,
       }),
       configureModel(input.model),
     ]);
@@ -524,6 +556,39 @@ export function createLocalTestClient(
     return { creationUrl: creationUrl.href };
   }
 
+  async function waitForRenewalLink(
+    input: { readonly signal?: AbortSignal } = {},
+  ): Promise<{ renewalUrl: string }> {
+    const publication = await waitUntil(
+      async () => {
+        const state = await requestJson<MastodonScenarioSnapshot>(
+          "/mastodon/__test/state",
+          { signal: input.signal },
+        );
+        return state.publications.find((candidate) =>
+          candidate.idempotencyKey?.startsWith("authorization_renewal:"),
+        );
+      },
+      "RENEWAL_LINK_TIMEOUT",
+      input.signal,
+    );
+    const match = publication.status.match(/https?:\/\/[^\s<>"']+/u);
+    if (!match) {
+      throw new LocalTestClientError(
+        "FAKE_REQUEST_FAILED",
+        "Renewal publication did not contain a URL.",
+      );
+    }
+    const renewalUrl = new URL(match[0]);
+    if (renewalUrl.origin !== expectedWebOrigin.origin) {
+      throw new LocalTestClientError(
+        "CREATION_URL_ORIGIN_MISMATCH",
+        "Renewal URL did not use the generated local web origin.",
+      );
+    }
+    return { renewalUrl: renewalUrl.href };
+  }
+
   async function prepareUnsupportedFlow(
     input: PrepareUnsupportedFlowInput,
   ): Promise<void> {
@@ -583,5 +648,25 @@ export function createLocalTestClient(
     prepareUnsupportedFlow,
     readState,
     waitForCreationLink,
+    waitForRenewalLink,
   };
+}
+
+function classifyPublicationKind(
+  idempotencyKey: string | null,
+): SanitizedMastodonPublication["kind"] {
+  if (idempotencyKey?.includes(":creation_link:")) return "creation_link";
+  if (idempotencyKey?.includes(":event_notification:")) {
+    return "event_notification";
+  }
+  if (idempotencyKey?.includes(":result_notification:")) {
+    return "result_notification";
+  }
+  if (idempotencyKey?.startsWith("authorization_renewal:")) {
+    return "authorization_renewal";
+  }
+  if (idempotencyKey?.includes(":unsupported_feedback:")) {
+    return "unsupported_feedback";
+  }
+  return "other";
 }

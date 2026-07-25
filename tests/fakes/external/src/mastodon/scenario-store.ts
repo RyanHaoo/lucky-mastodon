@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
   CapturedMastodonPublication,
+  MastodonEngagementScenarioName,
   MastodonFaultConfiguration,
   MastodonFaultPhase,
   MastodonFaultSnapshot,
@@ -217,6 +218,7 @@ export function isMastodonVisibility(
 
 export class MastodonScenarioStore {
   private scenario: MastodonScenarioName = "supported-public";
+  private engagementScenario: MastodonEngagementScenarioName = "favorite";
   private organizerOrigin: MastodonOrganizerOrigin = "configured";
   private publications: CapturedMastodonPublication[] = [];
   private readonly publicationsByIdempotencyKey = new Map<
@@ -226,6 +228,9 @@ export class MastodonScenarioStore {
   private pendingAuthorization: PendingAuthorization | undefined;
   private readonly notificationListeners = new Set<() => number>();
   private notificationEmissions = 0;
+  private favoritePageReads = 0;
+  private boostPageReads = 0;
+  private replyContextReads = 0;
   private publicationAttempts = 0;
   private registrationSequence = 0;
   private revocationCount = 0;
@@ -242,13 +247,18 @@ export class MastodonScenarioStore {
   reset(
     scenario: MastodonScenarioName = "supported-public",
     organizerOrigin: MastodonOrganizerOrigin = "configured",
+    engagementScenario: MastodonEngagementScenarioName = "favorite",
   ): void {
     this.scenario = scenario;
     this.organizerOrigin = organizerOrigin;
+    this.engagementScenario = engagementScenario;
     this.publications = [];
     this.publicationsByIdempotencyKey.clear();
     this.pendingAuthorization = undefined;
     this.notificationEmissions = 0;
+    this.favoritePageReads = 0;
+    this.boostPageReads = 0;
+    this.replyContextReads = 0;
     this.publicationAttempts = 0;
     this.registrationSequence = 0;
     this.revocationCount = 0;
@@ -261,6 +271,8 @@ export class MastodonScenarioStore {
   setScenario(
     scenario: MastodonScenarioName,
     organizerOrigin: MastodonOrganizerOrigin = this.organizerOrigin,
+    engagementScenario: MastodonEngagementScenarioName = this
+      .engagementScenario,
   ): void {
     this.restoreConfiguredCanonicalUris =
       this.scenario === "actor-uri-missing" &&
@@ -268,13 +280,21 @@ export class MastodonScenarioStore {
       organizerOrigin === "configured";
     this.scenario = scenario;
     this.organizerOrigin = organizerOrigin;
+    this.engagementScenario = engagementScenario;
   }
 
   snapshot(): MastodonScenarioSnapshot {
     return {
       scenario: this.scenario,
+      engagementScenario: this.engagementScenario,
       organizerOrigin: this.organizerOrigin,
       notificationEmissions: this.notificationEmissions,
+      favoritePageReads: this.favoritePageReads,
+      boostPageReads: this.boostPageReads,
+      replyContextReads: this.replyContextReads,
+      replyRefreshPending:
+        this.engagementScenario === "reply-refresh" &&
+        this.replyContextReads === 0,
       publicationAttempts: this.publicationAttempts,
       publications: structuredClone(this.publications),
       registrations: this.registrations.size,
@@ -397,17 +417,19 @@ export class MastodonScenarioStore {
       this.getTargetAuthor(origin),
       this.getAuthorizedAccount(origin),
       ...this.getFavouriteAccounts(origin),
+      ...this.getBoostAccounts(origin),
+      ...this.getReplyAccounts(origin),
     ];
 
     return accounts.find((account) => account.id === id);
   }
 
-  getBotAccount(origin: string): MastodonAccountFixture {
+  getBotAccount(_origin: string): MastodonAccountFixture {
     return createAccount(
       mastodonFakeIds.botAccount,
       "lucky_bot",
-      "lucky_bot",
-      origin,
+      "lucky_bot@configured.test",
+      "https://configured.test",
       true,
     );
   }
@@ -727,13 +749,106 @@ export class MastodonScenarioStore {
     cursor: string | undefined,
     origin: string,
   ): { accounts: readonly MastodonAccountFixture[]; nextCursor?: string } {
+    this.favoritePageReads += 1;
     const accounts = this.getFavouriteAccounts(origin);
+    return this.paginateAccounts(
+      accounts,
+      cursor,
+      "favorite-page-2",
+      this.engagementScenario !== "limit-4095" &&
+        this.engagementScenario !== "limit-4096",
+    );
+  }
+
+  getBoostPage(
+    cursor: string | undefined,
+    origin: string,
+  ): { accounts: readonly MastodonAccountFixture[]; nextCursor?: string } {
+    this.boostPageReads += 1;
+    return this.paginateAccounts(
+      this.getBoostAccounts(origin),
+      cursor,
+      "boost-page-2",
+    );
+  }
+
+  getReplyContext(origin: string): {
+    readonly descendants: readonly MastodonStatusFixture[];
+    readonly asyncRefreshPending: boolean;
+  } {
+    this.replyContextReads += 1;
+    const target = this.getStatus(origin);
+    const accounts = this.getReplyAccounts(origin);
+    const directReply = (
+      account: MastodonAccountFixture,
+      index: number,
+      visibility: MastodonVisibility = "public",
+      parentId = target.id,
+    ): MastodonStatusFixture => ({
+      ...target,
+      id: `reply-${index}`,
+      uri: `${normalizeOrigin(origin)}/users/${account.username}/statuses/reply-${index}`,
+      url: `${normalizeOrigin(origin)}/@${account.username}/reply-${index}`,
+      in_reply_to_id: parentId,
+      in_reply_to_account_id: target.account.id,
+      visibility,
+      account,
+      content: `<p>private-reply-fixture-${index}</p>`,
+      mentions: [],
+    });
+    const descendants =
+      this.engagementScenario === "reply-saturated"
+        ? Array.from({ length: 4_096 }, (_, index) =>
+            directReply(
+              accounts[index] ?? this.createParticipant(origin, index),
+              index,
+            ),
+          )
+        : [
+            directReply(accounts[0] ?? this.createParticipant(origin, 0), 0),
+            directReply(
+              accounts[1] ?? this.createParticipant(origin, 1),
+              1,
+              "unlisted",
+            ),
+            directReply(
+              accounts[2] ?? this.createParticipant(origin, 2),
+              2,
+              "public",
+              "reply-0",
+            ),
+            directReply(
+              accounts[2] ?? this.createParticipant(origin, 2),
+              3,
+              "private",
+            ),
+            directReply(
+              accounts[3] ?? this.createParticipant(origin, 3),
+              4,
+              "direct",
+            ),
+            directReply(accounts[0] ?? this.createParticipant(origin, 0), 5),
+          ];
+    return {
+      descendants,
+      asyncRefreshPending:
+        this.engagementScenario === "reply-refresh" &&
+        this.replyContextReads === 1,
+    };
+  }
+
+  private paginateAccounts(
+    accounts: readonly MastodonAccountFixture[],
+    cursor: string | undefined,
+    nextCursor: string,
+    overlapBoundary = true,
+  ): { accounts: readonly MastodonAccountFixture[]; nextCursor?: string } {
     if (accounts.length === 0) {
       return { accounts: [] };
     }
 
-    if (cursor === "favorite-page-2") {
-      return { accounts: accounts.slice(1) };
+    if (cursor === nextCursor) {
+      return { accounts: accounts.slice(overlapBoundary ? 1 : 2) };
     }
 
     if (accounts.length === 1) {
@@ -742,7 +857,7 @@ export class MastodonScenarioStore {
 
     return {
       accounts: accounts.slice(0, 2),
-      nextCursor: "favorite-page-2",
+      nextCursor,
     };
   }
 
@@ -775,9 +890,19 @@ export class MastodonScenarioStore {
       return [];
     }
 
+    if (
+      this.engagementScenario === "limit-4095" ||
+      this.engagementScenario === "limit-4096"
+    ) {
+      const count = this.engagementScenario === "limit-4095" ? 4_095 : 4_096;
+      return Array.from({ length: count }, (_, index) =>
+        this.createParticipant(origin, index),
+      );
+    }
+
     const accounts = [
-      createAccount("2100", "participant_one", "participant_one", origin),
-      createAccount("2101", "participant_two", "participant_two", origin),
+      this.createParticipant(origin, 0),
+      this.createParticipant(origin, 1),
     ];
 
     if (
@@ -796,7 +921,48 @@ export class MastodonScenarioStore {
       );
     }
 
+    if (this.engagementScenario === "all-overlap") {
+      accounts.push(this.getTargetAuthor(origin), this.getBotAccount(origin));
+    }
+
     return accounts;
+  }
+
+  private getBoostAccounts(origin: string): readonly MastodonAccountFixture[] {
+    const accounts = [
+      this.createParticipant(origin, 0),
+      this.createParticipant(origin, 2),
+    ];
+    return this.engagementScenario === "all-overlap"
+      ? [...accounts, this.createParticipant(origin, 1)]
+      : accounts;
+  }
+
+  private getReplyAccounts(origin: string): readonly MastodonAccountFixture[] {
+    if (this.engagementScenario === "reply-saturated") {
+      return Array.from({ length: 4_096 }, (_, index) =>
+        this.createParticipant(origin, index),
+      );
+    }
+    return [
+      this.createParticipant(origin, 0),
+      this.createParticipant(origin, 3),
+      this.createParticipant(origin, 2),
+      this.createParticipant(origin, 1),
+    ];
+  }
+
+  private createParticipant(
+    origin: string,
+    index: number,
+  ): MastodonAccountFixture {
+    const suffix = ["one", "two", "three", "four"][index] ?? String(index + 1);
+    return createAccount(
+      String(2_100 + index),
+      `participant_${suffix}`,
+      `participant_${suffix}`,
+      origin,
+    );
   }
 
   private isValidCodeVerifier(

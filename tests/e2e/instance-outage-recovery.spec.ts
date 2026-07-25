@@ -4,18 +4,20 @@ import { expect, type Page, test } from "@playwright/test";
 import { Pool } from "pg";
 import {
   createLocalTestClient,
+  type MastodonEngagementScenarioName,
   type MastodonOrganizerOrigin,
 } from "../compose/local-test-client";
 
 const messages = getWebMessages("zh-CN").PublicGiveaway;
 const databaseUrl = requiredEnvironment("PLAYWRIGHT_DATABASE_URL");
 const externalFakeOrigin = requiredEnvironment("EXTERNAL_FAKE_ORIGIN");
+const mastodonControlOrigin = requiredEnvironment("MASTODON_CONTROL_ORIGIN");
 const otherMastodonOrigin = requiredEnvironment(
   "PLAYWRIGHT_OTHER_MASTODON_ORIGIN",
 );
 const webOrigin = requiredEnvironment("PLAYWRIGHT_BASE_URL");
 const client = createLocalTestClient({
-  externalFakeOrigin,
+  externalFakeOrigin: mastodonControlOrigin,
   expectedWebOrigin: webOrigin,
   timeoutMs: 120_000,
 });
@@ -198,7 +200,12 @@ test("resumes partial candidate freezing and keeps the draw when result publicat
 }) => {
   test.setTimeout(180_000);
   const title = `Recovered freeze ${Date.now()}`;
-  await openAuthorizedCreation(page, "other", "candidate-requires-randomness");
+  await openAuthorizedCreation(
+    page,
+    "other",
+    "candidate-requires-randomness",
+    "reply",
+  );
   await fillDraft(page, {
     title,
     deadline: formatLocalDateTime(
@@ -206,6 +213,7 @@ test("resumes partial candidate freezing and keeps the draw when result publicat
       "Asia/Shanghai",
     ),
     winnerCount: "1",
+    eligibilityRule: "reply",
   });
   await page
     .getByRole("button", { name: messages.confirmation.submit })
@@ -220,15 +228,20 @@ test("resumes partial candidate freezing and keeps the draw when result publicat
 
   await client.configureMastodonFault({
     origin: "other",
-    phase: "favorite_page",
+    phase: "reply_context",
     kind: "maintenance",
-    cursor: null,
   });
   await client.configureMastodonFault({
     origin: "configured",
     phase: "publication",
     kind: "permanent_rejection",
   });
+  await pool.query(
+    `UPDATE public_giveaways
+        SET deadline_at = now() - interval '1 second', updated_at = now()
+      WHERE event_id = $1`,
+    [event.eventId],
+  );
   await advanceJob("close_public_giveaway", event.eventId);
 
   await expect
@@ -241,7 +254,7 @@ test("resumes partial candidate freezing and keeps the draw when result publicat
 
   await client.clearMastodonFault({
     origin: "other",
-    phase: "favorite_page",
+    phase: "reply_context",
   });
   await advanceJob(
     "recover_instance_operation",
@@ -287,10 +300,12 @@ async function openAuthorizedCreation(
   page: Page,
   organizerOrigin: MastodonOrganizerOrigin,
   scenario: "supported-public" | "candidate-requires-randomness",
+  engagementScenario: MastodonEngagementScenarioName = "favorite",
 ): Promise<string> {
   const { creationUrl } = await client.prepareCreationFlow({
     organizerOrigin,
     mastodonScenario: scenario,
+    engagementScenario,
     model: { scenario: "complete" },
   });
   await page.goto(creationUrl);
@@ -335,7 +350,12 @@ async function authorizationCallback(
 
 async function fillDraft(
   page: Page,
-  input: { title: string; deadline: string; winnerCount: string },
+  input: {
+    title: string;
+    deadline: string;
+    winnerCount: string;
+    eligibilityRule?: "favorite" | "boost" | "reply";
+  },
 ): Promise<void> {
   await page.getByLabel(messages.confirmation.fields.title).fill(input.title);
   await page
@@ -345,7 +365,9 @@ async function fillDraft(
     .getByLabel(messages.confirmation.fields.winnerCount)
     .fill(input.winnerCount);
   await page
-    .getByRole("radio", { name: messages.confirmation.fields.favoriteOnly })
+    .getByRole("checkbox", {
+      name: messages.confirmation.fields[input.eligibilityRule ?? "favorite"],
+    })
     .check();
 }
 
@@ -357,13 +379,16 @@ async function resetDatabase(): Promise<void> {
         INTO table_list
         FROM pg_tables
        WHERE schemaname = 'public'
-         AND tablename <> 'mastodon_instance_connections';
+         AND tablename NOT IN ('mastodon_instance_connections', 'accounts');
       IF table_list IS NOT NULL THEN
         EXECUTE 'TRUNCATE TABLE ' || table_list || ' RESTART IDENTITY CASCADE';
       END IF;
     END $$;
     DELETE FROM mastodon_instance_connections
       WHERE credential_source = 'dynamic';
+    DELETE FROM accounts
+      WHERE canonical_actor_uri IS DISTINCT FROM
+        'https://configured.test/users/lucky_bot';
     DELETE FROM pgboss.job
       WHERE name IN ('lucky_mastodon_work', 'lucky_mastodon_dead_letter');
     INSERT INTO notification_checkpoints (

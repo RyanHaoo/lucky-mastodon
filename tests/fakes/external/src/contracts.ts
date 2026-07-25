@@ -31,6 +31,29 @@ export type MastodonOrganizerOrigin = (typeof mastodonOrganizerOrigins)[number];
 
 export type MastodonVisibility = "public" | "unlisted" | "private" | "direct";
 
+export const mastodonEngagementScenarioNames = [
+  "favorite",
+  "boost",
+  "reply",
+  "all-overlap",
+  "limit-4095",
+  "limit-4096",
+  "reply-refresh",
+  "reply-saturated",
+] as const;
+
+export type MastodonEngagementScenarioName =
+  (typeof mastodonEngagementScenarioNames)[number];
+
+export function isMastodonEngagementScenarioName(
+  value: unknown,
+): value is MastodonEngagementScenarioName {
+  return (
+    typeof value === "string" &&
+    mastodonEngagementScenarioNames.some((scenario) => scenario === value)
+  );
+}
+
 export const mastodonFaultPhases = [
   "stream_connect",
   "stream_active",
@@ -45,6 +68,8 @@ export const mastodonFaultPhases = [
   "target_read",
   "block_page",
   "favorite_page",
+  "boost_page",
+  "reply_context",
   "publication",
   "publication_reconciliation",
   "token_revoke",
@@ -62,6 +87,7 @@ export const mastodonFaultKinds = [
   "permanent_rejection",
   "partial_page",
   "idempotency_expired",
+  "oversized_response",
 ] as const;
 
 export type MastodonFaultKind = (typeof mastodonFaultKinds)[number];
@@ -102,8 +128,13 @@ export interface CapturedMastodonPublication {
 
 export interface MastodonScenarioSnapshot {
   readonly scenario: MastodonScenarioName;
+  readonly engagementScenario: MastodonEngagementScenarioName;
   readonly organizerOrigin: MastodonOrganizerOrigin;
   readonly notificationEmissions: number;
+  readonly favoritePageReads: number;
+  readonly boostPageReads: number;
+  readonly replyContextReads: number;
+  readonly replyRefreshPending: boolean;
   readonly publicationAttempts: number;
   readonly publications: readonly CapturedMastodonPublication[];
   readonly registrations: number;
@@ -190,10 +221,18 @@ export function isMastodonFaultConfiguration(
   ) {
     return false;
   }
+  if (
+    input.kind === "oversized_response" &&
+    input.phase !== "boost_page" &&
+    input.phase !== "reply_context"
+  ) {
+    return false;
+  }
   const pagedPhases: readonly MastodonFaultPhase[] = [
     "notification_list",
     "block_page",
     "favorite_page",
+    "boost_page",
     "publication_reconciliation",
   ];
   if (
@@ -229,6 +268,8 @@ export function mastodonFaultFamilyForPhase(
     case "target_read":
     case "block_page":
     case "favorite_page":
+    case "boost_page":
+    case "reply_context":
       return "organizer_freeze";
   }
 }

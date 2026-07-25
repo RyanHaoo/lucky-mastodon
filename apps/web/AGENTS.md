@@ -57,9 +57,12 @@ timeline.
   scope, replay, block, or replacement failure.
 - Treat stored Mastodon status content as untrusted HTML. Sanitize it on the
   server before converting it to React elements.
-- Keep deferred giveaway controls absent from the confirmation form. The server
-  action must reject unknown fields and any eligibility rule other than the
-  implemented favorite-only rule before persistence.
+- Eligibility uses one or more checkboxes from favorite, boost, and direct
+  reply. Parse repeated form values as a canonical non-empty rule array; reject
+  missing, empty, duplicated, unknown, malformed, or unavailable selections
+  before persistence. Never let model assistance select or change these rules.
+- Public and organizer-facing summaries always render the canonical selection
+  as an explicit localized inclusive OR, including single-rule events.
 - Keep model configuration and transport server-only. `LLM_API_TOKEN`, endpoint,
   model identifier, raw provider failures, prompts, and completions must never
   enter Client Component props, browser bundles, health output, or logs.

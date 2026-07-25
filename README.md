@@ -6,13 +6,14 @@ without manually collecting favorites, boosts, or eligible accounts.
 
 > [!WARNING]
 > Lucky Mastodon is in early development. The repository implements and tests
-> the narrow public/unlisted, favorite-only core path against local service
-> fakes, including optional host-configured AI form suggestions and idempotent
-> confirmation. The same organizer lifecycle is exercised with the organizer on
-> the Bot's instance and another instance. That unified lifecycle has completed
-> controlled live staging validation, including renewal through freeze,
-> credential cleanup, and verified Quicknet randomness. The broader MVP remains
-> incomplete, so it must not be used for real giveaways yet.
+> the public/unlisted core path with favorite, boost, direct-reply, and
+> inclusive-OR eligibility against local service fakes, including optional
+> host-configured AI form suggestions and idempotent confirmation. Representative
+> organizer lifecycles run with the organizer on the Bot's instance and another
+> instance. Favorite, boost, reply, and inclusive-OR behavior completed
+> controlled live staging validation across both organizer-origin
+> relationships, including verified Quicknet randomness. The broader MVP
+> remains incomplete, so it must not be used for real giveaways yet.
 
 ## How It Is Intended to Work
 
@@ -21,7 +22,7 @@ returns a private setup link, and the organizer reviews the event rules and
 grants authorization limited to that event.
 
 After the deadline, Lucky Mastodon collects the required interactions once and
-freezes the resulting candidate list, so later likes or boosts cannot rewrite
+freezes the resulting candidate list, so later favorites, boosts, or replies cannot rewrite
 the draw. When random selection is needed, it uses a future value from drand, a
 public randomness beacon that the organizer cannot choose after seeing the
 candidates. Public events publish the frozen list, selection rules, and drand
@@ -59,11 +60,11 @@ complete user-visible behavior and required verification are available.
 
 ### Core Public Path
 
-- [x] Start a public, favorite-only giveaway from a supported Bot mention and
+- [x] Start a public giveaway from a supported Bot mention and
       issue an expiring direct creation link.
 - [x] Complete connection-bound OAuth for organizers on supported instances and
       an explicit confirmation form with a
-      searchable offset-first timezone selector, favorite-rule selection, and
+      searchable offset-first timezone selector, explicit eligibility-rule selection, and
       optional host-configured AI suggestions that never submit the form.
 - [x] Keep public/unlisted creation idempotent across concurrent confirmation,
       lost responses, and retries of a consumed creation link.
@@ -87,8 +88,8 @@ complete user-visible behavior and required verification are available.
       including renewal and credential cleanup.
 - [x] Provide an explicit confirmation flow for title, deadline, winners,
       timezone, and interaction rules, with optional user-requested AI form help.
-- [ ] Support public and unlisted events using favorite, boost, AND, or OR
-      eligibility requirements.
+- [x] Support public and unlisted events using any non-empty inclusive-OR
+      combination of favorite, boost, and direct-reply eligibility.
 - [ ] Support private events using favorite-only participation without exposing
       public event or candidate information.
 - [ ] Allow organizers to edit supported fields or cancel before freezing begins,

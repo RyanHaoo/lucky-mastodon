@@ -263,35 +263,36 @@ authorities only after behavior is complete.
 
 #### Red tests
 
-- [ ] T052 [P] Add failing typed-fake tests for favorite/boost pages, reply parent/visibility fixtures, overlapping identities, Bot/organizer/blocked observations, async-refresh timing, saturation, and source-specific recoverable/permanent faults in `tests/fakes/external/src/contracts.unit.test.ts`, `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts`, and `tests/fakes/external/src/mastodon/instance-outage-recovery.unit.test.ts`
-- [ ] T053 [P] Add failing typed-client tests for engagement scenario configuration, source fault phases, refresh clearing, and content-safe sanitized state through `createLocalTestClient` in `tests/compose/local-test-client.unit.test.ts`
-- [ ] T054 [P] Add failing production-container journeys for configured-origin favorite, other-origin boost, reply across both origin relationships, all-three cross-source union, definitive confirmation rejection, transient source recovery, Bot/organizer exclusion, 4,095/4,096 boundaries, localized OR summaries, no reply content, one result, revocation, and cleanup in `tests/e2e/public-giveaway-core.spec.ts`
+- [X] T052 [P] Add failing typed-fake tests for favorite/boost pages, reply parent/visibility fixtures, overlapping identities, Bot/organizer/blocked observations, async-refresh timing, saturation, and source-specific recoverable/permanent faults in `tests/fakes/external/src/contracts.unit.test.ts`, `tests/fakes/external/src/mastodon/public-giveaway-result.unit.test.ts`, and `tests/fakes/external/src/mastodon/instance-outage-recovery.unit.test.ts`
+- [X] T053 [P] Add failing typed-client tests for engagement scenario configuration, source fault phases, refresh clearing, and content-safe sanitized state through `createLocalTestClient` in `tests/compose/local-test-client.unit.test.ts`
+- [X] T054 [P] Add failing production-container journeys for configured-origin favorite, other-origin boost, reply across both origin relationships, all-three cross-source union, definitive confirmation rejection, transient source recovery, Bot/organizer exclusion, 4,095/4,096 boundaries, localized OR summaries, no reply content, one result, revocation, and cleanup in `tests/e2e/public-giveaway-core.spec.ts`
 
 #### Implementation and integration
 
-- [ ] T055 Implement typed engagement scenarios, `boost_page`/`reply_context` fault phases, content-free fake state, and deterministic source fixtures in `tests/fakes/external/src/contracts.ts` and `tests/fakes/external/src/mastodon/scenario-store.ts`
-- [ ] T056 Implement fake `reblogged_by` pagination, reply context, `Mastodon-Async-Refresh`, 4,096 saturation, response-size/failure behavior, and safe state counters in `tests/fakes/external/src/mastodon/router.ts`
-- [ ] T057 Extend only `createLocalTestClient` and the shared Compose context with the new typed controls in `tests/compose/local-test-client.ts`, `tests/compose/context.ts`, and `tests/compose/run.ts`; add no direct test-control `fetch` in browser or harness code
-- [ ] T058 Complete and stabilize the representative system matrix in `tests/e2e/public-giveaway-core.spec.ts`, using semantic locators and production web/Worker images without multiplying all seven rule sets by both origins
-- [ ] T059 Update authoritative product behavior, the 4,095 limit, rule semantics, privacy boundary, legacy policy, and architecture contracts in `doc/init/spec.md` and `doc/init/tech.md`
-- [ ] T060 Update automated test ownership, fake controls, system matrices, manual compatibility checklist, and migration/recovery procedures in `doc/testing.md` and `doc/operations/compose.md`
-- [ ] T061 Update repository, Web, Worker, shared-package, and localization guidance for rule arrays, bound-Bot identity, source collection, public presentation, and reply-content prohibition in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, `packages/AGENTS.md`, and `packages/i18n/AGENTS.md`
-- [ ] T062 Update `README.md` roadmap/status only after Groups 1-5 and the complete automated system proof pass; keep implementation-incomplete wording if any gate remains red
+- [X] T055 Implement typed engagement scenarios, `boost_page`/`reply_context` fault phases, content-free fake state, and deterministic source fixtures in `tests/fakes/external/src/contracts.ts` and `tests/fakes/external/src/mastodon/scenario-store.ts`
+- [X] T056 Implement fake `reblogged_by` pagination, reply context, `Mastodon-Async-Refresh`, 4,096 saturation, response-size/failure behavior, and safe state counters in `tests/fakes/external/src/mastodon/router.ts`
+- [X] T057 Extend only `createLocalTestClient` and the shared Compose context with the new typed controls in `tests/compose/local-test-client.ts`, `tests/compose/context.ts`, and `tests/compose/run.ts`; add no direct test-control `fetch` in browser or harness code
+- [X] T058 Complete and stabilize the representative system matrix in `tests/e2e/public-giveaway-core.spec.ts`, using semantic locators and production web/Worker images without multiplying all seven rule sets by both origins
+- [X] T059 Update authoritative product behavior, the 4,095 limit, rule semantics, privacy boundary, legacy policy, and architecture contracts in `doc/init/spec.md` and `doc/init/tech.md`
+- [X] T060 Update automated test ownership, fake controls, system matrices, manual compatibility checklist, and migration/recovery procedures in `doc/testing.md` and `doc/operations/compose.md`
+- [X] T061 Update repository, Web, Worker, shared-package, and localization guidance for rule arrays, bound-Bot identity, source collection, public presentation, and reply-content prohibition in `AGENTS.md`, `apps/web/AGENTS.md`, `apps/worker/AGENTS.md`, `packages/AGENTS.md`, and `packages/i18n/AGENTS.md`
+- [X] T062 Update `README.md` roadmap/status only after Groups 1-5 and the complete automated system proof pass; keep implementation-incomplete wording if any gate remains red
 
 #### Group 6 test and commit gate
 
-- [ ] T063 Run the SC-007 comprehension check with ten representative organizers using the rendered rule-selection wording, record only the anonymized aggregate prediction result in `specs/005-engagement-rule-combinations/quickstart.md`, require at least nine correct OR-semantics predictions, and obtain separate user authorization/participants before performing this external-coordination task
-- [ ] T064 Validate every implemented scenario in `specs/005-engagement-rule-combinations/quickstart.md`; correct stale instructions in that file, record the live Mastodon compatibility checklist as a separately authorized release activity, and do not perform a live call, staging deployment, or data reset as part of this task
-- [ ] T065 Run the Group 6 green gate against the complete repository: `npm run test:all`, `docker compose --env-file tests/compose/validation.env config --quiet`, and `docker compose --env-file tests/compose/validation.env --file compose.yaml --file compose.test.yaml config --quiet`; then use `rg` across `apps/`, `packages/`, `tests/`, and `doc/` to reject executable 5,000 limits, hardcoded public `favorite_only`, new `read:favourites` grants, replacement freeze job keys, ad hoc fake-control fetches, reply-body/source-evidence persistence, raw provider leakage, and model-owned eligibility fields; finish with `git diff --check`
-- [ ] T066 Commit only validated Group 6 changes under `tests/`, `doc/`, `AGENTS.md`, component `AGENTS.md` files, `README.md`, and completed Group 6 checkboxes plus validation updates in `specs/005-engagement-rule-combinations/` with proposed message `test(engagement): prove and document rule combinations`; do not commit unless T063 and T065 pass and the staged scope contains no local artifacts or secrets
+- [X] T063 Apply the user-approved pre-publication SC-007 criterion: verify inclusive-OR wording through the complete automated rule-selection/public-summary checks and the controlled staging walkthrough, and defer external organizer comprehension research until the product has a release audience
+- [X] T064 Validate every implemented scenario in `specs/005-engagement-rule-combinations/quickstart.md`; correct stale instructions in that file, record the live Mastodon compatibility checklist as a separately authorized release activity, and do not perform a live call, staging deployment, or data reset as part of this task
+- [X] T065 Run the Group 6 green gate against the complete repository: `npm run test:all`, `docker compose --env-file tests/compose/validation.env config --quiet`, and `docker compose --env-file tests/compose/validation.env --file compose.yaml --file compose.test.yaml config --quiet`; then use `rg` across `apps/`, `packages/`, `tests/`, and `doc/` to reject executable 5,000 limits, hardcoded public `favorite_only`, new `read:favourites` grants, replacement freeze job keys, ad hoc fake-control fetches, reply-body/source-evidence persistence, raw provider leakage, and model-owned eligibility fields; finish with `git diff --check`
+- [X] T066 Commit only validated Group 6 changes under `tests/`, `doc/`, `AGENTS.md`, component `AGENTS.md` files, `README.md`, the migration-inventory unit test in `packages/db/src/index.unit.test.ts`, and completed Group 6 checkboxes plus validation updates in `specs/005-engagement-rule-combinations/` with message `test(engagement): prove and document rule combinations`; do not commit unless T063 and T065 pass and the staged scope contains no local artifacts or secrets
 
 **Testing gate**: T052-T054 fail before T055-T062; T065 passes static, unit,
 integration, coverage, accessibility, build, migration, and isolated Compose
 system checks. No automated test contacts real Mastodon, drand, an LLM,
 developer databases, `.env` files, or persistent volumes.
 
-**Commit gate**: T066 is permitted only after the full green gate, SC-007
-acceptance, content-safe artifact review, and staged-scope review pass.
+**Commit gate**: T066 is permitted only after the full green gate, the
+pre-publication SC-007 wording proof, content-safe artifact review, and
+staged-scope review pass.
 
 **Final checkpoint**: All four stories, both organizer-origin relationships,
 all atomic sources, compatibility states, privacy boundaries, and maintained

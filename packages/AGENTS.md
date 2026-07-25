@@ -34,6 +34,14 @@ This guide applies to `packages/*`. Read the repository-level [agent guide](../A
   set plus `read:search`. Business attempts bind the selected set: direct status
   reads and renewal use base scopes, while exact URL search is permitted only
   when no bound status representation exists.
+- Domain eligibility is a canonical non-empty array over favorite, boost, and
+  reply with inclusive-OR semantics and one candidacy per identity. Database
+  records persist source-neutral observations, source-tagged progress, the
+  event-bound Bot identity, and an explicit legacy-favorite policy only where
+  compatibility requires it.
+- Shared Mastodon reply adapters enforce the 30-second and 64 MiB guards and
+  return content-free reply projections. No package contract or persistence
+  shape may carry reply bodies or durable per-source evidence after union.
 - Public database read models may expose application-neutral view contracts,
   but they must project only persisted public data and enforce redaction before
   app rendering.

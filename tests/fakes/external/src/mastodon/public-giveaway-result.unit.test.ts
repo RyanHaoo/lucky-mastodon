@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { createExternalFakeApp } from "../app.js";
+import type { MastodonEngagementScenarioName } from "../contracts.js";
 import { createExternalFakeServer } from "../server.js";
 import { createMastodonRouter } from "./router.js";
 import {
@@ -38,11 +39,12 @@ async function selectScenario(
   baseUrl: string,
   scenario: MastodonScenarioName,
   organizerOrigin: "configured" | "other" = "configured",
+  engagementScenario: MastodonEngagementScenarioName = "favorite",
 ): Promise<void> {
   const response = await fetch(`${baseUrl}/mastodon/__test/scenario`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ scenario, organizerOrigin }),
+    body: JSON.stringify({ scenario, organizerOrigin, engagementScenario }),
   });
   expect(response.status).toBe(200);
 }
@@ -79,6 +81,21 @@ afterEach(async () => {
 });
 
 describe("deterministic Mastodon result fake", () => {
+  it("exposes the configured Bot canonical actor URI over credential verification", async () => {
+    const baseUrl = await startFake();
+    const response = await fetch(
+      `${baseUrl}/api/v1/accounts/verify_credentials`,
+      {
+        headers: { authorization: `Bearer ${mastodonFakeTokens.bot}` },
+      },
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      acct: "lucky_bot@configured.test",
+      uri: "https://configured.test/users/lucky_bot",
+    });
+  });
+
   it("serves origin-bound status, favorites, blocks, and idempotent revocation", async () => {
     const otherOrigin = "https://organizer.other.test";
     const baseUrl = await startFake(otherOrigin);
@@ -207,5 +224,108 @@ describe("deterministic Mastodon result fake", () => {
     expect(statusResponse.status).toBe(200);
     expect(favoritesResponse.status).toBe(503);
     expect(blocksResponse.status).toBe(200);
+  });
+
+  it("serves paginated boosts with deterministic cross-source overlap", async () => {
+    const baseUrl = await startFake();
+    await selectScenario(
+      baseUrl,
+      "candidate-requires-randomness",
+      "configured",
+      "all-overlap",
+    );
+    const headers = {
+      authorization: `Bearer ${mastodonFakeTokens.organizer}`,
+    };
+
+    const favorites = await collectFavorites(baseUrl);
+    const boostResponse = await fetch(
+      `${baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}/reblogged_by`,
+      { headers },
+    );
+    const boosts = (await boostResponse.json()) as MastodonAccountFixture[];
+    const blocksResponse = await fetch(`${baseUrl}/api/v1/blocks`, { headers });
+    const blocks = (await blocksResponse.json()) as MastodonAccountFixture[];
+
+    expect(boostResponse.headers.get("link")).toContain("boost-page-2");
+    expect(favorites[0]?.id).toBe(boosts[0]?.id);
+    expect(favorites.map((account) => account.id)).toEqual(
+      expect.arrayContaining([
+        mastodonFakeIds.organizerAccount,
+        mastodonFakeIds.botAccount,
+        blocks[0]?.id,
+      ]),
+    );
+  });
+
+  it("models reply filtering inputs and one pending async refresh without leaking content through state", async () => {
+    const baseUrl = await startFake();
+    await selectScenario(
+      baseUrl,
+      "supported-public",
+      "configured",
+      "reply-refresh",
+    );
+    const url = `${baseUrl}/api/v1/statuses/${mastodonFakeIds.targetStatus}/context`;
+    const headers = {
+      authorization: `Bearer ${mastodonFakeTokens.organizer}`,
+    };
+
+    const firstResponse = await fetch(url, { headers });
+    const first = (await firstResponse.json()) as {
+      descendants: Array<{
+        account: MastodonAccountFixture;
+        in_reply_to_id: string | null;
+        visibility: string;
+      }>;
+    };
+    expect(firstResponse.headers.get("mastodon-async-refresh")).toContain(
+      'id="fixture-refresh"',
+    );
+    expect(first.descendants).toHaveLength(6);
+    expect(first.descendants.map((reply) => reply.visibility)).toEqual([
+      "public",
+      "unlisted",
+      "public",
+      "private",
+      "direct",
+      "public",
+    ]);
+    expect(first.descendants[2]?.in_reply_to_id).toBe("reply-0");
+    expect(first.descendants[0]?.account.id).toBe(
+      first.descendants[5]?.account.id,
+    );
+
+    const secondResponse = await fetch(url, { headers });
+    expect(secondResponse.headers.get("mastodon-async-refresh")).toBeNull();
+
+    const stateResponse = await fetch(`${baseUrl}/mastodon/__test/state`);
+    const stateText = await stateResponse.text();
+    expect(JSON.parse(stateText)).toMatchObject({
+      engagementScenario: "reply-refresh",
+      replyContextReads: 2,
+      replyRefreshPending: false,
+    });
+    expect(stateText).not.toContain("private-reply-fixture");
+  });
+
+  it("provides exact 4,095 and 4,096 favorite boundaries", async () => {
+    const baseUrl = await startFake();
+
+    await selectScenario(
+      baseUrl,
+      "supported-public",
+      "configured",
+      "limit-4095",
+    );
+    await expect(collectFavorites(baseUrl)).resolves.toHaveLength(4_095);
+
+    await selectScenario(
+      baseUrl,
+      "supported-public",
+      "configured",
+      "limit-4096",
+    );
+    await expect(collectFavorites(baseUrl)).resolves.toHaveLength(4_096);
   });
 });

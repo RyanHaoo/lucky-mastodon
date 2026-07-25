@@ -6,6 +6,7 @@ import rootPackage from "../../package.json" with { type: "json" };
 import {
   type CreationMastodonScenarioName,
   createLocalTestClient,
+  type MastodonEngagementScenarioName,
   type MastodonOrganizerOrigin,
 } from "../compose/local-test-client";
 import { captureE2eScreenshot } from "./support/screenshots";
@@ -13,6 +14,7 @@ import { captureE2eScreenshot } from "./support/screenshots";
 const messages = getWebMessages("zh-CN").PublicGiveaway;
 const databaseUrl = requiredEnvironment("PLAYWRIGHT_DATABASE_URL");
 const externalFakeOrigin = requiredEnvironment("EXTERNAL_FAKE_ORIGIN");
+const mastodonControlOrigin = requiredEnvironment("MASTODON_CONTROL_ORIGIN");
 const otherMastodonOrigin = requiredEnvironment(
   "PLAYWRIGHT_OTHER_MASTODON_ORIGIN",
 );
@@ -21,12 +23,13 @@ const configuredMastodonDomain = "configured.test";
 const otherMastodonDomain = new URL(otherMastodonOrigin).hostname;
 const expectedDrawRuleVersion = `${rootPackage.version}/canonical-actor-v2`;
 const localTestClient = createLocalTestClient({
-  externalFakeOrigin,
+  externalFakeOrigin: mastodonControlOrigin,
   expectedWebOrigin: webOrigin,
   timeoutMs: 120_000,
 });
 const pool = new Pool({ connectionString: databaseUrl, max: 2 });
 const jobQueue = createJobQueue(databaseUrl, "producer");
+type EligibilityRule = "favorite" | "boost" | "reply";
 
 test.describe.configure({ mode: "serial" });
 
@@ -64,7 +67,7 @@ test("completes the public manual path with timezone and retry recovery", async 
     testInfo,
   );
   await expect(
-    page.getByText(messages.confirmation.context.public),
+    page.getByText(messages.confirmation.context.public, { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText(messages.confirmation.timezone.fallback),
@@ -159,11 +162,11 @@ test("completes the public manual path with timezone and retry recovery", async 
   await page.getByLabel(messages.confirmation.fields.title).fill(title);
   await page.getByLabel(messages.confirmation.fields.winnerCount).fill("1");
   await page
-    .getByRole("radio", { name: messages.confirmation.fields.favoriteOnly })
+    .getByRole("checkbox", { name: messages.confirmation.fields.favorite })
     .check();
   await expect(
-    page.getByRole("radio", {
-      name: messages.confirmation.fields.favoriteOnly,
+    page.getByRole("checkbox", {
+      name: messages.confirmation.fields.favorite,
     }),
   ).toBeChecked();
 
@@ -315,19 +318,15 @@ test("completes the public manual path with timezone and retry recovery", async 
   ).toHaveAttribute("href", result.resultTootUrl);
   await captureE2eScreenshot(page, testInfo, "final-completed-details");
 
-  const finalMastodonState = await readMastodonState();
-  const eventPublication = finalMastodonState.publications.find((publication) =>
-    publication.idempotencyKey?.includes(":event_notification:"),
+  const finalMastodonState = (await localTestClient.readState()).mastodon;
+  const eventPublication = finalMastodonState.publications.find(
+    (publication) => publication.kind === "event_notification",
   );
   const resultPublication = finalMastodonState.publications.find(
-    (publication) =>
-      publication.idempotencyKey?.includes(":result_notification:"),
+    (publication) => publication.kind === "result_notification",
   );
   expect(eventPublication).toMatchObject({ visibility: "public" });
-  expect(resultPublication).toMatchObject({
-    visibility: "public",
-    status: expect.stringContaining(`@${winners[0]}`),
-  });
+  expect(resultPublication).toMatchObject({ visibility: "public" });
 });
 
 test("keeps unlisted AI assistance bounded and converges concurrent recovery", async ({
@@ -343,7 +342,7 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
     testInfo,
   );
   await expect(
-    page.getByText(messages.confirmation.context.unlisted),
+    page.getByText(messages.confirmation.context.unlisted, { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText(messages.confirmation.ai.disclosureDescription),
@@ -371,8 +370,8 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
     2,
   );
   await expect(
-    page.getByRole("radio", {
-      name: messages.confirmation.fields.favoriteOnly,
+    page.getByRole("checkbox", {
+      name: messages.confirmation.fields.favorite,
     }),
   ).not.toBeChecked();
   assertContentFreeModelState((await localTestClient.readState()).model, 1);
@@ -513,8 +512,8 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await expect
     .poll(
       async () =>
-        (await readMastodonState()).publications.find((publication) =>
-          publication.idempotencyKey?.includes(":event_notification:"),
+        (await localTestClient.readState()).mastodon.publications.find(
+          (publication) => publication.kind === "event_notification",
         )?.visibility,
       { timeout: 20_000 },
     )
@@ -678,8 +677,34 @@ for (const organizerOrigin of ["configured", "other"] as const) {
   });
 }
 
-for (const organizerOrigin of ["configured", "other"] as const) {
-  test(`runs a ${organizerOrigin}-origin giveaway through authoritative freeze and credential cleanup`, async ({
+for (const lifecycleCase of [
+  {
+    label: "configured-origin all-source union",
+    organizerOrigin: "configured",
+    engagementScenario: "all-overlap",
+    eligibilityRules: ["favorite", "boost", "reply"],
+    expectedParticipants: [
+      "participant_one",
+      "participant_three",
+      "participant_four",
+    ],
+  },
+  {
+    label: "other-origin boost",
+    organizerOrigin: "other",
+    engagementScenario: "boost",
+    eligibilityRules: ["boost"],
+    expectedParticipants: ["participant_one", "participant_three"],
+  },
+  {
+    label: "other-origin reply",
+    organizerOrigin: "other",
+    engagementScenario: "reply",
+    eligibilityRules: ["reply"],
+    expectedParticipants: ["participant_one", "participant_four"],
+  },
+] as const) {
+  test(`runs a ${lifecycleCase.label} giveaway through authoritative freeze and credential cleanup`, async ({
     context,
     page,
   }, testInfo) => {
@@ -690,9 +715,10 @@ for (const organizerOrigin of ["configured", "other"] as const) {
       page,
       "candidate-requires-randomness",
       testInfo,
-      organizerOrigin,
+      lifecycleCase.organizerOrigin,
+      lifecycleCase.engagementScenario,
     );
-    const title = `${organizerOrigin}-origin lifecycle ${Date.now()}`;
+    const title = `${lifecycleCase.label} lifecycle ${Date.now()}`;
     await fillManualDraft(page, {
       title,
       deadline: formatLocalDateTime(
@@ -700,6 +726,7 @@ for (const organizerOrigin of ["configured", "other"] as const) {
         "Asia/Shanghai",
       ),
       winnerCount: "1",
+      eligibilityRules: lifecycleCase.eligibilityRules,
     });
     await page
       .getByRole("button", { name: messages.confirmation.submit })
@@ -747,23 +774,103 @@ for (const organizerOrigin of ["configured", "other"] as const) {
     const result = await loadPublishedResult(event.eventId);
     expect(result.drawRuleVersion).toBe(expectedDrawRuleVersion);
     const accountDomain =
-      organizerOrigin === "other"
+      lifecycleCase.organizerOrigin === "other"
         ? otherMastodonDomain
         : configuredMastodonDomain;
     expect((await loadCandidateOrder(event.eventId)).sort()).toEqual(
-      [
-        `participant_one@${accountDomain}`,
-        `participant_three@${accountDomain}`,
-        `participant_four@${accountDomain}`,
-      ].sort(),
+      lifecycleCase.expectedParticipants
+        .map((participant) => `${participant}@${accountDomain}`)
+        .sort(),
     );
-    const mastodonState = await readMastodonState();
+    await page.goto(`/zh-CN/giveaways/${event.publicId}`);
+    const expectedSummary =
+      lifecycleCase.eligibilityRules.length === 1
+        ? messages.details.eligibility[lifecycleCase.eligibilityRules[0]]
+        : messages.details.eligibility.anyOf.replace(
+            "{rules}",
+            lifecycleCase.eligibilityRules
+              .map((rule) => messages.details.eligibility[rule])
+              .join(messages.details.eligibility.separator),
+          );
+    await expect(
+      page.getByText(expectedSummary, { exact: true }),
+    ).toBeVisible();
+    const mastodonState = (await localTestClient.readState()).mastodon;
+    expect(JSON.stringify(await localTestClient.readState())).not.toContain(
+      "private-reply-fixture",
+    );
     expect(mastodonState.revocations).toBe(1);
     expect(
-      mastodonState.publications.some((publication) =>
-        publication.idempotencyKey?.includes(":result_notification:"),
+      mastodonState.publications.some(
+        (publication) => publication.kind === "result_notification",
       ),
     ).toBe(true);
+  });
+}
+
+for (const boundaryCase of [
+  {
+    engagementScenario: "limit-4095",
+    expectedStates: ["awaiting_randomness", "drawn", "result_published"],
+    expectedCandidateCount: 4_095,
+  },
+  {
+    engagementScenario: "limit-4096",
+    expectedStates: ["failed"],
+    expectedCandidateCount: 0,
+  },
+] as const) {
+  test(`enforces the ${boundaryCase.engagementScenario} event candidate boundary`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    test.setTimeout(240_000);
+    await resetCoreDatabase();
+    await context.clearCookies();
+    await openAuthorizedCreationPage(
+      page,
+      "supported-public",
+      testInfo,
+      "configured",
+      boundaryCase.engagementScenario,
+    );
+    const title = `${boundaryCase.engagementScenario} boundary ${Date.now()}`;
+    await fillManualDraft(page, {
+      title,
+      deadline: formatLocalDateTime(
+        new Date(Date.now() + 20 * 60_000),
+        "Asia/Shanghai",
+      ),
+      eligibilityRules: ["favorite"],
+    });
+    await page
+      .getByRole("button", { name: messages.confirmation.submit })
+      .click();
+    await expect(page.getByRole("status")).toContainText(
+      messages.confirmation.success.created,
+    );
+
+    const event = await loadEventByTitle(title);
+    await advanceDeadlineAndCloseTask(event.eventId);
+    await expect
+      .poll(
+        async () => {
+          const state = (await loadEventByTitle(title)).state;
+          return boundaryCase.expectedStates.some(
+            (expectedState) => expectedState === state,
+          );
+        },
+        {
+          timeout: 180_000,
+        },
+      )
+      .toBe(true);
+    expect(await loadCandidateOrder(event.eventId)).toHaveLength(
+      boundaryCase.expectedCandidateCount,
+    );
+    expect((await localTestClient.readState()).mastodon.favoritePageReads).toBe(
+      2,
+    );
   });
 }
 
@@ -825,7 +932,7 @@ for (const organizerOrigin of ["configured", "other"] as const) {
         { timeout: 60_000 },
       )
       .toEqual({ credential_state: "deleted", encrypted_credential: null });
-    expect((await readMastodonState()).revocations).toBe(0);
+    expect((await localTestClient.readState()).mastodon.revocations).toBe(0);
   });
 }
 
@@ -877,26 +984,7 @@ for (const organizerOrigin of ["configured", "other"] as const) {
       preserveState: true,
     });
     await advancePendingTask(event.eventId, "check_event_authorization");
-    await expect
-      .poll(
-        async () => {
-          const publication = (await readMastodonState()).publications.find(
-            (candidate) =>
-              candidate.idempotencyKey?.startsWith("authorization_renewal:"),
-          );
-          return publication?.status.match(/https?:\/\/[^\s<>"']+/u)?.[0];
-        },
-        { timeout: 30_000 },
-      )
-      .toMatch(/^http/);
-    const renewalPublication = (await readMastodonState()).publications.find(
-      (candidate) =>
-        candidate.idempotencyKey?.startsWith("authorization_renewal:"),
-    );
-    const renewalUrl = renewalPublication?.status.match(
-      /https?:\/\/[^\s<>"']+/u,
-    )?.[0];
-    if (!renewalUrl) throw new Error("Renewal URL was not published.");
+    const { renewalUrl } = await localTestClient.waitForRenewalLink();
 
     await page.goto(renewalUrl);
     await expect(
@@ -962,10 +1050,12 @@ async function openAuthorizedCreationPage(
   scenario: CreationMastodonScenarioName,
   testInfo: Parameters<typeof captureE2eScreenshot>[1],
   organizerOrigin: MastodonOrganizerOrigin = "configured",
+  engagementScenario: MastodonEngagementScenarioName = "favorite",
 ): Promise<string> {
   const { creationUrl } = await localTestClient.prepareCreationFlow({
     organizerOrigin,
     mastodonScenario: scenario,
+    engagementScenario,
     model: { scenario: "complete" },
   });
 
@@ -1044,6 +1134,7 @@ async function fillManualDraft(
     deadline: string;
     winnerCount?: string;
     preserveWinnerCount?: boolean;
+    eligibilityRules?: readonly EligibilityRule[];
   },
 ): Promise<void> {
   await page.getByLabel(messages.confirmation.fields.title).fill(values.title);
@@ -1055,9 +1146,11 @@ async function fillManualDraft(
       .getByLabel(messages.confirmation.fields.winnerCount)
       .fill(values.winnerCount ?? "1");
   }
-  await page
-    .getByRole("radio", { name: messages.confirmation.fields.favoriteOnly })
-    .check();
+  for (const rule of values.eligibilityRules ?? ["favorite"]) {
+    await page
+      .getByRole("checkbox", { name: messages.confirmation.fields[rule] })
+      .check();
+  }
 }
 
 function assertContentFreeModelState(
@@ -1074,24 +1167,6 @@ function assertContentFreeModelState(
   expect(state.invalidEnvelopeCount).toBe(0);
 }
 
-interface MastodonState {
-  revocations: number;
-  publications: {
-    id: string;
-    status: string;
-    visibility: string;
-    idempotencyKey: string | null;
-  }[];
-}
-
-async function readMastodonState(): Promise<MastodonState> {
-  const response = await fetch(
-    new URL("/mastodon/__test/state", externalFakeOrigin),
-  );
-  expect(response.ok).toBe(true);
-  return (await response.json()) as MastodonState;
-}
-
 async function resetCoreDatabase(): Promise<void> {
   await pool.query(`DO $$
     DECLARE table_list text;
@@ -1100,13 +1175,16 @@ async function resetCoreDatabase(): Promise<void> {
         INTO table_list
         FROM pg_tables
        WHERE schemaname = 'public'
-         AND tablename <> 'mastodon_instance_connections';
+         AND tablename NOT IN ('mastodon_instance_connections', 'accounts');
       IF table_list IS NOT NULL THEN
         EXECUTE 'TRUNCATE TABLE ' || table_list || ' RESTART IDENTITY CASCADE';
       END IF;
     END $$;
     DELETE FROM mastodon_instance_connections
       WHERE credential_source = 'dynamic';
+    DELETE FROM accounts
+      WHERE canonical_actor_uri IS DISTINCT FROM
+        'https://configured.test/users/lucky_bot';
     DELETE FROM pgboss.job
       WHERE name IN ('lucky_mastodon_work', 'lucky_mastodon_dead_letter');
     INSERT INTO notification_checkpoints (

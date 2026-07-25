@@ -28,18 +28,18 @@ user-visible behavior and its required verification are implemented. Files in
 
 ## Current State
 
-The repository implements one public/unlisted, favorite-only organizer
-lifecycle for any supported Mastodon instance. Canonical actor/status URIs and
+The repository implements one public/unlisted organizer lifecycle with
+favorite, boost, reply, and arbitrary inclusive-OR eligibility for any
+supported Mastodon instance. Canonical actor/status URIs and
 connection-scoped representations bind identity; every event uses one opaque
 instance connection for creation, renewal, freeze, revocation, and cleanup.
 Production-container E2E flows exercise the same product assertions with the
 organizer origin equal to and different from the Bot origin, including guarded
 failure paths. The unified lifecycle has completed controlled two-origin live
 staging validation, including configured-origin least-privilege OAuth,
-invalid-token renewal through freeze, result publication, credential cleanup,
-and Quicknet verification.
-Private events, boost rules, editing, cancellation, and additional locales are
-deferred.
+invalid-token renewal through freeze, favorite/boost/reply inclusive-OR
+collection, result publication, credential cleanup, and Quicknet verification.
+Private events, editing, cancellation, and additional locales are deferred.
 
 ## Repository Shape
 
@@ -102,6 +102,10 @@ table below and the nearest component guide before making changes.
   structured-output validation, and transient form merge state in web. Worker
   ingestion may persist the source snapshots web later reads, but the Worker
   must not call the model service.
+- Persist canonical non-empty eligibility rule arrays and the event-bound Bot
+  identity. Candidate collection is a resumable source union; apply organizer,
+  Bot, and block exclusions once, enforce the 4,095 final limit, and never
+  persist reply bodies or per-source evidence that is unnecessary after union.
 - Run exactly one Worker process per deployment. Web and Worker use separate
   images from the same application version and source revision.
 - Durable Worker work runs through pg-boss in the existing PostgreSQL database.

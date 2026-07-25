@@ -9,7 +9,7 @@ describe("@lucky-mastodon/db", () => {
     expect(database.PublicGiveawayRepository).toBeTypeOf("function");
   });
 
-  it("ships the baseline through freeze recovery migrations", () => {
+  it("ships the baseline through engagement rule migrations", () => {
     const journal = JSON.parse(
       readFileSync(
         new URL("../drizzle/meta/_journal.json", import.meta.url),
@@ -28,6 +28,7 @@ describe("@lucky-mastodon/db", () => {
       expect.objectContaining({ tag: "0003_bot_publication_recovery" }),
       expect.objectContaining({ tag: "0004_confirmation_drafts" }),
       expect.objectContaining({ tag: "0005_freeze_recovery" }),
+      expect.objectContaining({ tag: "0006_engagement_rule_combinations" }),
     ]);
     expect(sql).toContain('CREATE TABLE "mastodon_instance_connections"');
     expect(sql).toContain('CREATE TABLE "account_representations"');

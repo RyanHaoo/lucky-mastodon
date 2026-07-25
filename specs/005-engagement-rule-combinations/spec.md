@@ -4,7 +4,7 @@
 
 **Created**: 2026-07-25
 
-**Status**: Draft
+**Status**: Complete — implemented and staging-validated
 
 **Input**: User description: "Support additional rules: boost, reply, and
 arbitrary OR combinations of favorite, boost, and reply."
@@ -425,9 +425,10 @@ outcome.
 - **SC-006**: Before and after freezing, 100% of tested event summaries and
   public details show all and only the selected rules and communicate OR
   semantics consistently.
-- **SC-007**: In comprehension testing, at least 9 of 10 representative
-  organizers correctly predict that performing any one selected interaction
-  is sufficient before they confirm an event.
+- **SC-007**: Before publication, 100% of automated rule-selection and
+  public-summary checks plus the controlled staging walkthrough confirm that
+  performing any one selected interaction is sufficient. External organizer
+  comprehension research is deferred until the product has a release audience.
 - **SC-008**: In 100% of compatibility tests, pre-feature favorite-only events
   retain their rule meaning, historical exclusions, display, recovery, and
   immutable frozen/result data; unfinished events use the new global

@@ -3,12 +3,12 @@
 This guide covers the local and self-hosted Compose stack. See the repository [agent guide](../../AGENTS.md) for architecture and development ownership.
 
 > [!IMPORTANT]
-> The stack implements the narrow public, favorite-only core path, which has
-> deterministic coverage for one organizer lifecycle across two Mastodon
-> origins. The same lifecycle has completed controlled two-origin live staging
-> validation, including renewal through freeze, credential cleanup, and
-> verified Quicknet randomness. The broader MVP remains incomplete; process
-> health alone is not a product-readiness signal.
+> The stack implements public/unlisted favorite, boost, reply, and inclusive-OR
+> eligibility with deterministic representative coverage across two Mastodon
+> origins. Favorite, boost, reply, and inclusive-OR behavior completed
+> controlled two-origin live staging validation, including renewal through
+> freeze, credential cleanup, and verified Quicknet randomness. The broader MVP
+> remains incomplete; process health alone is not a product-readiness signal.
 
 ## Prerequisites
 
@@ -36,7 +36,8 @@ Review the values before starting the stack:
   entered by users.
   The configured OAuth application must register the exact callback
   `${APP_ORIGIN}/api/auth/mastodon/callback` and at least
-  `read:accounts read:blocks read:favourites read:statuses`. The application
+  `read:accounts read:blocks read:statuses`. Favorite, boost, and reply
+  collection use `read:statuses`; do not add a new `read:favourites` grant. The application
   requests `read:search` only for an exceptional creation attempt whose bound
   connection lacks a target-status representation; ordinary creation and every
   renewal omit it. Dynamically registered applications include `read:search`
@@ -96,12 +97,14 @@ general forward proxy, redirector, or DNS override in front of this boundary.
 System-test origin mappings are test-only and must never appear
 in production environment files or Compose overrides.
 
-Apply the fresh baseline migration to an empty database before starting the
-matched web/Worker release; the Compose `migrate` service enforces this order.
-This pre-publication schema replacement has no upgrade conversion or backfill.
-Resetting any non-disposable environment, including staging, requires separate
-authorization and exact target verification. After completion or freeze
-failure, cleanup attempts token revocation through the event connection once and then deletes stored event
+Apply the complete migration chain before starting the matched web/Worker
+release; the Compose `migrate` service enforces this order. Migration `0006`
+backfills historical rule values as favorite with `legacy_favorite_v1`, upgrades
+stored confirmation drafts to schema version 2, and leaves frozen draw material
+unchanged. Do not reset a database to apply this feature. Resetting any
+non-disposable environment, including staging, requires separate authorization
+and exact target verification. After completion or freeze failure, cleanup
+attempts token revocation through the event connection once and then deletes stored event
 credential ciphertext even when revocation cannot be confirmed. Operators may
 inspect only the stable cleanup outcome code; tokens, registration secrets,
 callbacks, block data, and raw Mastodon responses must not enter diagnostics.
@@ -152,11 +155,15 @@ starts web and Worker only after migration succeeds. Confirm that `migrate`
 exited with status `0` and that `web`, `worker`, and `postgres` report
 `healthy`.
 
-The one generated baseline includes the instance registry, global account and
+The migrated schema includes the instance registry, global account and
 target identities, connection-scoped representations, non-null event
-connection bindings, stored source snapshots, and per-link assistance-attempt
-counter. It intentionally preserves no legacy rows. Do not start web or Worker
-against an older schema.
+connection bindings, canonical rule arrays, bound Bot identities, source-neutral
+candidate observations, source-tagged freeze cursors, stored source snapshots,
+and the per-link assistance-attempt counter. Historical events retain
+`legacy_favorite_v1`; new events require `engagement_or_v1` and a bound Bot.
+Repository compatibility code also treats pre-feature snapshot/cursor/task
+shapes as legacy favorite-only work. Do not start web or Worker against an
+older schema.
 
 The web service publishes the configured `WEB_PORT`. With the example settings, inspect the page and liveness interface at:
 
@@ -381,6 +388,12 @@ than an origin placement, including `oauth-author-mismatch`, `oauth-denied`,
 `status-mismatch`, `authorization-invalid`, `metadata-incompatible`,
 `pkce-unsupported`, `scope-unsupported`, `response-malformed`, `rate-limited`,
 `outage`, `cross-origin-redirect`, and `actor-uri-missing`.
+The typed client separately selects `favorite`, `boost`, `reply`,
+`all-overlap`, `limit-4095`, `limit-4096`, `reply-refresh`, or
+`reply-saturated` engagement fixtures. Source faults use `favorite_page`,
+`boost_page`, or `reply_context`; an explicit oversized-response fault proves
+the 64 MiB reply guard. Content-safe state reports only source read counters and
+whether a reply refresh remains pending. It never returns reply bodies.
 
 The model fake supports deterministic successful, partial, empty, malformed,
 failure, and delayed responses. Its test controls retain scenario state and
@@ -508,9 +521,12 @@ SELECT kind, state, count(*) FROM bot_publications GROUP BY kind, state;
 An `ambiguous` publication must be reconciled; do not manually repost it.
 `permanent_failed` is terminal. A `freeze_delayed` event may resume only before
 its stored `freeze_recovery_expires_at`; never clear that boundary to reopen an
-expired event. Restart the single Worker normally after restoring connectivity:
-durable jobs and recovery episodes remain in PostgreSQL. Graceful shutdown waits
-for the pg-boss worker to stop before closing the database connection.
+expired event. Source-tagged cursors must resume the same favorite, boost, or
+reply phase; do not rewrite a cursor or replace the stable freeze task key to
+skip a failed source. Restart the single Worker normally after restoring
+connectivity: durable observations, jobs, and recovery episodes remain in
+PostgreSQL. Graceful shutdown waits for the pg-boss worker to stop before
+closing the database connection.
 
 Rollback must use a binary compatible with the retained application and queue
 schemas. Do not drop `pgboss`, truncate job tables, delete recovery episodes, or

@@ -169,23 +169,39 @@ or task records.
 
 ### Public Event Interaction Requirements
 
-The organizer must use a structured eligibility selection list. Favorite only
-is currently the sole implemented option, is not preselected, and grants each
-eligible account exactly one candidacy. Missing, unknown, and not-yet-
-implemented rule identifiers are rejected before persistence.
+The organizer must choose one or more rules from favorite, boost, and direct
+reply. No rule is preselected. The seven non-empty combinations are canonical
+rule sets, and an account qualifies when it satisfies any selected rule. An
+account receives exactly one candidacy even when it satisfies several rules or
+appears repeatedly within a source. Missing, empty, duplicated, unknown, or
+malformed selections are rejected before persistence.
 
-Boost and combined eligibility rules remain deferred.
+A qualifying reply must directly reply to target post A, have `public` or
+`unlisted` visibility, and identify its author. Replies to another reply,
+`private` or `direct` replies, and malformed statuses do not qualify. Reply
+content is neither needed nor retained for eligibility.
 
 ### Fixed Exclusions and Limits
 
 - Accounts blocked by the organizer are always excluded from the candidate list.
+- The organizer and the Bot account bound to the event are always excluded.
 - Muted status does not affect eligibility.
 - No additional threshold such as requiring users to follow the organizer is available.
-- A single event accepts at most 5,000 candidates. If it exceeds the limit, the event enters failure handling and no draw occurs.
+- A single event accepts at most 4,095 candidates. Observing a 4,096th unique
+  eligible account fails the event and no draw occurs.
 
 ### Deadline and Freeze
 
-After the deadline, the system performs one paginated collection pass over the required interaction and exclusion data, then freezes the resulting candidate list. An account that satisfies the selected interaction requirement when the pass begins and retains every required interaction until the pass completes must be included unless a fixed exclusion applies. When an eligibility-relevant interaction or the organizer's block state changes after the pass begins, the MVP does not guarantee either inclusion or exclusion; the observed result may depend on when the relevant API page is fetched. The system does not track interaction history or determine eligibility from interaction timestamps.
+After the deadline, the system performs one resumable collection pass over
+blocks and each selected source in canonical favorite, boost, reply order, then
+freezes the inclusive union after fixed exclusions. An account that satisfies
+at least one selected interaction when its source is observed and retains it
+until the pass completes must be included unless a fixed exclusion applies.
+When an eligibility-relevant interaction or the organizer's block state changes
+after the pass begins, the MVP does not guarantee either inclusion or
+exclusion; the observed result may depend on when the relevant API page or
+reply context is fetched. The system does not track interaction history or
+determine eligibility from interaction timestamps.
 
 A public event must not display the candidate list until after it is frozen. While the event is active, it displays neither a real-time count nor a real-time list.
 
@@ -238,8 +254,9 @@ Only a user who holds a valid creation link and is signed in as the author of A 
 
 ### Public Details Page
 
-This page is accessible to anyone. It displays event rules, the target-post
-link, deadline, and number of winners. After freezing, it displays candidates
+This page is accessible to anyone. It always displays the selected rules as an
+explicit localized OR statement, plus the target-post link, deadline, and
+number of winners. After freezing, it displays candidates
 and verification material; after the draw, it displays the result. A failed
 event displays only the necessary localized status and reason.
 
@@ -285,8 +302,7 @@ If authorization is revoked, the target post becomes inaccessible, an instance A
 
 ## Explicitly Deferred Capabilities
 
-- Private target posts, boost or combined eligibility rules, editing,
-  cancellation, and organizer/domain migration.
+- Private target posts, editing, cancellation, and organizer/domain migration.
 - User defaults and a list of giveaways in which the user participated.
 - Persistent user-level authorization and authorization management.
 - Voting, weighting, follow requirements, and muted-account filtering.

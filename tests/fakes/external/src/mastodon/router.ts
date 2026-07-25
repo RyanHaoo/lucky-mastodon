@@ -1,5 +1,6 @@
 import express, { type Request, Router } from "express";
 import {
+  isMastodonEngagementScenarioName,
   isMastodonFaultConfiguration,
   isMastodonFaultPhase,
   isMastodonOrganizerOrigin,
@@ -115,6 +116,14 @@ function applyStandardFault(
     case "permanent_rejection":
       response.status(403).json({ error: "permission_denied" });
       return true;
+    case "oversized_response":
+      response.status(200).type("application/json");
+      response.write('{"padding":"');
+      for (let index = 0; index < 65; index += 1) {
+        response.write("x".repeat(1_048_576));
+      }
+      response.end('"}');
+      return true;
     case "accepted_then_lost":
     case "partial_page":
     case "idempotency_expired":
@@ -143,11 +152,26 @@ export function createMastodonRouter(
       response.status(400).json({ error: "invalid_organizer_origin" });
       return;
     }
+    if (
+      request.body?.engagementScenario !== undefined &&
+      !isMastodonEngagementScenarioName(request.body.engagementScenario)
+    ) {
+      response.status(400).json({ error: "invalid_engagement_scenario" });
+      return;
+    }
 
     if (request.body?.preserveState === true) {
-      store.setScenario(request.body.scenario, request.body.organizerOrigin);
+      store.setScenario(
+        request.body.scenario,
+        request.body.organizerOrigin,
+        request.body.engagementScenario,
+      );
     } else {
-      store.reset(request.body.scenario, request.body.organizerOrigin);
+      store.reset(
+        request.body.scenario,
+        request.body.organizerOrigin,
+        request.body.engagementScenario,
+      );
     }
     response.status(200).json(store.snapshot());
   });
@@ -683,6 +707,78 @@ export function createMastodonRouter(
           ? page.accounts.slice(0, 1)
           : page.accounts,
       );
+  });
+
+  router.get("/api/v1/statuses/:id/reblogged_by", (request, response) => {
+    if (!store.isOrganizerToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    if (
+      request.params.id !== mastodonFakeIds.targetStatus &&
+      request.params.id !== mastodonFakeIds.remoteTargetStatus
+    ) {
+      response.status(404).json({ error: "Record not found" });
+      return;
+    }
+    const fault = consumeFault(
+      store,
+      request,
+      "boost_page",
+      options.otherMastodonOrigin,
+      getString(request.query.max_id),
+    );
+    if (applyStandardFault(fault, response)) return;
+
+    const origin = getOrigin(request, options.otherMastodonOrigin);
+    const page = store.getBoostPage(getString(request.query.max_id), origin);
+    if (page.nextCursor) {
+      const next = new URL(
+        `/api/v1/statuses/${request.params.id}/reblogged_by`,
+        origin,
+      );
+      next.searchParams.set("max_id", page.nextCursor);
+      response.set("link", `<${next.toString()}>; rel="next"`);
+    }
+    response
+      .status(200)
+      .json(
+        fault?.kind === "partial_page"
+          ? page.accounts.slice(0, 1)
+          : page.accounts,
+      );
+  });
+
+  router.get("/api/v1/statuses/:id/context", (request, response) => {
+    if (!store.isOrganizerToken(getBearerToken(request))) {
+      sendInvalidToken(response);
+      return;
+    }
+    if (
+      request.params.id !== mastodonFakeIds.targetStatus &&
+      request.params.id !== mastodonFakeIds.remoteTargetStatus
+    ) {
+      response.status(404).json({ error: "Record not found" });
+      return;
+    }
+    const fault = consumeFault(
+      store,
+      request,
+      "reply_context",
+      options.otherMastodonOrigin,
+    );
+    if (applyStandardFault(fault, response)) return;
+
+    const context = store.getReplyContext(
+      getOrigin(request, options.otherMastodonOrigin),
+    );
+    if (context.asyncRefreshPending) {
+      response.set("mastodon-async-refresh", 'id="fixture-refresh"; retry=1');
+    }
+    response.status(200).json({
+      ancestors: [],
+      descendants: context.descendants,
+    });
   });
 
   router.get("/api/v1/statuses/:id", (request, response) => {

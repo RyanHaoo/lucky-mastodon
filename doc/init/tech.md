@@ -194,7 +194,9 @@ connections decrypt their dynamically registered client secret only at the
 server boundary. Neither route exposes provisioning kind to the browser or
 infers product behavior by comparing an organizer origin with the Bot origin.
 Every attempt also binds its exact required scope set. The base event scopes
-are `read:accounts`, `read:blocks`, `read:favourites`, and `read:statuses`.
+are `read:accounts`, `read:blocks`, and `read:statuses`; Mastodon exposes the
+favorite, boost, and reply reads used here under `read:statuses`, so the product
+does not request `read:favourites`.
 Creation adds `read:search` only when the bound connection has no persisted
 target-status representation and exact URL resolution is therefore required.
 Renewal and creation with a known representation use only the base scopes.
@@ -355,9 +357,11 @@ private mentions are set to `accept`. Neither `filter` nor catch-up reads may be
 
 ### Other Mastodon API Access
 
-The persistent connection replaces only periodic polling for Bot mention notifications. After an event closes, favorites, block lists, and target-post reads still
-use paginated Mastodon REST API requests. OAuth, credential verification, exact
-target resolution, favorites, blocks, health validation, and revocation all use
+The persistent connection replaces only periodic polling for Bot mention
+notifications. After an event closes, favorite and boost account pages, reply
+context, block lists, and target-post reads still use Mastodon REST API
+requests. OAuth, credential verification, exact target resolution, interaction
+sources, blocks, health validation, and revocation all use
 one lower-layer event client resolved by the event's required instance
 connection. The configured origin may use `MASTODON_API_ORIGIN` as a trusted
 server-side transport override; dynamically encountered origins retain guarded
@@ -457,10 +461,23 @@ business state rather than depending on process memory, a single timer, or one
 function invocation completing the entire operation.
 
 Candidate freezing uses one resumable collection pass through the event's
-connection. The system records the pass start and completion times, persists each completed page and its continuation cursor, and
-does not refresh completed pages during that pass. A failed page may be retried idempotently from its saved cursor. Accounts are deduplicated by stable Mastodon identity.
-An account that satisfies the selected interaction requirement at the start of the pass and retains every required interaction until completion must be present in the
-frozen candidate list unless a fixed exclusion applies. The implementation does not promise a specific outcome for eligibility-relevant interactions or block state that
+connection. Events persist a canonical non-empty rule array and the Bot account
+identity bound at confirmation. Collection advances through blocks and selected
+favorite, boost, and reply phases in canonical order. It persists each completed
+page or reply-context phase and its source-tagged continuation cursor without
+refreshing completed phases. Favorite and boost pages share the guarded
+pagination adapter. Reply context has a 30-second timeout, a 64 MiB decoded-body
+limit, follows Mastodon's async-refresh signal before committing the phase, and
+projects only status identity, parent, visibility, and author identity; reply
+content is never returned to business code or persisted. A failed read resumes
+idempotently from saved source progress.
+
+Candidate observations are source-neutral and deduplicated by stable Mastodon
+identity. Finalization forms the inclusive union of the selected sources, then
+excludes the organizer, bound Bot, and organizer-blocked accounts. The 4,095
+limit applies to the final eligible union; a 4,096th unique eligible account or
+a saturated reply context fails closed. The implementation does not promise a
+specific outcome for eligibility-relevant interactions or block state that
 changes after the pass begins.
 If a recoverable organizer read blocks the pass, the event captures the
 configured freeze-recovery duration and absolute boundary once. It resumes from
@@ -563,12 +580,15 @@ Durable task payloads carry internal IDs, not credentials.
 | drand Quicknet | Public randomness and verification material | Pin the complete Quicknet endpoint, chain hash, and public key in code; verify metadata and beacons; do not change the frozen candidate list when retrieval fails. |
 | OpenAI-compatible model service | User-requested form proposals | Require a hoster-declared zero-retention/no-training policy, send only normalized content warning and visible body, bound and classify failures, and preserve manual creation. |
 
-The isolated system-test external-fake process owns a compatible model router
-alongside its Mastodon and randomness fakes. Tests select deterministic complete,
-partial, empty, malformed, authorization, quota, server-failure, and delayed
-responses through test-only control routes. The fake validates the production
-request envelope and privacy exclusions, retains only counters and scenario
-state, and never retains the authorization header or submitted post text.
+The isolated system-test external-fake process owns compatible Mastodon,
+randomness, and model routers. Typed Mastodon controls select deterministic
+favorite, boost, overlap, reply filtering, async-refresh, 4,095/4,096, oversized
+response, and source-fault behavior. Fake state exposes only scenario names,
+counters, publication metadata, and stable fault state; reply bodies never enter
+that state. Model controls select deterministic complete, partial, empty,
+malformed, authorization, quota, server-failure, and delayed responses. The
+fake validates production envelopes and privacy exclusions and never retains
+authorization headers or submitted post text.
 
 ## Technical Constraints for Verifiable Drawings
 

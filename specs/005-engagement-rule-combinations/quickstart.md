@@ -15,14 +15,19 @@ No new environment variable or service is required.
 
 ## Migration Check
 
-Install and generate/apply the feature migration through existing project
-commands:
+Verify the tracked migration chain and exercise it against the disposable
+integration database:
 
 ```powershell
 npm install
-npm run db:migrate
 npm run db:migrations:check
+npm run test:integration
 ```
+
+`npm run db:migrate` requires an explicitly selected database and is an
+operational action, not a repository verification step. Do not run it against
+staging or another non-disposable database without separate authorization and
+an exact target check.
 
 The migration must prove:
 
@@ -164,3 +169,38 @@ and other organizer origins to verify:
 Record only stable codes, aggregate counts, timestamps, and version/config
 identifiers. Do not retain post bodies, reply bodies, handles, tokens, raw
 provider errors, prompts, or credentials.
+
+## Validation Record
+
+Automated validation on 2026-07-25 covered the seven rule sets, typed
+favorite/boost/reply fixtures, async refresh, oversized response handling,
+legacy compatibility, PostgreSQL migration and freeze behavior, representative
+two-origin production-container journeys, exclusions, recovery, localized OR
+summaries, one-result cleanup, and the exact 4,095/4,096 boundaries.
+`npm run test:all` passed with 1,043 coverage tests, 87.42% statement coverage,
+and all 19 production-container journeys. Both baseline and test-overlay
+Compose configuration checks passed. The stale-contract/privacy audit found no
+executable 5,000 limit, public `favorite_only` assumption, new
+`read:favourites` grant, replacement freeze job key, ad hoc Mastodon fake
+control fetch, reply evidence persistence, raw provider leakage, or
+model-owned eligibility field; `git diff --check` also passed. The sole
+remaining 5,000-candidate test protects readability of a historical completed
+snapshot, while legacy scope, draft, migration, and queue identifiers remain
+only where compatibility requires them.
+
+The user approved replacing the premature ten-organizer SC-007 gate while the
+product remains unpublished. The pre-publication criterion passed through the
+complete automated rule-selection/public-summary checks and the controlled
+staging walkthrough; external organizer comprehension research is deferred
+until the product has a release audience.
+
+The separately authorized staging deployment and user-confirmed manual
+compatibility checklist passed on 2026-07-25 for release
+`0.2.0-1cf627fc-dirty-20260725T074835Z`, source revision
+`1cf627fcce828b1874e395c59c5c99cddc5ca7e1`. Matched web/Worker images,
+Quicknet verification, configured-Mastodon preflight, seven recorded
+migrations, zero-restart service health, two organizer-origin relationships,
+favorite/boost/reply inclusive-OR behavior, deduplication, exclusions, result
+publication, and reply-content privacy passed. The deployment preserved the
+staging PostgreSQL volume and performed no data reset. This evidence does not
+authorize production use.

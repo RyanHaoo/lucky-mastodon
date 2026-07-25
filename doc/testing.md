@@ -10,12 +10,12 @@ while product behavior remains authoritative in `doc/init/`.
 
 The repository implements Vitest unit/component coverage, PostgreSQL
 integration, protocol fakes, Playwright, accessibility, and isolated Compose
-workflows. The deterministic two-origin public/unlisted, favorite-only suite
-applies one organizer contract with the organizer origin equal to and different
-from the Bot origin. Production-container coverage includes creation, renewal,
-freeze, cleanup, timezone behavior, optional model assistance, and
-close/draw/publication; deferred product behavior remains covered only when its
-implementation exists.
+workflows. The deterministic two-origin public/unlisted suite applies one
+organizer contract with the organizer origin equal to and different from the
+Bot origin. Production-container coverage includes favorite, boost, reply, and
+inclusive-OR collection; creation, renewal, freeze, cleanup, timezone behavior,
+optional model assistance, and close/draw/publication. Deferred product
+behavior remains covered only when its implementation exists.
 
 ## Testing Principles
 
@@ -310,17 +310,19 @@ Teardown runs from a finally-style path and handles interruption signals.
 
 ### Product E2E Scope
 
-Product E2E covers explicitly selected core user flows rather than every
-validation or business-rule scenario. Detailed combinations remain at unit and
-integration levels. The same core assertions are parameterized over configured
-and other organizer origins: a supported mention, connection-bound OAuth,
-manual and assisted confirmation, fully qualified organizer display, retry
-idempotency, active candidate privacy, invalid-token renewal at the configured
-pre-deadline check (T-24 by default), wrong-account and replay refusal, freeze,
-account-based exclusion, draw, Bot publication, revocation, and ciphertext
-cleanup. Additional journeys cover blocked, unsafe, incompatible, and
-unavailable instances plus URI-missing numeric fallback and later URI
-attachment. Model scenarios verify successful and
+Product E2E covers explicitly selected core user flows rather than multiplying
+all seven rule sets by both organizer origins. Unit and integration tests own
+the exhaustive canonical-rule and persistence matrices. Representative
+production-container journeys prove configured-origin favorite, other-origin
+boost, reply under both origin relationships, the all-source inclusive union,
+Bot/organizer/block exclusion, localized OR summaries, reply-content privacy,
+transient source recovery, definitive confirmation rejection, and the exact
+4,095/4,096 boundaries. They retain the core connection-bound OAuth, manual and
+assisted confirmation, fully qualified organizer display, retry idempotency,
+active candidate privacy, invalid-token renewal, wrong-account and replay
+refusal, draw, one Bot result, revocation, and ciphertext cleanup assertions.
+Additional journeys cover blocked, unsafe, incompatible, and unavailable
+instances plus URI-missing numeric fallback and later URI attachment. Model scenarios verify successful and
 partial proposals, manual fallback after failure or timeout, durable exhaustion,
 reload persistence, source-field privacy, and no duplicate event or publication
 work.
@@ -496,19 +498,24 @@ the same check-only commands rather than introducing a separate test contract.
 
 ## Live Compatibility Validation
 
-Real Mastodon compatibility remains outside deterministic CI. The unified
-lifecycle completed controlled two-origin staging validation on 2026-07-23.
-The exercise covered creation, OAuth and confirmation on both origin
+Real Mastodon compatibility remains outside deterministic CI. The initial
+favorite lifecycle completed controlled two-origin staging validation on
+2026-07-23. The exercise covered creation, OAuth and confirmation on both origin
 placements, fully qualified display, least-privilege configured-origin scopes,
-invalid-token renewal through freeze, favorites, result publication,
+invalid-token renewal through freeze, favorite collection, result publication,
 issuer-bound revocation, ciphertext deletion, and verified randomness from the
 pinned Quicknet chain.
 
-The deterministic suite remains authoritative for repeatable configured/dynamic
+The separately authorized 2026-07-25 staging exercise then passed favorite,
+boost, reply, and inclusive-OR behavior across both organizer-origin
+relationships. It covered the rendered OR wording, single-source qualification,
+cross-source deduplication, fixed exclusions, result publication, and
+reply-content privacy. These live checks are not performed by `test:all`; the
+deterministic suite remains authoritative for repeatable configured/dynamic
 connection provisioning, PKCE, exact actor/status resolution, organizer blocks,
 wrong-account and replay refusal, unsafe destinations, redirect rejection,
-malformed metadata, denial, and outages. Content-free automated and live
-evidence is tracked in `doc/validation/remote-organizers.md`.
+malformed metadata, denial, and outages. Content-free evidence is tracked in
+`doc/validation/remote-organizers.md` and the feature quickstart.
 
 Live validation uses dedicated test accounts and protected credentials. It does
 not replace deterministic unit, integration, or Compose system coverage.
@@ -518,7 +525,8 @@ not replace deterministic unit, integration, or Compose system coverage.
 The modular TypeScript system harness owns Compose environment isolation, the
 fresh baseline migration, operational assertions, Playwright, destructive
 lifecycle checks, content-safe diagnostics, and teardown. Its E2E flow verifies
-the public, favorite-only lifecycle through production web and Worker
-containers under both organizer-origin placements. Manual staging validation
-has now exercised the unified lifecycle against two live Mastodon instances and
-the pinned, verified Quicknet chain.
+the public favorite, boost, reply, and inclusive-OR lifecycle through production
+web and Worker containers under representative organizer-origin placements.
+Manual staging validation covers favorite, boost, reply, and inclusive-OR
+behavior across two live organizer-origin relationships and the pinned,
+verified Quicknet chain.

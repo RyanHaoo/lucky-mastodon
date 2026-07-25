@@ -10,8 +10,13 @@ function createClient(): LocalTestClient {
   return {
     configureMastodon: vi.fn(async ({ scenario, organizerOrigin }) => ({
       scenario,
+      engagementScenario: "favorite" as const,
       organizerOrigin,
       notificationEmissions: 0,
+      favoritePageReads: 0,
+      boostPageReads: 0,
+      replyContextReads: 0,
+      replyRefreshPending: false,
       publicationAttempts: 0,
       publications: [],
       registrations: 0,
@@ -32,14 +37,22 @@ function createClient(): LocalTestClient {
     })),
     prepareUnsupportedFlow: vi.fn(async () => undefined),
     waitForCreationLink: vi.fn(),
+    waitForRenewalLink: vi.fn(),
     readState: vi.fn(
       async (): Promise<SanitizedLocalTestState> => ({
         mastodon: {
           scenario: "supported-public",
+          engagementScenario: "favorite",
           organizerOrigin: "configured",
           notificationEmissions: 0,
+          favoritePageReads: 0,
+          boostPageReads: 0,
+          replyContextReads: 0,
+          replyRefreshPending: false,
           publicationAttempts: 0,
           publicationCount: 0,
+          registrations: 0,
+          revocations: 0,
           publications: [],
           faults: [],
         },

@@ -39,7 +39,7 @@ describe("unsupported Mastodon mention fixtures", () => {
         status: {
           visibility,
           account: { acct: organizerAcct },
-          mentions: [{ acct: "lucky_bot" }],
+          mentions: [{ acct: "lucky_bot@configured.test" }],
         },
       });
       expect(store.snapshot().publications).toEqual([]);
