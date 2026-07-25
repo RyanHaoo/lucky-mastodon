@@ -57,6 +57,23 @@ describe("job queue contracts", () => {
     );
   });
 
+  it("keeps the legacy freeze payload discriminator and singleton identity", () => {
+    const payload = parseJobPayload({
+      taskType: "freeze_favorite_candidates",
+      entityId: "10000000-0000-4000-8000-000000000001",
+      secondaryId: "10000000-0000-4000-8000-000000000002",
+    });
+
+    expect(payload).toEqual({
+      taskType: "freeze_favorite_candidates",
+      entityId: "10000000-0000-4000-8000-000000000001",
+      secondaryId: "10000000-0000-4000-8000-000000000002",
+    });
+    expect(singletonKeyForJob(payload)).toBe(
+      "freeze_favorite_candidates:10000000-0000-4000-8000-000000000001:10000000-0000-4000-8000-000000000002",
+    );
+  });
+
   it("keeps scheduled-job retention beyond startAfter plus seven days", () => {
     const now = new Date("2026-07-24T10:00:00.000Z");
     const startAfter = new Date("2026-07-31T10:00:00.000Z");

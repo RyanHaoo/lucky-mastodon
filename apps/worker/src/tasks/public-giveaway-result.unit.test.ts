@@ -503,6 +503,64 @@ describe("freeze_favorite_candidates", () => {
   });
 
   it.each([
+    ["favorites", ["favorite"]],
+    ["boosts", ["boost"]],
+    ["replies", ["reply"]],
+  ] as const)(
+    "defers an interrupted %s source without advancing its exact phase",
+    async (phase, eligibilityRules) => {
+      const repository = createRepository();
+      arrangeCollectingFreeze(repository, `${phase}:`);
+      vi.mocked(repository.findEvent).mockResolvedValue({
+        eventId: "event-1",
+        state: "freezing",
+        winnerCount: 1,
+        targetPostId: "target-1",
+        organizerAccountId: "organizer-1",
+        eligibilityRules,
+        candidatePolicyVersion: "engagement_or_v1",
+        boundBotAccountId: "bot-1",
+      });
+      const interrupted = new InstanceOperationError({
+        classification: "recoverable_definite",
+        code: INSTANCE_FAILURE_CODES.timeout,
+      });
+      const handler = createFreezeFavoriteCandidatesHandler({
+        repository,
+        decryptCredential: () => "token",
+        createReader: vi.fn().mockReturnValue({
+          readTargetStatus: vi.fn(),
+          listOrganizerBlocks: vi.fn(),
+          listFavoriteAccounts:
+            phase === "favorites"
+              ? vi.fn().mockRejectedValue(interrupted)
+              : vi.fn(),
+          listBoostAccounts:
+            phase === "boosts"
+              ? vi.fn().mockRejectedValue(interrupted)
+              : vi.fn(),
+          readReplyContext:
+            phase === "replies"
+              ? vi.fn().mockRejectedValue(interrupted)
+              : vi.fn(),
+        }),
+        clock: () => now,
+      });
+
+      await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+      expect(repository.persistFreezePage).not.toHaveBeenCalled();
+      expect(repository.deferCandidateFreeze).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventId: "event-1",
+          failureCode: INSTANCE_FAILURE_CODES.timeout,
+        }),
+      );
+      expect(repository.failCandidateFreeze).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     INSTANCE_FAILURE_CODES.authorizationInvalid,
     INSTANCE_FAILURE_CODES.permissionDenied,
     INSTANCE_FAILURE_CODES.requestInvalid,
@@ -1161,7 +1219,7 @@ describe("freeze_favorite_candidates", () => {
     });
     vi.mocked(repository.persistFreezePage).mockResolvedValue({
       applied: true,
-      observationCount: 5_001,
+      observationCount: 4_096,
     });
     const handler = createFreezeFavoriteCandidatesHandler({
       repository,

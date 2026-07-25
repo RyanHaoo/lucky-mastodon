@@ -140,6 +140,11 @@ async function upsertTestAccount(input: {
 describe("resumable candidate freezing", () => {
   it("persists page cursors, deduplicates observations, and freezes exclusions immutably", async () => {
     const { event } = await createEvent();
+    expect(event).toMatchObject({
+      eligibilityRules: ["favorite"],
+      candidatePolicyVersion: "legacy_favorite_v1",
+      boundBotAccountId: null,
+    });
     const now = new Date("2030-01-01T01:00:01.000Z");
     const snapshot = await repository.startCandidateFreeze({
       eventId: event.eventId,
@@ -147,6 +152,12 @@ describe("resumable candidate freezing", () => {
       initialCursor: "blocks:",
       now,
     });
+    await expect(
+      database
+        .select()
+        .from(candidateExclusions)
+        .where(eq(candidateExclusions.snapshotId, snapshot.snapshotId)),
+    ).resolves.toEqual([]);
 
     const blockedPage = await repository.persistFreezePage({
       snapshotId: snapshot.snapshotId,

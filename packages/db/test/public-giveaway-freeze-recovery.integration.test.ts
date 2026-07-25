@@ -93,7 +93,7 @@ async function collectingFreeze(initialCursor = "blocks:") {
 
 describe("candidate freeze recovery", () => {
   it("captures one immutable boundary and resumes the same snapshot", async () => {
-    const fixture = await collectingFreeze("boosts:opaque-next-page");
+    const fixture = await collectingFreeze("favorites:opaque-next-page");
     const blockedAt = new Date("2030-01-01T02:05:00.000Z");
     const first = await repository.deferCandidateFreeze({
       eventId: fixture.event.eventId,
@@ -140,13 +140,13 @@ describe("candidate freeze recovery", () => {
       repository.findCandidateSnapshot(fixture.event.eventId),
     ).resolves.toMatchObject({
       snapshotId: fixture.snapshot.snapshotId,
-      collectionCursor: "boosts:opaque-next-page",
+      collectionCursor: "favorites:opaque-next-page",
       status: "collecting",
     });
     const completedAt = new Date("2030-01-02T02:05:00.000Z");
     await repository.persistFreezePage({
       snapshotId: fixture.snapshot.snapshotId,
-      expectedCursor: "boosts:opaque-next-page",
+      expectedCursor: "favorites:opaque-next-page",
       nextCursor: "ready",
       blockedAccountIds: [],
       candidateAccountIds: [],

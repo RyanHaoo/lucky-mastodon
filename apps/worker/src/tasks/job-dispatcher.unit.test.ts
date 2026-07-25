@@ -85,6 +85,28 @@ describe("pg-boss job dispatcher", () => {
     expect(handler).toHaveBeenCalledExactlyOnceWith(payload);
   });
 
+  it("routes an existing freeze payload to the generalized handler once", async () => {
+    const harness = createQueueHarness();
+    const freezeHandler = vi.fn(async () => undefined);
+    const dispatcher = createJobDispatcher({
+      queue: harness.queue,
+      handlers: {
+        ...createHandlers(),
+        freeze_favorite_candidates: freezeHandler,
+      },
+    });
+    await dispatcher.start();
+    const freezePayload = {
+      taskType: "freeze_favorite_candidates" as const,
+      entityId: "10000000-0000-4000-8000-000000000001",
+      secondaryId: "10000000-0000-4000-8000-000000000002",
+    };
+
+    await harness.dispatch(freezePayload);
+
+    expect(freezeHandler).toHaveBeenCalledExactlyOnceWith(freezePayload);
+  });
+
   it("completes a classified permanent product outcome", async () => {
     const harness = createQueueHarness();
     const handler = vi.fn(async () => {

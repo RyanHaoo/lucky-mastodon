@@ -234,6 +234,48 @@ describe("public giveaway product migration", () => {
   });
 
   it.each([
+    "active",
+    "freezing",
+    "freeze_delayed",
+    "awaiting_randomness",
+    "drawn",
+    "result_published",
+    "failed",
+  ] as const)(
+    "preserves migrated favorite policy in the %s state",
+    async (state) => {
+      const { event } = await createEvent(randomUUID());
+      const freezeBlockedAt = new Date("2030-01-01T01:05:00.000Z");
+      await database
+        .update(publicGiveaways)
+        .set({
+          state,
+          ...(state === "freeze_delayed"
+            ? {
+                freezeStartedAt: new Date("2030-01-01T01:00:00.000Z"),
+                freezeBlockedAt,
+                freezeRecoverySecondsApplied: 3_600,
+                freezeRecoveryExpiresAt: new Date(
+                  freezeBlockedAt.getTime() + 3_600_000,
+                ),
+              }
+            : {}),
+          ...(state === "failed"
+            ? { failureCode: "legacy_compatibility_failure" }
+            : {}),
+        })
+        .where(eq(publicGiveaways.eventId, event.eventId));
+
+      await expect(repository.findEvent(event.eventId)).resolves.toMatchObject({
+        state,
+        eligibilityRules: ["favorite"],
+        candidatePolicyVersion: "legacy_favorite_v1",
+        boundBotAccountId: null,
+      });
+    },
+  );
+
+  it.each([
     ["favorite"],
     ["boost"],
     ["reply"],
