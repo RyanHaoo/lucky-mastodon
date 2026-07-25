@@ -1,18 +1,18 @@
 {
   "PublicGiveaway": {
     "creationLink": "请使用此一次性链接创建抽奖：{creationUrl}",
-    "eventNotification": "抽奖活动“{title}”已创建。\n参与方式：{eligibility}\n截止时间：{deadline}\n详情：{detailsUrl}",
+    "eventNotification": "抽奖活动“{title}”已创建。\n截止时间：{deadline}\n参与方式：{eligibility}\n详情：{detailsUrl}",
     "eligibility": {
-      "favorite": "收藏目标嘟文",
-      "boost": "转发目标嘟文",
-      "reply": "直接回复目标嘟文",
-      "anyOf": "满足以下任意一项即可参与：{rules}",
-      "separator": "、"
+      "favorite": "点赞",
+      "boost": "转发",
+      "reply": "公开回复",
+      "anyOf": "{rules}",
+      "separator": "或"
     },
     "defaultTitle": "未命名抽奖",
     "resultNoWinner": "{mentions} 本次抽奖没有符合条件的参与者。\n详情：{detailsUrl}",
-    "resultEveryoneWins": "{mentions} 本次抽奖的所有参与者均获奖，无需使用公开随机数。\n详情：{detailsUrl}",
-    "resultSelectedWinners": "{mentions} 抽奖结果已产生。\n详情：{detailsUrl}",
+    "resultEveryoneWins": "叮叮！中奖者是： {mentions} ！请联系发布者进行兑奖。\n详情：{detailsUrl}",
+    "resultSelectedWinners": "叮叮！中奖者是： {mentions} ！请联系发布者进行兑奖。\n详情：{detailsUrl}",
     "eventFailure": "抽奖未能完成（{failureCode}）。\n详情：{detailsUrl}",
     "freezeFailure": "{mention} 发布者实例在候选名单恢复期限内持续不可用，本次抽奖已停止且不会产生获奖者。\n详情：{detailsUrl}",
     "authorizationRenewal": "{mention} 此抽奖的授权已失效。请在截止前重新授权：{renewalUrl}",

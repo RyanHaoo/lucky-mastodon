@@ -72,7 +72,7 @@
         "sentVisibleBody": "发送：可见正文",
         "excluded": "不会发送：图片、其他媒体、媒体描述、账号资料、授权信息或当前表单内容",
         "purpose": "用途：从嘟文中提取标题、截止时间、获奖人数和时区建议",
-        "hostDeclaration": "站点托管者声明：配置的服务不会保留提交内容，也不会将其用于训练。",
+        "hostDeclaration": "站点托管者声明：配置的第三方大模型服务承诺不会保留提交内容，也不会将其用于训练。",
         "request": "自动识别抽奖设置",
         "usageSummary": "使用该功能时您的嘟文会被发送至第三方大模型",
         "requesting": "正在识别…",
@@ -89,7 +89,7 @@
         "invalidOutput": "模型返回内容无法安全使用，请重试或手动完成。",
         "failed": "暂时无法生成建议，请重试或手动完成。",
         "noSourceContent": "目标嘟文没有可发送的文本，请手动完成。",
-        "retry": "再次识别"
+        "retry": "重新识别"
       },
       "submit": "创建抽奖",
       "submitting": "正在创建…",
@@ -180,9 +180,9 @@
         "resultPost": "结果嘟文链接"
       },
       "eligibility": {
-        "favorite": "收藏目标嘟文",
-        "boost": "转发目标嘟文",
-        "reply": "直接回复目标嘟文",
+        "favorite": "点赞",
+        "boost": "转发",
+        "reply": "公开回复",
         "anyOf": "满足以下任意一项即可参与：{rules}",
         "separator": "、"
       },
