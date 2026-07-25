@@ -139,7 +139,7 @@ function createRepository(): CreationFlowRepository {
       ...input.values,
       creationLinkId: input.creationLinkId,
       organizerAccountId: input.organizerAccountId,
-      schemaVersion: 1,
+      schemaVersion: 2,
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
     })),
     findConfirmationDraft: vi.fn().mockResolvedValue(null),
@@ -147,6 +147,10 @@ function createRepository(): CreationFlowRepository {
     bindResolvedInstanceRepresentations: vi
       .fn()
       .mockResolvedValue({ kind: "resolved" }),
+    upsertAccountIdentity: vi.fn().mockResolvedValue({
+      kind: "resolved",
+      account: { accountId: "bot-account-1" },
+    }),
     createEventWithAuthorization: vi.fn().mockResolvedValue({
       kind: "created",
       event: {
@@ -163,16 +167,10 @@ function createRepository(): CreationFlowRepository {
 function createOAuthClient(): MastodonOAuthClient {
   return {
     origin: "https://social.example",
-    requiredScopes: [
-      "read:accounts",
-      "read:statuses",
-      "read:favourites",
-      "read:blocks",
-    ],
+    requiredScopes: ["read:accounts", "read:statuses", "read:blocks"],
     statusResolutionScopes: [
       "read:accounts",
       "read:statuses",
-      "read:favourites",
       "read:blocks",
       "read:search",
     ],
@@ -267,12 +265,12 @@ describe("creation-link loading", () => {
     vi.mocked(repository.findConfirmationDraft).mockResolvedValue({
       creationLinkId: "link-1",
       organizerAccountId: "account-1",
-      schemaVersion: 1,
+      schemaVersion: 2,
       title: " 周末抽奖 ",
       deadline: "2026-07-20T20:00",
       displayTimezone: "Asia/Shanghai",
       winnerCount: "02",
-      eligibilityRule: "favorite_only",
+      eligibilityRules: ["favorite", "reply"],
       expiresAt: new Date("2026-07-19T02:00:00.000Z"),
     });
 
@@ -324,12 +322,7 @@ describe("configured-origin OAuth", () => {
         codeChallengeMethod: "S256",
         codeChallenge: expect.any(String),
         state: expect.any(String),
-        scopes: [
-          "read:accounts",
-          "read:statuses",
-          "read:favourites",
-          "read:blocks",
-        ],
+        scopes: ["read:accounts", "read:statuses", "read:blocks"],
       }),
     );
   });
@@ -430,6 +423,84 @@ describe("configured-origin OAuth", () => {
         new Date("2026-07-18T02:31:00.000Z"),
       ),
     ).toBeNull();
+  });
+
+  it("binds the Bot representation observed through the organizer connection", async () => {
+    const boundLink = {
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
+      boundBotAccountId: "bot-account-1",
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    };
+    vi.mocked(repository.findValidCreationLink).mockResolvedValue(boundLink);
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue(
+      boundLink,
+    );
+    vi.mocked(repository.findAccount).mockImplementation(async (accountId) =>
+      accountId === "bot-account-1"
+        ? {
+            accountId,
+            canonicalActorUri: "https://bot.example/users/lucky",
+            acct: "lucky@bot.example",
+          }
+        : {
+            accountId: "account-1",
+            canonicalActorUri: "https://social.example/users/organizer",
+            acct: "organizer",
+          },
+    );
+    vi.mocked(oauthClient.resolveStatus).mockResolvedValue({
+      sourceMastodonStatusId: "status-1",
+      sourceMastodonAccountId: "mastodon-account-1",
+      acct: "organizer",
+      url: "https://social.example/@organizer",
+      mentions: [
+        {
+          mastodonAccountId: "remote-bot-9",
+          acct: "lucky@bot.example",
+          url: "https://social.example/@lucky@bot.example",
+        },
+      ],
+    });
+    const attempts = createMemoryOAuthAttemptStore();
+    const started = await startMastodonOAuth(
+      { creationToken: TOKEN, locale: "zh-CN", now: NOW },
+      {
+        repository,
+        resolveInstanceOAuthClient: async () => oauthClient,
+        attempts,
+      },
+    );
+    if (!started.ok) throw new Error("Expected OAuth start to succeed");
+
+    const callback = await completeMastodonOAuth(
+      {
+        state: started.state,
+        code: "authorization-code",
+        browserNonce: started.browserNonce,
+        now: NOW,
+      },
+      {
+        repository,
+        oauthClient,
+        attempts,
+        pendingGrants: createMemoryPendingGrantStore(),
+      },
+    );
+
+    expect(callback).toMatchObject({ ok: true });
+    expect(repository.upsertAccountIdentity).toHaveBeenCalledWith({
+      instanceConnectionId: "connection-1",
+      mastodonAccountId: "remote-bot-9",
+      canonicalActorUri: "https://bot.example/users/lucky",
+      acct: "lucky@bot.example",
+      url: "https://social.example/@lucky@bot.example",
+      observedAt: NOW,
+    });
   });
 
   it("returns a recoverable localized failure for a denied callback", async () => {
@@ -787,16 +858,10 @@ describe("other-origin OAuth", () => {
     });
     const remoteClient: MastodonOAuthClient = {
       origin: "https://remote.example",
-      requiredScopes: [
-        "read:accounts",
-        "read:blocks",
-        "read:favourites",
-        "read:statuses",
-      ],
+      requiredScopes: ["read:accounts", "read:blocks", "read:statuses"],
       statusResolutionScopes: [
         "read:accounts",
         "read:blocks",
-        "read:favourites",
         "read:search",
         "read:statuses",
       ],
@@ -1025,6 +1090,9 @@ describe("AI assistance action", () => {
         vi.mocked(repository.reserveAiAssistanceAttempt).mock
           .invocationCallOrder[0],
       ).toBeLessThan(requestProposal.mock.invocationCallOrder[0] ?? 0);
+      expect(JSON.stringify(requestProposal.mock.calls)).not.toContain(
+        "eligibility",
+      );
       expect(JSON.stringify(result)).not.toContain("secret-token");
       expect(JSON.stringify(result)).not.toContain("抽 奖 正文");
     },
@@ -1200,7 +1268,7 @@ describe("confirmation action", () => {
     formData.set("title", "x".repeat(201));
     formData.set("displayTimezone", "Not/A-Timezone");
     formData.set("winnerCount", "");
-    formData.delete("eligibilityRule");
+    formData.delete("eligibilityRules");
 
     const result = await confirm(formData);
 
@@ -1210,15 +1278,151 @@ describe("confirmation action", () => {
         title: "x".repeat(201),
         displayTimezone: "Not/A-Timezone",
         winnerCount: "",
-        eligibilityRule: "",
+        eligibilityRules: [],
       },
       fieldErrors: {
         title: "title_too_long",
         displayTimezone: "invalid_timezone",
         winnerCount: "winner_count_required",
-        eligibilityRule: "eligibility_required",
+        eligibilityRules: "eligibility_required",
       },
     });
+  });
+
+  it.each([
+    ["favorite"],
+    ["boost"],
+    ["reply"],
+    ["favorite", "boost"],
+    ["favorite", "reply"],
+    ["boost", "reply"],
+    ["favorite", "boost", "reply"],
+  ])("persists the exact canonical rule set %j", async (...rules) => {
+    const formData = validFormData([]);
+    for (const rule of [...rules].reverse()) {
+      formData.append("eligibilityRules", rule);
+    }
+    const { result, repository } = await confirmWithRepository(formData);
+
+    expect(result).toMatchObject({ status: "success" });
+    expect(repository.createEventWithAuthorization).toHaveBeenCalledWith(
+      expect.objectContaining({ eligibilityRules: rules }),
+    );
+  });
+
+  it.each([
+    ["favorite", "favorite"],
+    ["favorite", "unknown"],
+    ["favorite", ""],
+  ])("rejects invalid repeated rule values %j", async (...rules) => {
+    const formData = validFormData([]);
+    for (const rule of rules) formData.append("eligibilityRules", rule);
+    const { result, repository } = await confirmWithRepository(formData);
+
+    expect(result).toMatchObject({
+      status: "error",
+      fieldErrors: { eligibilityRules: "eligibility_invalid" },
+    });
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("rejects a grant without status-read capability and preserves all rules", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    const pendingGrants = createMemoryPendingGrantStore();
+    pendingGrants.set(SESSION_REFERENCE, {
+      creationLinkId: "link-1",
+      organizerAccountId: "account-1",
+      targetPostId: "post-1",
+      instanceConnectionId: "connection-1",
+      origin: "https://social.example",
+      statusUrl: "https://social.example/@organizer/1",
+      sourceMastodonAccountId: "mastodon-account-1",
+      sourceMastodonStatusId: "status-1",
+      canonicalActorUri: null,
+      canonicalStatusUri: null,
+      credential: "organizer-access-token",
+      scopes: ["read:accounts", "read:blocks"],
+      expiresAt: new Date("2026-07-18T02:30:00.000Z"),
+    });
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        formData: validFormData(["favorite", "boost", "reply"]),
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants,
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "error",
+      code: "eligibility_rule_unavailable",
+      values: { eligibilityRules: ["favorite", "boost", "reply"] },
+      fieldErrors: {
+        eligibilityRules: "eligibility_rule_unavailable",
+      },
+    });
+    expect(repository.upsertConfirmationDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        values: expect.objectContaining({
+          eligibilityRules: ["favorite", "boost", "reply"],
+        }),
+      }),
+    );
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("preserves the draft when a migrated link still lacks its Bot binding", async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findWebSession).mockResolvedValue({
+      organizerAccountId: "account-1",
+    });
+    vi.mocked(repository.findCreationLinkByTokenDigest).mockResolvedValue({
+      creationLinkId: "link-1",
+      targetPostId: "post-1",
+      organizerAccountId: "account-1",
+      instanceConnectionId: "connection-1",
+      boundBotAccountId: null,
+      expiresAt: new Date("2026-07-19T02:00:00.000Z"),
+      usedAt: null,
+      aiAssistanceAttemptCount: 0,
+    });
+
+    const result = await confirmPublicGiveawayWithDependencies(
+      {
+        token: TOKEN,
+        sessionReference: SESSION_REFERENCE,
+        formData: validFormData(["boost", "reply"]),
+        now: NOW,
+      },
+      {
+        repository,
+        pendingGrants: authorizedPendingGrants(),
+        authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
+        credentialEncryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        revalidatePendingGrant: acceptPendingGrant,
+        discardPendingGrant,
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "error",
+      code: "confirmation_temporarily_unavailable",
+      values: { eligibilityRules: ["boost", "reply"] },
+    });
+    expect(repository.upsertConfirmationDraft).toHaveBeenCalledOnce();
+    expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
   });
 
   it("encrypts and commits the pending credential only inside event creation", async () => {
@@ -1281,7 +1485,7 @@ describe("confirmation action", () => {
         creationLinkId: "link-1",
         authorizationCheckLeadTimeMs: AUTHORIZATION_CHECK_LEAD_TIME_MS,
         eventPublicationTaskIdempotencyKey: "publish_event_notification:link-1",
-        eligibilityRule: "favorite_only",
+        eligibilityRules: ["favorite"],
         winnerCount: 1,
       }),
     );
@@ -1578,17 +1782,21 @@ describe("confirmation action", () => {
   });
 });
 
-function validFormData(): FormData {
+function validFormData(rules: readonly string[] = ["favorite"]): FormData {
   const formData = new FormData();
   formData.set("deadline", "2026-07-18T10:10");
   formData.set("displayTimezone", "Asia/Shanghai");
   formData.set("winnerCount", "1");
   formData.set("title", "Summer giveaway");
-  formData.set("eligibilityRule", "favorite_only");
+  for (const rule of rules) formData.append("eligibilityRules", rule);
   return formData;
 }
 
 async function confirm(formData: FormData) {
+  return (await confirmWithRepository(formData)).result;
+}
+
+async function confirmWithRepository(formData: FormData) {
   const repository = createRepository();
   vi.mocked(repository.findWebSession).mockResolvedValue({
     organizerAccountId: "account-1",
@@ -1615,7 +1823,7 @@ async function confirm(formData: FormData) {
     expiresAt: new Date("2026-07-18T02:30:00.000Z"),
   });
 
-  return confirmPublicGiveawayWithDependencies(
+  const result = await confirmPublicGiveawayWithDependencies(
     {
       token: TOKEN,
       sessionReference: SESSION_REFERENCE,
@@ -1633,6 +1841,7 @@ async function confirm(formData: FormData) {
       createPublicUrl: (publicId) => `/zh-CN/giveaways/${publicId}`,
     },
   );
+  return { result, repository };
 }
 
 function authorizedAssistanceRepository(): CreationFlowRepository {

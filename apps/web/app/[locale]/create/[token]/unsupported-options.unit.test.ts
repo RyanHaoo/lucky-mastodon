@@ -91,10 +91,10 @@ describe("unsupported confirmation options", () => {
     },
   );
 
-  it("rejects a boost-based eligibility rule with localized feedback", async () => {
+  it("rejects an unknown eligibility rule with localized feedback", async () => {
     const repository = createRepository();
     const formData = validFormData();
-    formData.set("eligibilityRule", "boost_only");
+    formData.set("eligibilityRules", "reblog");
 
     const result = await confirmPublicGiveawayWithDependencies(
       {
@@ -115,12 +115,13 @@ describe("unsupported confirmation options", () => {
 
     expect(result).toMatchObject({
       status: "error",
-      code: "unsupported_input",
+      code: "eligibility_invalid",
+      fieldErrors: { eligibilityRules: "eligibility_invalid" },
     });
     expect(
       getWebMessages("zh-CN").PublicGiveaway.confirmation.errors
-        .unsupportedInput,
-    ).toBe("提交内容包含暂不支持的设置。");
+        .eligibilityInvalid,
+    ).toBe("参与方式无效，请重新选择。");
     expect(repository.createEventWithAuthorization).not.toHaveBeenCalled();
   });
 });
@@ -131,7 +132,7 @@ function validFormData(): FormData {
   formData.set("deadline", "2026-07-18T10:10");
   formData.set("displayTimezone", "Asia/Shanghai");
   formData.set("winnerCount", "1");
-  formData.set("eligibilityRule", "favorite_only");
+  formData.append("eligibilityRules", "favorite");
   return formData;
 }
 
@@ -167,6 +168,7 @@ function createRepository(): CreationFlowRepository {
     findConfirmationDraft: vi.fn().mockResolvedValue(null),
     deleteConfirmationDraft: vi.fn().mockResolvedValue(false),
     bindResolvedInstanceRepresentations: vi.fn(),
+    upsertAccountIdentity: vi.fn(),
     createEventWithAuthorization: vi.fn(),
     reserveAiAssistanceAttempt: vi.fn(),
     findAuthorizationRenewalContextByTokenDigest: vi.fn(),

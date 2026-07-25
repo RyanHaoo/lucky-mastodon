@@ -1,12 +1,18 @@
 "use client";
 
+import {
+  ELIGIBILITY_RULES,
+  type EligibilityRule,
+} from "@lucky-mastodon/domain";
 import type { PublicGiveawayConfirmationMessages } from "@lucky-mastodon/i18n/web";
 import {
   ArrowUpRight,
   Check,
   Gift,
+  Heart,
   LoaderCircle,
-  Radio,
+  MessageCircle,
+  Repeat2,
   Sparkles,
 } from "lucide-react";
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
@@ -59,7 +65,8 @@ interface DraftField {
   revision: number;
 }
 
-type Draft = Record<keyof ConfirmationValues, DraftField>;
+type DraftTextField = Exclude<keyof ConfirmationValues, "eligibilityRules">;
+type Draft = Record<DraftTextField, DraftField>;
 
 interface ConfirmationContext {
   organizerAcct: string;
@@ -83,7 +90,7 @@ const initialValues: ConfirmationValues = {
   deadline: "",
   displayTimezone: "",
   winnerCount: "",
-  eligibilityRule: "",
+  eligibilityRules: [],
 };
 
 const initialActionState = {
@@ -98,6 +105,8 @@ const errorMessageKeys = {
   invalid_timezone: "invalidTimezone",
   winner_count_required: "winnerCountRequired",
   eligibility_required: "eligibilityRequired",
+  eligibility_invalid: "eligibilityInvalid",
+  eligibility_rule_unavailable: "eligibilityRuleUnavailable",
   deadline_too_soon: "deadlineTooSoon",
   invalid_deadline: "invalidDeadline",
   winner_count_out_of_range: "winnerCountOutOfRange",
@@ -132,6 +141,9 @@ export function ConfirmationForm({
   );
   const [draft, setDraft] = useState<Draft>(() =>
     createInitialDraft(restoredValues),
+  );
+  const [eligibilityRules, setEligibilityRules] = useState<EligibilityRule[]>(
+    () => [...(restoredValues?.eligibilityRules ?? [])],
   );
   const [disclosureAccepted, setDisclosureAccepted] = useState(false);
   const [attemptsRemaining, setAttemptsRemaining] = useState(
@@ -180,6 +192,7 @@ export function ConfirmationForm({
   useEffect(() => {
     if (state.status === "error") {
       setDraft(createInitialDraft(state.values));
+      setEligibilityRules([...state.values.eligibilityRules]);
       validationSummary.current?.focus();
     }
     if (state.status === "success") {
@@ -212,7 +225,7 @@ export function ConfirmationForm({
   );
 
   function updateField(
-    field: keyof ConfirmationValues,
+    field: DraftTextField,
     value: string,
     provenance: DraftProvenance = "organizer",
   ) {
@@ -556,35 +569,68 @@ export function ConfirmationForm({
           <ProvenanceMarker field={draft.winnerCount} messages={messages} />
         </Field>
 
-        <fieldset className="space-y-3 sm:col-span-2">
+        <fieldset
+          aria-describedby={
+            fieldErrors?.eligibilityRules
+              ? "eligibilityRules-description eligibilityRules-error"
+              : "eligibilityRules-description"
+          }
+          className="space-y-3 sm:col-span-2"
+        >
           <legend className="text-sm font-medium">
-            {messages.fields.eligibilityRule}
+            {messages.fields.eligibilityRules}
           </legend>
-          <p className="text-xs leading-5 text-muted-foreground">
-            {messages.fields.eligibilityDescription}
+          <p
+            className="text-xs leading-5 text-muted-foreground"
+            id="eligibilityRules-description"
+          >
+            {messages.fields.eligibilityAny}
           </p>
-          <label className="flex cursor-pointer gap-3 rounded-lg border bg-background p-4 transition-colors has-checked:border-foreground has-checked:bg-muted/40">
-            <input
-              checked={draft.eligibilityRule.value === "favorite_only"}
-              className="mt-1 size-4 accent-current"
-              name="eligibilityRule"
-              onChange={() => updateField("eligibilityRule", "favorite_only")}
-              type="radio"
-              value="favorite_only"
-            />
-            <span className="space-y-1">
-              <span className="flex items-center gap-2 text-sm font-medium">
-                <Radio aria-hidden="true" className="size-4" />
-                {messages.fields.favoriteOnly}
-              </span>
-              <span className="block text-xs leading-5 text-muted-foreground">
-                {messages.fields.favoriteOnlyDescription}
-              </span>
-            </span>
-          </label>
-          {fieldErrors?.eligibilityRule ? (
-            <p className="text-xs text-destructive">
-              {messages.errors[errorMessageKeys[fieldErrors.eligibilityRule]]}
+          {ELIGIBILITY_RULES.map((rule) => {
+            const selected = eligibilityRules.includes(rule);
+            const Icon =
+              rule === "favorite"
+                ? Heart
+                : rule === "boost"
+                  ? Repeat2
+                  : MessageCircle;
+            return (
+              <label
+                className="flex cursor-pointer gap-3 rounded-lg border bg-background p-4 transition-colors has-checked:border-foreground has-checked:bg-muted/40"
+                key={rule}
+              >
+                <input
+                  checked={selected}
+                  className="mt-1 size-4 accent-current"
+                  name="eligibilityRules"
+                  onChange={(event) => {
+                    setEligibilityRules((current) => {
+                      const next = event.target.checked
+                        ? [...current, rule]
+                        : current.filter((candidate) => candidate !== rule);
+                      return ELIGIBILITY_RULES.filter((candidate) =>
+                        next.includes(candidate),
+                      );
+                    });
+                  }}
+                  type="checkbox"
+                  value={rule}
+                />
+                <span className="space-y-1">
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    <Icon aria-hidden="true" className="size-4" />
+                    {messages.fields[rule]}
+                  </span>
+                  <span className="block text-xs leading-5 text-muted-foreground">
+                    {messages.fields[`${rule}Description`]}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+          {fieldErrors?.eligibilityRules ? (
+            <p className="text-xs text-destructive" id="eligibilityRules-error">
+              {messages.errors[errorMessageKeys[fieldErrors.eligibilityRules]]}
             </p>
           ) : null}
         </fieldset>
@@ -606,16 +652,18 @@ export function ConfirmationForm({
 }
 
 function createInitialDraft(values: ConfirmationValues | null = null): Draft {
-  return Object.fromEntries(
-    Object.entries(values ?? initialValues).map(([field, value]) => [
-      field,
-      {
-        value,
-        provenance: values && value.length > 0 ? "organizer" : "empty",
-        revision: 0,
-      },
-    ]),
-  ) as Draft;
+  const source = values ?? initialValues;
+  const createField = (value: string): DraftField => ({
+    value,
+    provenance: values && value.length > 0 ? "organizer" : "empty",
+    revision: 0,
+  });
+  return {
+    title: createField(source.title),
+    deadline: createField(source.deadline),
+    displayTimezone: createField(source.displayTimezone),
+    winnerCount: createField(source.winnerCount),
+  };
 }
 
 function createDeadlinePreview(

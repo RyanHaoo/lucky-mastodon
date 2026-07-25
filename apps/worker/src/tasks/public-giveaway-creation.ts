@@ -103,6 +103,7 @@ export interface PublicGiveawayCreationRepository {
     targetPostId: string;
     organizerAccountId: string;
     instanceConnectionId: string;
+    boundBotAccountId: string;
     tokenDigest: string;
     encryptedToken: string;
     expiresAt?: Date | null;
@@ -185,6 +186,7 @@ export function decryptStoredCreationToken(
 interface ProcessMentionNotificationDependencies {
   readonly repository: PublicGiveawayCreationRepository;
   readonly botAccountId: string;
+  readonly boundBotAccountId: string;
   readonly createCreationSecret: (createdAt: Date) => CreationSecret;
   readonly prepareSourceConnection: (input: { origin: string }) => Promise<{
     readonly instanceConnectionId: string;
@@ -386,6 +388,7 @@ export function createProcessMentionNotificationHandler(
       targetPostId: stored.receipt.targetPostId,
       organizerAccountId: stored.receipt.organizerAccountId,
       instanceConnectionId: sourceConnection.instanceConnectionId,
+      boundBotAccountId: dependencies.boundBotAccountId,
       tokenDigest: secret.tokenDigest,
       encryptedToken: secret.encryptedToken,
     });

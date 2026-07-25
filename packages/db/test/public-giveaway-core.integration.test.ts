@@ -299,6 +299,112 @@ describe("public giveaway product migration", () => {
     },
   );
 
+  it("reconciles unused links and requires the bound Bot representation on the event connection", async () => {
+    const suffix = randomUUID();
+    const { account, targetPost, connection } =
+      await createOrganizerAndPost(suffix);
+    const configuredConnection = await getTestConnection(
+      `https://bot-${suffix}.test`,
+    );
+    const botIdentity = await repository.upsertAccountIdentity({
+      instanceConnectionId: configuredConnection.instanceConnectionId,
+      mastodonAccountId: `configured-bot-${suffix}`,
+      canonicalActorUri: `https://bot-${suffix}.test/users/lucky`,
+      acct: `lucky@bot-${suffix}.test`,
+    });
+    if (botIdentity.kind !== "resolved") throw new Error("bot conflict");
+    const link = await repository.createCreationLink({
+      targetPostId: targetPost.targetPostId,
+      organizerAccountId: account.accountId,
+      instanceConnectionId: connection.instanceConnectionId,
+      tokenDigest: `reconcile-${suffix}`,
+      encryptedToken: "v1.encrypted-link-token",
+      expiresAt: new Date("2030-01-02T00:00:00.000Z"),
+    });
+
+    await expect(
+      repository.reconcileUnusedCreationLinkBotBindings(
+        botIdentity.account.accountId,
+      ),
+    ).resolves.toBeGreaterThanOrEqual(1);
+    await expect(
+      repository.findCreationLink(link.creationLinkId),
+    ).resolves.toMatchObject({
+      boundBotAccountId: botIdentity.account.accountId,
+    });
+
+    const createInput = {
+      creationLinkId: link.creationLinkId,
+      instanceConnectionId: connection.instanceConnectionId,
+      publicId: `reconciled-${suffix}`,
+      deadlineAt: new Date("2030-01-01T01:00:00.000Z"),
+      authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
+      displayTimezone: "UTC",
+      winnerCount: 1,
+      eligibilityRules: ["reply"] as const,
+      scopeSet: ["read:accounts", "read:blocks", "read:statuses"],
+      encryptedCredential: "v1.encrypted",
+      closeTaskIdempotencyKey: `reconciled-close-${suffix}`,
+      eventPublicationTaskIdempotencyKey: `reconciled-publish-${suffix}`,
+      now: new Date("2030-01-01T00:00:00.000Z"),
+    };
+    await expect(
+      repository.createEventWithAuthorization(createInput),
+    ).rejects.toThrow("CREATION_LINK_BOT_BINDING_UNAVAILABLE");
+
+    const eventConnectionBot = await repository.upsertAccountIdentity({
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `remote-bot-${suffix}`,
+      canonicalActorUri: botIdentity.account.canonicalActorUri,
+      acct: `lucky@bot-${suffix}.test`,
+    });
+    expect(eventConnectionBot).toMatchObject({
+      kind: "resolved",
+      account: { accountId: botIdentity.account.accountId },
+    });
+    await expect(
+      repository.createEventWithAuthorization(createInput),
+    ).resolves.toMatchObject({
+      kind: "created",
+      event: { boundBotAccountId: botIdentity.account.accountId },
+    });
+  });
+
+  it("fails closed when the event-connection Bot representation collides", async () => {
+    const suffix = randomUUID();
+    const { connection } = await createOrganizerAndPost(suffix);
+    const configuredConnection = await getTestConnection(
+      `https://bot-collision-${suffix}.test`,
+    );
+    const botIdentity = await repository.upsertAccountIdentity({
+      instanceConnectionId: configuredConnection.instanceConnectionId,
+      mastodonAccountId: `configured-bot-${suffix}`,
+      canonicalActorUri: `https://bot-collision-${suffix}.test/users/lucky`,
+      acct: `lucky@bot-collision-${suffix}.test`,
+    });
+    if (botIdentity.kind !== "resolved") throw new Error("bot conflict");
+    const occupyingIdentity = await repository.upsertAccountIdentity({
+      instanceConnectionId: connection.instanceConnectionId,
+      mastodonAccountId: `occupied-bot-${suffix}`,
+      canonicalActorUri: `https://other.test/users/${suffix}`,
+      acct: `other-${suffix}@other.test`,
+    });
+    if (occupyingIdentity.kind !== "resolved") {
+      throw new Error("occupying account conflict");
+    }
+
+    await expect(
+      repository.upsertAccountIdentity({
+        instanceConnectionId: connection.instanceConnectionId,
+        mastodonAccountId: `occupied-bot-${suffix}`,
+        canonicalActorUri: botIdentity.account.canonicalActorUri,
+        acct: `lucky@bot-collision-${suffix}.test`,
+      }),
+    ).resolves.toMatchObject({
+      kind: "identity_conflict",
+    });
+  });
+
   it("rejects invalid engagement rule arrays before creating an event", async () => {
     const suffix = randomUUID();
     const { account, targetPost, connection } =

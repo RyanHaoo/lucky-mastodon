@@ -17,6 +17,7 @@ vi.mock("./create-flow", () => ({
 }));
 
 import { confirmPublicGiveaway } from "./actions";
+import type { ConfirmationValues } from "./create-flow";
 
 describe("confirmation Server Action", () => {
   beforeEach(() => {
@@ -34,12 +35,12 @@ describe("confirmation Server Action", () => {
   });
 
   it("returns stable temporary guidance and keeps all raw field values", async () => {
-    const values = {
+    const values: ConfirmationValues = {
       title: " 周末抽奖 ",
       deadline: "2026-07-30T20:00",
       displayTimezone: "Asia/Shanghai",
       winnerCount: "02",
-      eligibilityRule: "favorite_only",
+      eligibilityRules: ["favorite", "reply"],
     };
     mocks.confirm.mockResolvedValue({
       status: "error",
@@ -47,8 +48,12 @@ describe("confirmation Server Action", () => {
       values,
     });
     const formData = new FormData();
-    for (const [field, value] of Object.entries(values)) {
-      formData.set(field, value);
+    formData.set("title", values.title);
+    formData.set("deadline", values.deadline);
+    formData.set("displayTimezone", values.displayTimezone);
+    formData.set("winnerCount", values.winnerCount);
+    for (const rule of values.eligibilityRules) {
+      formData.append("eligibilityRules", rule);
     }
 
     await expect(

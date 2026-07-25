@@ -12,6 +12,7 @@ import { createMastoWorkerAdapter } from "./masto-worker-adapter.js";
 
 const botAccount = {
   id: "bot-1",
+  uri: "https://social.example/users/lucky",
   username: "lucky",
   acct: "lucky",
   displayName: "Lucky Bot",
@@ -165,7 +166,15 @@ describe("Masto Worker adapter", () => {
     const rest = createRestFixtures();
     const adapter = createAdapter();
 
-    await expect(adapter.getBotAccountId()).resolves.toBe("bot-1");
+    await expect(adapter.getBotAccount()).resolves.toEqual({
+      mastodonAccountId: "bot-1",
+      canonicalActorUri: "https://social.example/users/lucky",
+      username: "lucky",
+      acct: "lucky@social.example",
+      displayName: "Lucky Bot",
+      url: "https://social.example/@lucky",
+      instanceOrigin: "https://social.example",
+    });
     await expect(adapter.loadNotification("notification/1")).resolves.toEqual({
       notificationId: "notification-1",
       notificationType: "mention",
@@ -275,7 +284,7 @@ describe("Masto Worker adapter", () => {
     const rest = createRestFixtures();
     const controller = new AbortController();
 
-    await createAdapter().getBotAccountId(controller.signal);
+    await createAdapter().getBotAccount(controller.signal);
 
     expect(rest.verifyCredentials).toHaveBeenCalledWith(undefined, {
       requestInit: { signal: controller.signal },

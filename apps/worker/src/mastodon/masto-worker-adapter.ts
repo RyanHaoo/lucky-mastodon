@@ -6,7 +6,9 @@ import {
   MASTODON_ERROR_CODES,
   type MastodonMentionNotificationDto,
   type MastodonPublicationRequest,
+  type NormalizedMastodonAccount,
   type NormalizedMastodonMentionNotification,
+  normalizeMastodonAccount,
   normalizeMastodonMentionNotification,
   normalizeMastodonPublicationResult,
 } from "@lucky-mastodon/mastodon";
@@ -38,7 +40,7 @@ interface WorkerWebSocket {
 }
 
 export interface MastoWorkerAdapter {
-  getBotAccountId(signal?: AbortSignal): Promise<string>;
+  getBotAccount(signal?: AbortSignal): Promise<NormalizedMastodonAccount>;
   listMentionNotificationsPage(
     minId: string | null,
     signal?: AbortSignal,
@@ -88,7 +90,9 @@ export function createMastoWorkerAdapter(
   });
 
   return {
-    async getBotAccountId(signal?: AbortSignal): Promise<string> {
+    async getBotAccount(
+      signal?: AbortSignal,
+    ): Promise<NormalizedMastodonAccount> {
       return classifyOperation(
         async () => {
           const account = signal
@@ -96,7 +100,11 @@ export function createMastoWorkerAdapter(
                 requestInit: { signal },
               })
             : await rest.v1.accounts.verifyCredentials();
-          return account.id;
+          return normalizeMastodonAccount(
+            toAccountDto(account),
+            mastodonOrigin,
+            new URL(mastodonOrigin).hostname,
+          );
         },
         "read",
         false,

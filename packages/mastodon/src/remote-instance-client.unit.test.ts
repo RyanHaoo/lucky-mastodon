@@ -44,6 +44,22 @@ const actorUri = `${origin}/users/organizer`;
 const statusUri = `${origin}/users/organizer/statuses/1`;
 
 describe("remote Mastodon client", () => {
+  it("uses least-privilege event and resolution scope sets", () => {
+    expect(MASTODON_EVENT_BASE_SCOPES).toEqual([
+      "read:accounts",
+      "read:blocks",
+      "read:statuses",
+    ]);
+    expect(MASTODON_EVENT_RESOLUTION_SCOPES).toEqual([
+      "read:accounts",
+      "read:blocks",
+      "read:search",
+      "read:statuses",
+    ]);
+    expect(MASTODON_EVENT_BASE_SCOPES).not.toContain("read:favourites");
+    expect(MASTODON_EVENT_RESOLUTION_SCOPES).not.toContain("read:favourites");
+  });
+
   it("uses a hoster-controlled API transport for the configured connection", async () => {
     const fetch = vi.fn().mockResolvedValue(json({ domain: "social.example" }));
     const client = createRemoteMastodonClient({
@@ -328,6 +344,33 @@ describe("remote Mastodon client", () => {
     ).resolves.toEqual({
       accessToken: "token-1",
       grantedScopes: MASTODON_EVENT_RESOLUTION_SCOPES,
+    });
+  });
+
+  it("accepts a legacy token that grants unrelated read:favourites", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        access_token: "legacy-token",
+        token_type: "Bearer",
+        scope: `${MASTODON_EVENT_BASE_SCOPES.join(" ")} read:favourites`,
+      }),
+    );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.exchangeAuthorizationCode({
+        code: "code-1",
+        codeVerifier: "verifier-1",
+        callbackUri: "https://app.example/api/auth/mastodon/callback",
+        clientId: "client-1",
+        clientSecret: "secret-1",
+        requiredScopes: MASTODON_EVENT_BASE_SCOPES,
+      }),
+    ).resolves.toMatchObject({
+      grantedScopes: expect.arrayContaining([
+        ...MASTODON_EVENT_BASE_SCOPES,
+        "read:favourites",
+      ]),
     });
   });
 

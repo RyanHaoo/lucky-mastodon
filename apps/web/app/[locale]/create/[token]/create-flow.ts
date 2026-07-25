@@ -1,13 +1,20 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import {
-  type ConfirmationDraftValues,
+  type ConfirmationDraftValuesV2,
   createSessionReference as createOpaqueSessionReference,
   digestCreationToken,
   digestSessionReference,
   encryptCredential,
 } from "@lucky-mastodon/db";
-import { validateWinnerCount } from "@lucky-mastodon/domain";
+import {
+  ELIGIBILITY_RULES,
+  type EligibilityRule,
+  type EligibilityRuleSet,
+  isEligibilityRule,
+  parseEligibilityRuleSet,
+  validateWinnerCount,
+} from "@lucky-mastodon/domain";
 import type { Locale } from "@lucky-mastodon/i18n";
 import {
   classifyInstanceError,
@@ -40,6 +47,7 @@ interface CreationLinkView {
   expiresAt: Date | null;
   usedAt: Date | null;
   aiAssistanceAttemptCount: number;
+  boundBotAccountId?: string | null;
 }
 
 interface TargetPostView {
@@ -63,7 +71,7 @@ interface WebSessionView {
   organizerAccountId: string;
 }
 
-interface ConfirmationDraftView extends ConfirmationDraftValues {
+interface ConfirmationDraftView extends ConfirmationDraftValuesV2 {
   creationLinkId: string;
   organizerAccountId: string;
   schemaVersion: number;
@@ -120,7 +128,7 @@ export interface CreationFlowRepository {
   upsertConfirmationDraft(input: {
     creationLinkId: string;
     organizerAccountId: string;
-    values: ConfirmationDraftValues;
+    values: ConfirmationDraftValuesV2;
     now: Date;
   }): Promise<ConfirmationDraftView>;
   findConfirmationDraft(input: {
@@ -148,6 +156,17 @@ export interface CreationFlowRepository {
     };
     observedAt?: Date;
   }): Promise<{ kind: "resolved" } | { kind: "identity_conflict" }>;
+  upsertAccountIdentity(input: {
+    instanceConnectionId: string;
+    mastodonAccountId: string;
+    canonicalActorUri?: string | null;
+    acct: string;
+    url?: string | null;
+    observedAt?: Date;
+  }): Promise<
+    | { kind: "resolved"; account: { accountId: string } }
+    | { kind: "identity_conflict" }
+  >;
   createEventWithAuthorization(input: {
     creationLinkId: string;
     publicId: string;
@@ -155,7 +174,7 @@ export interface CreationFlowRepository {
     deadlineAt: Date;
     displayTimezone: string;
     winnerCount: number;
-    eligibilityRule: "favorite_only";
+    eligibilityRules: EligibilityRuleSet;
     scopeSet: string[];
     encryptedCredential: string;
     instanceConnectionId: string;
@@ -249,6 +268,11 @@ export interface MastodonOAuthClient {
     canonicalActorUri?: string | null;
     acct: string;
     url: string | null;
+    mentions?: readonly {
+      mastodonAccountId: string;
+      acct: string;
+      url: string | null;
+    }[];
   }>;
   revoke(accessToken: string): Promise<void>;
 }
@@ -1133,6 +1157,36 @@ export async function completeMastodonOAuth(
     if (!binding || binding.kind !== "resolved") {
       throw new Error("Resolved identity binding conflicts");
     }
+    if (
+      link.boundBotAccountId !== undefined &&
+      link.boundBotAccountId !== null
+    ) {
+      const boundBot = await dependencies.repository.findAccount(
+        link.boundBotAccountId,
+      );
+      const botMention = resolved.mentions?.find(
+        (mention) =>
+          boundBot !== null &&
+          mention.acct.toLowerCase() === boundBot.acct.toLowerCase(),
+      );
+      if (!boundBot?.canonicalActorUri || !botMention) {
+        throw new Error("Resolved Bot representation is unavailable");
+      }
+      const botBinding = await dependencies.repository.upsertAccountIdentity({
+        instanceConnectionId: attempt.instanceConnectionId,
+        mastodonAccountId: botMention.mastodonAccountId,
+        canonicalActorUri: boundBot.canonicalActorUri,
+        acct: botMention.acct,
+        url: botMention.url,
+        observedAt: input.now,
+      });
+      if (
+        botBinding.kind !== "resolved" ||
+        botBinding.account.accountId !== link.boundBotAccountId
+      ) {
+        throw new Error("Resolved Bot identity binding conflicts");
+      }
+    }
   } catch (error) {
     await revokeIssuedToken(attempt.oauthClient, grant.accessToken);
     return {
@@ -1299,7 +1353,7 @@ export interface ConfirmationValues {
   deadline: string;
   displayTimezone: string;
   winnerCount: string;
-  eligibilityRule: string;
+  eligibilityRules: EligibilityRule[];
 }
 
 export type ConfirmationErrorCode =
@@ -1309,6 +1363,8 @@ export type ConfirmationErrorCode =
   | "invalid_timezone"
   | "winner_count_required"
   | "eligibility_required"
+  | "eligibility_invalid"
+  | "eligibility_rule_unavailable"
   | "deadline_too_soon"
   | "invalid_deadline"
   | "winner_count_out_of_range"
@@ -1360,7 +1416,11 @@ export async function confirmPublicGiveawayWithDependencies(
     discardPendingGrant: (grant: PendingOAuthGrant) => Promise<void>;
   },
 ): Promise<ConfirmationActionState> {
-  const values = readConfirmationValues(input.formData);
+  const eligibilitySelection = readEligibilityRuleSelection(input.formData);
+  const values = readConfirmationValues(
+    input.formData,
+    eligibilitySelection.rules,
+  );
   if (!input.sessionReference) {
     return { status: "error", code: "unauthorized", values };
   }
@@ -1403,7 +1463,7 @@ export async function confirmPublicGiveawayWithDependencies(
           deadlineAt: input.now,
           displayTimezone: "Asia/Shanghai",
           winnerCount: 1,
-          eligibilityRule: "favorite_only",
+          eligibilityRules: ["favorite"],
           scopeSet: [],
           encryptedCredential: "",
           instanceConnectionId: link.instanceConnectionId,
@@ -1446,7 +1506,7 @@ export async function confirmPublicGiveawayWithDependencies(
         "deadline",
         "displayTimezone",
         "winnerCount",
-        "eligibilityRule",
+        "eligibilityRules",
       ].includes(key),
   );
   if (unsupportedInput) {
@@ -1476,10 +1536,8 @@ export async function confirmPublicGiveawayWithDependencies(
     fieldErrors.winnerCount = "winner_count_out_of_range";
   }
 
-  if (!values.eligibilityRule) {
-    fieldErrors.eligibilityRule = "eligibility_required";
-  } else if (values.eligibilityRule !== "favorite_only") {
-    fieldErrors.eligibilityRule = "unsupported_input";
+  if (eligibilitySelection.error) {
+    fieldErrors.eligibilityRules = eligibilitySelection.error;
   }
 
   let deadlineAt: Date | null = null;
@@ -1521,6 +1579,21 @@ export async function confirmPublicGiveawayWithDependencies(
     grant.instanceConnectionId !== link.instanceConnectionId
   ) {
     return { status: "error", code: "reauthorization_required", values };
+  }
+  if (!grant.scopes.includes("read:statuses")) {
+    return {
+      status: "error",
+      code: "eligibility_rule_unavailable",
+      values,
+      fieldErrors: { eligibilityRules: "eligibility_rule_unavailable" },
+    };
+  }
+  if (link.boundBotAccountId === null) {
+    return {
+      status: "error",
+      code: "confirmation_temporarily_unavailable",
+      values,
+    };
   }
 
   const targetPost = await dependencies.repository.findTargetPost(
@@ -1565,7 +1638,7 @@ export async function confirmPublicGiveawayWithDependencies(
         deadlineAt,
         displayTimezone: values.displayTimezone,
         winnerCount,
-        eligibilityRule: "favorite_only",
+        eligibilityRules: eligibilitySelection.ruleSet,
         scopeSet: [...grant.scopes],
         encryptedCredential,
         instanceConnectionId: grant.instanceConnectionId,
@@ -1599,19 +1672,22 @@ function confirmationErrorFrom(error: unknown): ConfirmationErrorCode {
   if (error.message === "CREATION_AUTHORIZATION_BINDING_INVALID") {
     return "authorization_invalid";
   }
+  if (error.message === "CREATION_LINK_BOT_BINDING_UNAVAILABLE") {
+    return "confirmation_temporarily_unavailable";
+  }
   return "submission_failed";
 }
 
 function confirmationValuesFromDraft(
   draft: ConfirmationDraftView | null,
 ): ConfirmationValues | null {
-  if (!draft || draft.schemaVersion !== 1) return null;
+  if (!draft || draft.schemaVersion !== 2) return null;
   return {
     title: draft.title,
     deadline: draft.deadline,
     displayTimezone: draft.displayTimezone,
     winnerCount: draft.winnerCount,
-    eligibilityRule: draft.eligibilityRule,
+    eligibilityRules: [...draft.eligibilityRules],
   };
 }
 
@@ -1656,14 +1732,43 @@ function confirmationSuccess(
   };
 }
 
-function readConfirmationValues(formData: FormData): ConfirmationValues {
+function readConfirmationValues(
+  formData: FormData,
+  eligibilityRules: EligibilityRule[],
+): ConfirmationValues {
   return {
     title: readString(formData, "title"),
     deadline: readString(formData, "deadline"),
     displayTimezone: readString(formData, "displayTimezone"),
     winnerCount: readString(formData, "winnerCount"),
-    eligibilityRule: readString(formData, "eligibilityRule"),
+    eligibilityRules,
   };
+}
+
+function readEligibilityRuleSelection(formData: FormData): {
+  readonly rules: EligibilityRule[];
+  readonly ruleSet: EligibilityRuleSet;
+  readonly error?: "eligibility_required" | "eligibility_invalid";
+} {
+  const rawRules = formData.getAll("eligibilityRules");
+  if (rawRules.length === 0) {
+    return {
+      rules: [],
+      ruleSet: ["favorite"],
+      error: "eligibility_required",
+    };
+  }
+  try {
+    const ruleSet = parseEligibilityRuleSet(rawRules);
+    return { rules: [...ruleSet], ruleSet };
+  } catch {
+    const submittedKnownRules = new Set(rawRules.filter(isEligibilityRule));
+    return {
+      rules: ELIGIBILITY_RULES.filter((rule) => submittedKnownRules.has(rule)),
+      ruleSet: ["favorite"],
+      error: "eligibility_invalid",
+    };
+  }
 }
 
 function readString(formData: FormData, name: string): string {

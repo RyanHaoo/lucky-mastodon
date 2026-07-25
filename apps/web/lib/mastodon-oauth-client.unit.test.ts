@@ -230,13 +230,7 @@ describe("remote Mastodon OAuth transport", () => {
     );
     expect(
       authorizationUrl.searchParams.get("scope")?.split(" ").sort(),
-    ).toEqual([
-      "read:accounts",
-      "read:blocks",
-      "read:favourites",
-      "read:search",
-      "read:statuses",
-    ]);
+    ).toEqual(["read:accounts", "read:blocks", "read:search", "read:statuses"]);
     await expect(
       client.exchangeCode({
         code: "code-1",
@@ -268,6 +262,7 @@ describe("remote Mastodon OAuth transport", () => {
       canonicalActorUri: "https://remote.example/users/organizer",
       acct: "organizer@remote.example",
       url: "https://remote.example/@organizer",
+      mentions: [],
     });
     await client.revoke("remote-user-token");
 

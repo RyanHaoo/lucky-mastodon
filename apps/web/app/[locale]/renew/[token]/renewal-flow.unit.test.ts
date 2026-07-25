@@ -48,6 +48,7 @@ function repository(origin: string = origins[1]): CreationFlowRepository {
     findConfirmationDraft: vi.fn(),
     deleteConfirmationDraft: vi.fn(),
     bindResolvedInstanceRepresentations: vi.fn(),
+    upsertAccountIdentity: vi.fn(),
     createEventWithAuthorization: vi.fn(),
     reserveAiAssistanceAttempt: vi.fn(),
     findAuthorizationRenewalContextByTokenDigest: vi.fn().mockResolvedValue({

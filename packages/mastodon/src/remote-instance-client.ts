@@ -27,12 +27,12 @@ import {
 export const MASTODON_EVENT_BASE_SCOPES = Object.freeze([
   "read:accounts",
   "read:blocks",
-  "read:favourites",
   "read:statuses",
 ] as const);
 
 export const MASTODON_EVENT_RESOLUTION_SCOPES = Object.freeze([
-  ...MASTODON_EVENT_BASE_SCOPES.slice(0, -1),
+  "read:accounts",
+  "read:blocks",
   "read:search",
   "read:statuses",
 ] as const);

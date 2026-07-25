@@ -153,7 +153,10 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       mastodonOrigin: config.mastodonOrigin,
       accessToken: config.mastodonAccessToken,
     });
-    const botAccountId = await mastodon.getBotAccountId();
+    const botAccount = await mastodon.getBotAccount();
+    if (!botAccount.canonicalActorUri) {
+      throw new Error("Configured Bot account has no canonical actor URI.");
+    }
     const randomness = useSystemTestRandomness
       ? createSystemTestRandomnessBoundary()
       : createQuicknetRandomnessBoundary();
@@ -192,6 +195,19 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
         registrationVersion: CONFIGURED_INSTANCE_REGISTRATION_VERSION,
         lastValidatedAt: new Date(),
       });
+    const botIdentity = await repository.upsertAccountIdentity({
+      instanceConnectionId: configuredConnection.instanceConnectionId,
+      mastodonAccountId: botAccount.mastodonAccountId,
+      canonicalActorUri: botAccount.canonicalActorUri,
+      acct: botAccount.acct,
+      url: botAccount.url,
+    });
+    if (botIdentity.kind !== "resolved") {
+      throw new Error("Configured Bot identity conflicts with stored state.");
+    }
+    const botAccountId = botAccount.mastodonAccountId;
+    const boundBotAccountId = botIdentity.account.accountId;
+    await repository.reconcileUnusedCreationLinkBotBindings(boundBotAccountId);
 
     const provisionSourceConnection = async ({
       origin,
@@ -324,6 +340,7 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
       process_mention_notification: createProcessMentionNotificationHandler({
         repository: creationRepository,
         botAccountId,
+        boundBotAccountId,
         createCreationSecret: (createdAt) =>
           createEncryptedCreationSecret(
             createdAt,

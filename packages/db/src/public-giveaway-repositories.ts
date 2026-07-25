@@ -2043,30 +2043,6 @@ export class PublicGiveawayRepository {
       ) {
         throw new Error("CREATION_LINK_BINDING_INVALID");
       }
-      if (input.boundBotAccountId) {
-        const [botRepresentation] = await transaction
-          .select({
-            accountId: schema.accountRepresentations.accountId,
-          })
-          .from(schema.accountRepresentations)
-          .where(
-            and(
-              eq(
-                schema.accountRepresentations.accountId,
-                input.boundBotAccountId,
-              ),
-              eq(
-                schema.accountRepresentations.instanceConnectionId,
-                input.instanceConnectionId,
-              ),
-            ),
-          )
-          .limit(1);
-        if (!botRepresentation) {
-          throw new Error("CREATION_LINK_BOT_BINDING_INVALID");
-        }
-      }
-
       const [created] = await transaction
         .insert(schema.creationLinks)
         .values(values)
@@ -2112,6 +2088,22 @@ export class PublicGiveawayRepository {
       .limit(1);
 
     return link ?? null;
+  }
+
+  async reconcileUnusedCreationLinkBotBindings(
+    boundBotAccountId: string,
+  ): Promise<number> {
+    const updated = await this.database
+      .update(schema.creationLinks)
+      .set({ boundBotAccountId })
+      .where(
+        and(
+          isNull(schema.creationLinks.boundBotAccountId),
+          isNull(schema.creationLinks.usedAt),
+        ),
+      )
+      .returning({ creationLinkId: schema.creationLinks.creationLinkId });
+    return updated.length;
   }
 
   async findCreationLink(
@@ -2448,6 +2440,32 @@ export class PublicGiveawayRepository {
         link.boundBotAccountId === null
       ) {
         throw new Error("CREATION_LINK_BOT_BINDING_UNAVAILABLE");
+      }
+      if (
+        candidatePolicyVersion === "engagement_or_v1" &&
+        link.boundBotAccountId !== null
+      ) {
+        const [botRepresentation] = await transaction
+          .select({
+            accountId: schema.accountRepresentations.accountId,
+          })
+          .from(schema.accountRepresentations)
+          .where(
+            and(
+              eq(
+                schema.accountRepresentations.accountId,
+                link.boundBotAccountId,
+              ),
+              eq(
+                schema.accountRepresentations.instanceConnectionId,
+                link.instanceConnectionId,
+              ),
+            ),
+          )
+          .limit(1);
+        if (!botRepresentation) {
+          throw new Error("CREATION_LINK_BOT_BINDING_UNAVAILABLE");
+        }
       }
       const [[targetPost], [organizer], [connection]] = await Promise.all([
         transaction

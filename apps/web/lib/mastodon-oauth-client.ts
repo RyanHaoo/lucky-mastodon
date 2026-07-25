@@ -116,6 +116,11 @@ function remoteOAuthClient(
         canonicalActorUri: status.author.canonicalActorUri,
         acct: status.author.acct,
         url: status.author.url,
+        mentions: status.mentions.map((mention) => ({
+          mastodonAccountId: mention.mastodonAccountId,
+          acct: mention.acct,
+          url: mention.url,
+        })),
       };
     },
     revoke(accessToken) {

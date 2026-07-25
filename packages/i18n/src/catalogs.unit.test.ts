@@ -66,8 +66,10 @@ describe("catalog accessors", () => {
         deadline: expect.any(String),
         displayTimezone: expect.any(String),
         winnerCount: expect.any(String),
-        eligibilityRule: expect.any(String),
-        favoriteOnly: expect.any(String),
+        eligibilityRules: expect.any(String),
+        favorite: expect.any(String),
+        boost: expect.any(String),
+        reply: expect.any(String),
       },
       timezone: {
         searchPlaceholder: expect.any(String),

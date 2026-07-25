@@ -108,6 +108,7 @@ function createProcessHandler(
   return createProcessMentionNotificationHandler({
     repository,
     botAccountId: "bot-1",
+    boundBotAccountId: "global-bot-1",
     createCreationSecret: vi.fn().mockReturnValue({
       token: "token",
       tokenDigest: "digest",
@@ -138,6 +139,7 @@ describe("process_mention_notification", () => {
       targetPostId: "target-1",
       organizerAccountId: "organizer-1",
       instanceConnectionId: "connection-source",
+      boundBotAccountId: "global-bot-1",
       tokenDigest: "digest",
       encryptedToken: "encrypted-token",
     });

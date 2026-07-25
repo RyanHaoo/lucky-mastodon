@@ -48,7 +48,8 @@ describe("ConfirmationForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("starts required business fields blank with favorite as an explicit one-option selection", () => {
+  it("starts with three unchecked accessible OR-rule checkboxes", async () => {
+    const user = userEvent.setup();
     renderForm();
 
     expect(screen.getByRole("heading", { name: messages.title })).toBeVisible();
@@ -57,11 +58,32 @@ describe("ConfirmationForm", () => {
     expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveValue(
       null,
     );
-    const favorite = screen.getByRole("radio", {
-      name: new RegExp(messages.fields.favoriteOnly),
+    const ruleGroup = screen.getByRole("group", {
+      name: messages.fields.eligibilityRules,
     });
+    const favorite = screen.getByRole("checkbox", {
+      name: new RegExp(messages.fields.favorite),
+    });
+    const boost = screen.getByRole("checkbox", {
+      name: new RegExp(messages.fields.boost),
+    });
+    const reply = screen.getByRole("checkbox", {
+      name: new RegExp(messages.fields.reply),
+    });
+    expect(ruleGroup).toHaveAccessibleDescription(
+      messages.fields.eligibilityAny,
+    );
     expect(favorite).not.toBeChecked();
-    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(boost).not.toBeChecked();
+    expect(reply).not.toBeChecked();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+
+    favorite.focus();
+    await user.keyboard(" ");
+    await user.tab();
+    await user.keyboard(" ");
+    expect(favorite).toBeChecked();
+    expect(boost).toBeChecked();
   });
 
   it("detects a supported browser timezone once and preserves organizer selection", async () => {
@@ -139,7 +161,9 @@ describe("ConfirmationForm", () => {
         deadline: String(formData.get("deadline")),
         displayTimezone: String(formData.get("displayTimezone")),
         winnerCount: String(formData.get("winnerCount")),
-        eligibilityRule: String(formData.get("eligibilityRule")),
+        eligibilityRules: formData
+          .getAll("eligibilityRules")
+          .map((value: FormDataEntryValue) => String(value)),
       },
       fieldErrors: {
         winnerCount: "winner_count_out_of_range" as const,
@@ -155,8 +179,8 @@ describe("ConfirmationForm", () => {
     const winnerInput = screen.getByLabelText(messages.fields.winnerCount);
     await user.type(winnerInput, "21");
     await user.click(
-      screen.getByRole("radio", {
-        name: new RegExp(messages.fields.favoriteOnly),
+      screen.getByRole("checkbox", {
+        name: new RegExp(messages.fields.favorite),
       }),
     );
     await user.click(screen.getByRole("button", { name: messages.submit }));
@@ -178,7 +202,7 @@ describe("ConfirmationForm", () => {
         deadline: "2026-07-20T12:30",
         displayTimezone: "Asia/Shanghai",
         winnerCount: "02",
-        eligibilityRule: "favorite_only",
+        eligibilityRules: ["favorite", "reply"],
       },
     });
 
@@ -193,8 +217,13 @@ describe("ConfirmationForm", () => {
     ).toHaveTextContent("UTC+08:00 · 上海");
     expect(screen.getByLabelText(messages.fields.winnerCount)).toHaveValue(2);
     expect(
-      screen.getByRole("radio", {
-        name: new RegExp(messages.fields.favoriteOnly),
+      screen.getByRole("checkbox", {
+        name: new RegExp(messages.fields.favorite),
+      }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: new RegExp(messages.fields.reply),
       }),
     ).toBeChecked();
   });
@@ -209,7 +238,9 @@ describe("ConfirmationForm", () => {
         deadline: String(formData.get("deadline")),
         displayTimezone: String(formData.get("displayTimezone")),
         winnerCount: String(formData.get("winnerCount")),
-        eligibilityRule: String(formData.get("eligibilityRule")),
+        eligibilityRules: formData
+          .getAll("eligibilityRules")
+          .map((value: FormDataEntryValue) => String(value)),
       },
     }));
     renderForm(action);
@@ -311,6 +342,10 @@ describe("ConfirmationForm", () => {
     });
     await screen.findByText(messages.timezone.detected);
     await user.type(screen.getByLabelText(messages.fields.title), "我的标题");
+    const boostRule = screen.getByRole("checkbox", {
+      name: new RegExp(messages.fields.boost),
+    });
+    await user.click(boostRule);
 
     const requestButton = screen.getByRole("button", {
       name: messages.ai.request,
@@ -334,6 +369,10 @@ describe("ConfirmationForm", () => {
         displayTimezone: { revision: 1, provenance: "automatic" },
       },
     });
+    expect(
+      JSON.stringify(vi.mocked(assistanceAction).mock.calls),
+    ).not.toContain("eligibility");
+    expect(boostRule).toBeChecked();
     await screen.findByText(messages.ai.full);
     expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
       "我的标题",
@@ -565,8 +604,8 @@ async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
   );
   await user.type(screen.getByLabelText(messages.fields.winnerCount), "1");
   await user.click(
-    screen.getByRole("radio", {
-      name: new RegExp(messages.fields.favoriteOnly),
+    screen.getByRole("checkbox", {
+      name: new RegExp(messages.fields.favorite),
     }),
   );
 }
