@@ -11,8 +11,12 @@ import {
   MASTODON_INSTANCE_RESULT_CODES,
   PUBLIC_GIVEAWAY_UNSUPPORTED_CLASSIFICATIONS,
   type PublicGiveawayUnsupportedClassification,
+  parseEligibilityRuleSet,
 } from "@lucky-mastodon/domain";
-import type { Locale } from "@lucky-mastodon/i18n";
+import {
+  formatEligibilityRuleSummary,
+  type Locale,
+} from "@lucky-mastodon/i18n";
 import {
   formatPublicGiveawayWorkerMessage,
   getWorkerMessages,
@@ -68,6 +72,7 @@ interface EventReference {
   readonly title: string | null;
   readonly deadlineAt: Date;
   readonly displayTimezone: string;
+  readonly eligibilityRules?: readonly string[];
   readonly state: string;
 }
 
@@ -641,6 +646,12 @@ export function createPublishEventNotificationHandler(
       timeStyle: "short",
       timeZone: event.displayTimezone,
     }).format(event.deadlineAt);
+    const eligibility = formatEligibilityRuleSummary(
+      event.eligibilityRules === undefined
+        ? ["favorite"]
+        : parseEligibilityRuleSet(event.eligibilityRules),
+      getWorkerMessages(dependencies.locale).PublicGiveaway.eligibility,
+    );
     const request = buildEventPublicationRequest({
       eventId,
       targetStatusId,
@@ -648,7 +659,7 @@ export function createPublishEventNotificationHandler(
       message: formatPublicGiveawayWorkerMessage(
         dependencies.locale,
         "eventNotification",
-        { title, deadline, detailsUrl },
+        { title, eligibility, deadline, detailsUrl },
       ),
     });
     const outcome = dependencies.botPublication

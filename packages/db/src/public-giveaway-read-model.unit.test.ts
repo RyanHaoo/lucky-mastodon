@@ -22,6 +22,7 @@ describe("public giveaway timeline projection", () => {
       publicId: "giveaway-public-id",
       title: "Architecture books",
       targetPostUrl: "https://social.example/@organizer/100",
+      eligibilityRules: ["favorite"],
     });
     expect(timeline.entries.map((entry) => entry.kind)).toEqual([
       "event-start",
@@ -33,6 +34,45 @@ describe("public giveaway timeline projection", () => {
       occurredAt: createdAt,
     });
   });
+
+  it.each([
+    "active",
+    "freezing",
+    "freeze_delayed",
+    "failed",
+    "awaiting_randomness",
+    "drawn",
+    "result_published",
+  ] as const)(
+    "preserves the canonical public rule set in the %s state without source evidence",
+    (state) => {
+      const input =
+        state === "awaiting_randomness" ||
+        state === "drawn" ||
+        state === "result_published"
+          ? completedProjectionInput()
+          : projectionInput({ state });
+      input.event.state = state;
+      input.event.eligibilityRules = ["favorite", "boost", "reply"];
+      if (state === "freeze_delayed") {
+        input.event.freezeBlockedAt = new Date("2026-07-18T02:05:00.000Z");
+        input.event.freezeRecoveryExpiresAt = new Date(
+          "2026-07-19T02:05:00.000Z",
+        );
+      }
+
+      const timeline = projectPublicGiveawayTimeline(input);
+
+      expect(timeline.eligibilityRules).toEqual(["favorite", "boost", "reply"]);
+      expect(timeline.entries[0]).toMatchObject({
+        kind: "event-start",
+        eligibilityRules: ["favorite", "boost", "reply"],
+      });
+      expect(JSON.stringify(timeline)).not.toMatch(
+        /replyBody|replyContent|qualifyingSource|sourceEvidence|exclusions/,
+      );
+    },
+  );
 
   it("projects one drawing stage without incomplete candidate data", () => {
     const input = projectionInput({ state: "freezing" });
@@ -156,6 +196,11 @@ describe("public giveaway timeline projection", () => {
 
   it("does not truncate the frozen candidate list", () => {
     const input = completedProjectionInput();
+    input.event.state = "awaiting_randomness";
+    input.result = null;
+    input.winners = [];
+    input.randomness = null;
+    input.resultPublication = null;
     input.snapshot = completeSnapshot({ candidateCount: 5_000 });
     input.candidates = Array.from({ length: 5_000 }, (_, index) =>
       candidate(`account-${index + 1}`, index + 1, `candidate-${index + 1}`),
@@ -382,7 +427,7 @@ function projectionInput(
       deadlineAt: new Date("2026-07-18T02:00:00.000Z"),
       displayTimezone: "Asia/Shanghai",
       winnerCount: 1,
-      eligibilityRule: "favorite_only",
+      eligibilityRules: ["favorite"],
       visibility: "public",
       state: "active",
       createdAt,

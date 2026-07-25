@@ -38,8 +38,14 @@ const messages: PublicDetailsMessages = {
     publishedAt: "发布时间",
     resultPost: "结果嘟文链接",
   },
+  eligibility: {
+    favorite: "收藏目标嘟文",
+    boost: "转发目标嘟文",
+    reply: "直接回复目标嘟文",
+    anyOf: "满足以下任意一项即可参与：{rules}",
+    separator: "、",
+  },
   values: {
-    favoriteOnly: "仅收藏目标嘟文",
     public: "公开",
     unlisted: "不公开列出",
     noWinner: "没有获奖者",
@@ -74,6 +80,7 @@ const completedTimeline = {
   publicId: "giveaway-1",
   title: "建筑书籍抽奖",
   targetPostUrl: "https://mastodon.example/@organizer/1",
+  eligibilityRules: ["favorite"],
   entries: [
     {
       kind: "event-start",
@@ -86,7 +93,7 @@ const completedTimeline = {
       deadlineAt: new Date("2026-07-18T13:00:00Z"),
       displayTimezone: "Asia/Shanghai",
       winnerCount: 1,
-      eligibilityRule: "favorite_only",
+      eligibilityRules: ["favorite"],
       visibility: "public",
     },
     {
@@ -118,6 +125,39 @@ const completedTimeline = {
 } satisfies PublicGiveawayTimeline;
 
 describe("PublicGiveawayDetails", () => {
+  it("keeps the inclusive-OR rule summary visible outside collapsed timeline stages", () => {
+    const { container } = render(
+      <PublicGiveawayDetails
+        locale="zh-CN"
+        messages={messages}
+        timeline={{
+          ...completedTimeline,
+          eligibilityRules: ["favorite", "boost", "reply"],
+          entries: completedTimeline.entries.map((entry) =>
+            entry.kind === "event-start"
+              ? {
+                  ...entry,
+                  eligibilityRules: ["favorite", "boost", "reply"],
+                }
+              : entry,
+          ),
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("heading", { name: messages.fields.eligibility }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文、直接回复目标嘟文",
+      ),
+    ).toBeVisible();
+    expect(container.querySelector("details[open]")).toBeNull();
+    expect(container).not.toHaveTextContent("reply body");
+    expect(container).not.toHaveTextContent("source evidence");
+  });
+
   it("keeps the completed draw visible beside an accessible publication failure", async () => {
     const user = userEvent.setup();
     const timeline: PublicGiveawayTimeline = {
@@ -349,6 +389,7 @@ describe("PublicGiveawayDetails", () => {
           publicId: "delayed-1",
           title: "延迟抽奖",
           targetPostUrl: "https://mastodon.example/@organizer/1",
+          eligibilityRules: ["favorite"],
           entries: [
             completedTimeline.entries[0],
             {
@@ -427,6 +468,7 @@ describe("PublicGiveawayDetails", () => {
           publicId: "failed-1",
           title: null,
           targetPostUrl: completedTimeline.targetPostUrl,
+          eligibilityRules: ["favorite"],
           entries: [
             {
               kind: "failed",
@@ -452,6 +494,7 @@ describe("PublicGiveawayDetails", () => {
           publicId: "canceled-1",
           title: null,
           targetPostUrl: completedTimeline.targetPostUrl,
+          eligibilityRules: ["favorite"],
           entries: [
             {
               kind: "canceled",

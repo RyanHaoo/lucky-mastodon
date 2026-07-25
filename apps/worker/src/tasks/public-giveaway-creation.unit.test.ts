@@ -335,39 +335,64 @@ describe("publish_creation_link", () => {
 });
 
 describe("publish_event_notification", () => {
-  it("publishes with the stored target visibility", async () => {
-    const repository = createRepository();
-    vi.mocked(repository.findEvent).mockResolvedValue({
-      eventId: "event-1",
-      publicId: "public-1",
-      targetPostId: "target-1",
-      title: "Architecture books",
-      deadlineAt: new Date("2026-07-19T04:00:00.000Z"),
-      displayTimezone: "Asia/Shanghai",
-      state: "active",
-    });
-    vi.mocked(repository.findTargetPost).mockResolvedValue({
-      targetPostId: "target-1",
-      visibility: "unlisted",
-    });
-    const publish = vi.fn().mockResolvedValue({
-      statusId: "bot-event-1",
-      url: "https://mastodon.example/@lucky/bot-event-1",
-    });
-
-    await createPublishEventNotificationHandler({
-      repository,
-      botObservationConnectionId,
-      publish,
-      publicWebOrigin: "https://giveaway.example",
-      locale: "zh-CN",
-    })({ eventId: "event-1" });
-
-    expect(publish).toHaveBeenCalledWith(
-      expect.objectContaining({
+  it.each([
+    [["favorite"], "收藏目标嘟文"],
+    [["boost"], "转发目标嘟文"],
+    [["reply"], "直接回复目标嘟文"],
+    [
+      ["favorite", "boost"],
+      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文",
+    ],
+    [
+      ["favorite", "reply"],
+      "满足以下任意一项即可参与：收藏目标嘟文、直接回复目标嘟文",
+    ],
+    [
+      ["boost", "reply"],
+      "满足以下任意一项即可参与：转发目标嘟文、直接回复目标嘟文",
+    ],
+    [
+      ["favorite", "boost", "reply"],
+      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文、直接回复目标嘟文",
+    ],
+  ] as const)(
+    "publishes the exact stored rule set %j with the target visibility",
+    async (eligibilityRules, eligibilitySummary) => {
+      const repository = createRepository();
+      vi.mocked(repository.findEvent).mockResolvedValue({
+        eventId: "event-1",
+        publicId: "public-1",
+        targetPostId: "target-1",
+        title: "Architecture books",
+        deadlineAt: new Date("2026-07-19T04:00:00.000Z"),
+        displayTimezone: "Asia/Shanghai",
+        eligibilityRules,
+        state: "active",
+      });
+      vi.mocked(repository.findTargetPost).mockResolvedValue({
+        targetPostId: "target-1",
         visibility: "unlisted",
-        inReplyToStatusId: "status-1",
-      }),
-    );
-  });
+      });
+      const publish = vi.fn().mockResolvedValue({
+        statusId: "bot-event-1",
+        url: "https://mastodon.example/@lucky/bot-event-1",
+      });
+
+      await createPublishEventNotificationHandler({
+        repository,
+        botObservationConnectionId,
+        publish,
+        publicWebOrigin: "https://giveaway.example",
+        locale: "zh-CN",
+      })({ eventId: "event-1" });
+
+      expect(publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          visibility: "unlisted",
+          inReplyToStatusId: "status-1",
+          status: expect.stringContaining(`参与方式：${eligibilitySummary}`),
+        }),
+      );
+    },
+  );
 });

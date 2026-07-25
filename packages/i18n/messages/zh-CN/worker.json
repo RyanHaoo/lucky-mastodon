@@ -1,7 +1,14 @@
 {
   "PublicGiveaway": {
     "creationLink": "请使用此一次性链接创建抽奖：{creationUrl}",
-    "eventNotification": "抽奖活动“{title}”已创建。\n截止时间：{deadline}\n详情：{detailsUrl}",
+    "eventNotification": "抽奖活动“{title}”已创建。\n参与方式：{eligibility}\n截止时间：{deadline}\n详情：{detailsUrl}",
+    "eligibility": {
+      "favorite": "收藏目标嘟文",
+      "boost": "转发目标嘟文",
+      "reply": "直接回复目标嘟文",
+      "anyOf": "满足以下任意一项即可参与：{rules}",
+      "separator": "、"
+    },
     "defaultTitle": "未命名抽奖",
     "resultNoWinner": "{mentions} 本次抽奖没有符合条件的参与者。\n详情：{detailsUrl}",
     "resultEveryoneWins": "{mentions} 本次抽奖的所有参与者均获奖，无需使用公开随机数。\n详情：{detailsUrl}",

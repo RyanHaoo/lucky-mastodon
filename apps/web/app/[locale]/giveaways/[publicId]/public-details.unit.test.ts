@@ -9,6 +9,7 @@ const activeTimeline = {
   publicId: "public-1",
   title: "Public giveaway",
   targetPostUrl: "https://mastodon.example/@organizer/1",
+  eligibilityRules: ["favorite", "reply"],
   entries: [
     {
       kind: "event-start",
@@ -20,7 +21,7 @@ const activeTimeline = {
       deadlineAt: new Date("2026-07-19T00:00:00Z"),
       displayTimezone: "UTC",
       winnerCount: 1,
-      eligibilityRule: "favorite_only",
+      eligibilityRules: ["favorite", "reply"],
       visibility: "public",
     },
     {

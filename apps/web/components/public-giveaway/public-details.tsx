@@ -2,6 +2,7 @@ import type {
   PublicGiveawayTimeline,
   PublicGiveawayTimelineEntry,
 } from "@lucky-mastodon/db";
+import { formatEligibilityRuleSummary } from "@lucky-mastodon/i18n";
 import parse from "html-react-parser";
 import {
   Ban,
@@ -44,8 +45,14 @@ export interface PublicDetailsMessages {
     publishedAt: string;
     resultPost: string;
   };
+  eligibility: {
+    favorite: string;
+    boost: string;
+    reply: string;
+    anyOf: string;
+    separator: string;
+  };
   values: {
-    favoriteOnly: string;
     public: string;
     unlisted: string;
     noWinner: string;
@@ -109,6 +116,10 @@ export function PublicGiveawayDetails({
     eventStart?.kind === "event-start" ? eventStart.displayTimezone : undefined;
   const formatDate = createDateFormatter(locale, displayTimezone);
   const pageTitle = timeline.title ?? messages.defaultTitle;
+  const eligibilitySummary = formatEligibilityRuleSummary(
+    timeline.eligibilityRules,
+    messages.eligibility,
+  );
 
   return (
     <main className="min-h-full bg-background text-foreground">
@@ -132,6 +143,19 @@ export function PublicGiveawayDetails({
             {pageTitle}
           </h1>
         </div>
+
+        <section
+          aria-labelledby="eligibility-summary"
+          className="mb-5 border-y border-border py-4"
+        >
+          <h2
+            className="text-sm font-medium text-muted-foreground"
+            id="eligibility-summary"
+          >
+            {messages.fields.eligibility}
+          </h2>
+          <p className="mt-1 text-base font-medium">{eligibilitySummary}</p>
+        </section>
 
         <ol className="relative ml-4 border-l border-emerald-600/50 sm:ml-5">
           {timeline.entries.map((entry, index) => (
@@ -275,10 +299,6 @@ function StageContent({
             <DataRow
               label={messages.fields.winnerCount}
               value={String(entry.winnerCount)}
-            />
-            <DataRow
-              label={messages.fields.eligibility}
-              value={messages.values.favoriteOnly}
             />
             <DataRow
               label={messages.fields.visibility}

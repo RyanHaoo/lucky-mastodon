@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { defaultLocale, type Locale, locales } from "./index";
+import {
+  defaultLocale,
+  formatEligibilityRuleSummary,
+  type Locale,
+  locales,
+} from "./index";
 import {
   getWebMessages,
   getZhCnTimezoneExemplarCity,
@@ -109,13 +114,58 @@ describe("catalog accessors", () => {
         freezeBlockedAt: expect.any(String),
         freezeRecoveryExpiresAt: expect.any(String),
       },
+      eligibility: {
+        favorite: expect.any(String),
+        boost: expect.any(String),
+        reply: expect.any(String),
+        anyOf: expect.stringContaining("{rules}"),
+        separator: expect.any(String),
+      },
       stages: { drawingDelayed: expect.any(String) },
       values: { freezeUnavailable: expect.any(String) },
     });
     expect(getWorkerMessages("zh-CN").PublicGiveaway).toMatchObject({
       freezeFailure: expect.any(String),
+      eligibility: {
+        favorite: expect.any(String),
+        boost: expect.any(String),
+        reply: expect.any(String),
+        anyOf: expect.stringContaining("{rules}"),
+        separator: expect.any(String),
+      },
     });
   });
+
+  it.each([
+    [["favorite"], "收藏目标嘟文"],
+    [["boost"], "转发目标嘟文"],
+    [["reply"], "直接回复目标嘟文"],
+    [
+      ["favorite", "boost"],
+      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文",
+    ],
+    [
+      ["favorite", "reply"],
+      "满足以下任意一项即可参与：收藏目标嘟文、直接回复目标嘟文",
+    ],
+    [
+      ["boost", "reply"],
+      "满足以下任意一项即可参与：转发目标嘟文、直接回复目标嘟文",
+    ],
+    [
+      ["favorite", "boost", "reply"],
+      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文、直接回复目标嘟文",
+    ],
+  ] as const)(
+    "formats canonical rule set %j without combination copy",
+    (rules, expected) => {
+      const web = getWebMessages("zh-CN").PublicGiveaway.details.eligibility;
+      const worker = getWorkerMessages("zh-CN").PublicGiveaway.eligibility;
+
+      expect(formatEligibilityRuleSummary(rules, web)).toBe(expected);
+      expect(formatEligibilityRuleSummary(rules, worker)).toBe(expected);
+    },
+  );
 });
 
 describe("zh-CN timezone exemplar cities", () => {

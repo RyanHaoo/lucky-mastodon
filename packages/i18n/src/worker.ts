@@ -11,7 +11,11 @@ const catalogs = {
 
 export type WorkerMessages = (typeof catalogs)[Locale];
 export type PublicGiveawayWorkerMessages = WorkerMessages["PublicGiveaway"];
-export type PublicGiveawayWorkerMessageKey = keyof PublicGiveawayWorkerMessages;
+export type PublicGiveawayWorkerMessageKey = {
+  [Key in keyof PublicGiveawayWorkerMessages]: PublicGiveawayWorkerMessages[Key] extends string
+    ? Key
+    : never;
+}[keyof PublicGiveawayWorkerMessages];
 
 export function getWorkerMessages(locale: Locale): WorkerMessages {
   return catalogs[locale];

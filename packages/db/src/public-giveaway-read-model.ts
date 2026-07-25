@@ -1,5 +1,9 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { PublicGiveawayDatabase } from "./public-giveaway-repositories.js";
+import {
+  type PersistedEligibilityRuleSet,
+  parsePersistedEligibilityRuleSet,
+} from "./public-giveaway-security.js";
 import * as schema from "./schema.js";
 
 export interface PublicGiveawayTimelineCandidate {
@@ -27,7 +31,7 @@ export interface PublicGiveawayEventStartTimelineEntry {
   deadlineAt: Date;
   displayTimezone: string;
   winnerCount: number;
-  eligibilityRule: "favorite_only";
+  eligibilityRules: PersistedEligibilityRuleSet;
   visibility: "public" | "unlisted";
 }
 
@@ -117,6 +121,7 @@ export interface PublicGiveawayTimeline {
   publicId: string;
   title: string | null;
   targetPostUrl: string;
+  eligibilityRules: PersistedEligibilityRuleSet;
   entries: readonly PublicGiveawayTimelineEntry[];
 }
 
@@ -222,7 +227,7 @@ export interface PublicGiveawayTimelineProjectionInput {
     deadlineAt: Date;
     displayTimezone: string;
     winnerCount: number;
-    eligibilityRule: "favorite_only";
+    eligibilityRules: PersistedEligibilityRuleSet;
     visibility: "public" | "unlisted";
     state: PublicGiveawayState;
     failureCode?: string | null;
@@ -300,7 +305,7 @@ export function projectPublicGiveawayTimeline(
       deadlineAt: input.event.deadlineAt,
       displayTimezone: input.event.displayTimezone,
       winnerCount: input.event.winnerCount,
-      eligibilityRule: input.event.eligibilityRule,
+      eligibilityRules: input.event.eligibilityRules,
       visibility: input.event.visibility,
     },
   ];
@@ -343,7 +348,8 @@ export function projectPublicGiveawayTimeline(
   if (
     input.event.state === "freezing" ||
     input.event.state === "freeze_delayed" ||
-    input.event.state === "awaiting_randomness"
+    (input.event.state === "awaiting_randomness" &&
+      input.snapshot?.status !== "complete")
   ) {
     const collectionStartedAt =
       input.snapshot?.collectionStartedAt ?? input.event.updatedAt;
@@ -379,12 +385,7 @@ export function projectPublicGiveawayTimeline(
     return timeline(input.event, entries);
   }
 
-  if (frozen && result) {
-    entries.push(frozen, result);
-    if (published) {
-      entries.push(published);
-    }
-  } else {
+  if (!frozen) {
     const collectionStartedAt =
       input.snapshot?.collectionStartedAt ?? input.event.updatedAt;
     entries.push({
@@ -392,6 +393,14 @@ export function projectPublicGiveawayTimeline(
       occurredAt: collectionStartedAt,
       collectionStartedAt,
     });
+  } else {
+    entries.push(frozen);
+    if (result) {
+      entries.push(result);
+    }
+    if (published) {
+      entries.push(published);
+    }
   }
 
   appendPublicationFailure(input, entries);
@@ -412,6 +421,7 @@ export async function loadPublicGiveawayTimeline(
 
   const snapshot = await loadSnapshot(database, event.eventId);
   const canExposeCompletedRecords =
+    event.state === "awaiting_randomness" ||
     event.state === "drawn" ||
     event.state === "result_published" ||
     event.state === "failed";
@@ -449,7 +459,9 @@ export async function loadPublicGiveawayTimeline(
       deadlineAt: event.deadlineAt,
       displayTimezone: event.displayTimezone,
       winnerCount: event.winnerCount,
-      eligibilityRule: "favorite_only",
+      eligibilityRules: parsePersistedEligibilityRuleSet(
+        event.eligibilityRules,
+      ),
       visibility: event.visibility,
       state: event.state,
       failureCode: event.failureCode,
@@ -478,6 +490,7 @@ function timeline(
     publicId: event.publicId,
     title: event.title,
     targetPostUrl: event.targetPostUrl,
+    eligibilityRules: event.eligibilityRules,
     entries,
   };
 }
@@ -608,6 +621,7 @@ async function loadEvent(database: PublicGiveawayDatabase, publicId: string) {
       deadlineAt: schema.publicGiveaways.deadlineAt,
       displayTimezone: schema.publicGiveaways.displayTimezone,
       winnerCount: schema.publicGiveaways.winnerCount,
+      eligibilityRules: schema.publicGiveaways.eligibilityRules,
       state: schema.publicGiveaways.state,
       failureCode: schema.publicGiveaways.failureCode,
       freezeStartedAt: schema.publicGiveaways.freezeStartedAt,

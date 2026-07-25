@@ -196,8 +196,14 @@
         "publishedAt": "发布时间",
         "resultPost": "结果嘟文链接"
       },
+      "eligibility": {
+        "favorite": "收藏目标嘟文",
+        "boost": "转发目标嘟文",
+        "reply": "直接回复目标嘟文",
+        "anyOf": "满足以下任意一项即可参与：{rules}",
+        "separator": "、"
+      },
       "values": {
-        "favoriteOnly": "仅收藏目标嘟文",
         "public": "公开",
         "unlisted": "不公开列出",
         "noWinner": "没有符合条件的候选者",
