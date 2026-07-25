@@ -936,7 +936,8 @@ export function createPublishResultNotificationHandler(dependencies: {
         dependencies.repository.findAccount(winner.accountId),
       ),
     );
-    const mentions = [organizer, ...winnerAccounts]
+    const organizerMention = `@${organizer.acct.replace(/^@+/, "")}`;
+    const winnerMentions = winnerAccounts
       .flatMap((account) =>
         account?.acct ? [`@${account.acct.replace(/^@+/, "")}`] : [],
       )
@@ -955,7 +956,12 @@ export function createPublishResultNotificationHandler(dependencies: {
     const message = formatPublicGiveawayWorkerMessage(
       dependencies.locale,
       messageKey,
-      { mentions, detailsUrl },
+      {
+        mentions: organizerMention,
+        winnerMentions,
+        organizerMention,
+        detailsUrl,
+      },
     );
     const request = buildResultPublicationRequest({
       eventId,

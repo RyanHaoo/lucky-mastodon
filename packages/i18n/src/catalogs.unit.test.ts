@@ -140,33 +140,37 @@ describe("catalog accessors", () => {
   });
 
   it.each([
-    [["favorite"], "收藏目标嘟文"],
-    [["boost"], "转发目标嘟文"],
-    [["reply"], "直接回复目标嘟文"],
+    [["favorite"], "点赞", "点赞"],
+    [["boost"], "转发", "转发"],
+    [["reply"], "公开回复", "公开回复"],
     [
       ["favorite", "boost"],
-      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文",
+      "满足以下任意一项即可参与：点赞、转发",
+      "点赞或转发",
     ],
     [
       ["favorite", "reply"],
-      "满足以下任意一项即可参与：收藏目标嘟文、直接回复目标嘟文",
+      "满足以下任意一项即可参与：点赞、公开回复",
+      "点赞或公开回复",
     ],
     [
       ["boost", "reply"],
-      "满足以下任意一项即可参与：转发目标嘟文、直接回复目标嘟文",
+      "满足以下任意一项即可参与：转发、公开回复",
+      "转发或公开回复",
     ],
     [
       ["favorite", "boost", "reply"],
-      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文、直接回复目标嘟文",
+      "满足以下任意一项即可参与：点赞、转发、公开回复",
+      "点赞或转发或公开回复",
     ],
   ] as const)(
-    "formats canonical rule set %j without combination copy",
-    (rules, expected) => {
+    "formats canonical rule set %j for web and Worker contexts",
+    (rules, webExpected, workerExpected) => {
       const web = getWebMessages("zh-CN").PublicGiveaway.details.eligibility;
       const worker = getWorkerMessages("zh-CN").PublicGiveaway.eligibility;
 
-      expect(formatEligibilityRuleSummary(rules, web)).toBe(expected);
-      expect(formatEligibilityRuleSummary(rules, worker)).toBe(expected);
+      expect(formatEligibilityRuleSummary(rules, web)).toBe(webExpected);
+      expect(formatEligibilityRuleSummary(rules, worker)).toBe(workerExpected);
     },
   );
 });

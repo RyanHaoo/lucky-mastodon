@@ -9,10 +9,11 @@ const completeProposal = {
   title: { disposition: "explicit", value: "夏日抽奖" },
   deadline: {
     disposition: "explicit",
-    value: { kind: "absolute_local", localDateTime: "2026-08-01T20:00" },
+    value: "2026-08-01T20:00",
   },
   winnerCount: { disposition: "explicit", value: 3 },
   timezone: { disposition: "explicit", value: "Asia/Shanghai" },
+  eligibilityRules: { disposition: "explicit", value: ["favorite"] },
 };
 
 const partialProposal = {
@@ -20,6 +21,7 @@ const partialProposal = {
   deadline: { disposition: "ambiguous", value: null },
   winnerCount: { disposition: "explicit", value: 2 },
   timezone: { disposition: "absent", value: null },
+  eligibilityRules: { disposition: "absent", value: null },
 };
 
 const emptyProposal = {
@@ -27,6 +29,7 @@ const emptyProposal = {
   deadline: { disposition: "absent", value: null },
   winnerCount: { disposition: "absent", value: null },
   timezone: { disposition: "absent", value: null },
+  eligibilityRules: { disposition: "absent", value: null },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

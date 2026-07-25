@@ -336,25 +336,13 @@ describe("publish_creation_link", () => {
 
 describe("publish_event_notification", () => {
   it.each([
-    [["favorite"], "收藏目标嘟文"],
-    [["boost"], "转发目标嘟文"],
-    [["reply"], "直接回复目标嘟文"],
-    [
-      ["favorite", "boost"],
-      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文",
-    ],
-    [
-      ["favorite", "reply"],
-      "满足以下任意一项即可参与：收藏目标嘟文、直接回复目标嘟文",
-    ],
-    [
-      ["boost", "reply"],
-      "满足以下任意一项即可参与：转发目标嘟文、直接回复目标嘟文",
-    ],
-    [
-      ["favorite", "boost", "reply"],
-      "满足以下任意一项即可参与：收藏目标嘟文、转发目标嘟文、直接回复目标嘟文",
-    ],
+    [["favorite"], "点赞"],
+    [["boost"], "转发"],
+    [["reply"], "公开回复"],
+    [["favorite", "boost"], "点赞或转发"],
+    [["favorite", "reply"], "点赞或公开回复"],
+    [["boost", "reply"], "转发或公开回复"],
+    [["favorite", "boost", "reply"], "点赞或转发或公开回复"],
   ] as const)(
     "publishes the exact stored rule set %j with the target visibility",
     async (eligibilityRules, eligibilitySummary) => {

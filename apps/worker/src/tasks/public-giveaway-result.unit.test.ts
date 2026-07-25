@@ -1735,6 +1735,8 @@ describe("publish_result_notification", () => {
         visibility: "unlisted",
         inReplyToStatusId: "event-status-1",
         kind: "result_notification",
+        status:
+          "叮叮！中奖者是：@winner！请联系发布者 @organizer 进行兑奖。\n详情：https://giveaway.test/zh-CN/giveaways/public-1",
       }),
     );
     expect(repository.recordWinnerResult).not.toHaveBeenCalled();
@@ -1978,7 +1980,7 @@ describe("publish_result_notification", () => {
     );
   });
 
-  it("uses the everyone-wins message and event id URL fallback", async () => {
+  it("separates everyone-wins mentions from the organizer and uses the event id URL fallback", async () => {
     const repository = createRepository();
     arrangePublication(repository, "everyone_wins");
     vi.mocked(repository.createPublication).mockResolvedValue({
@@ -2005,9 +2007,36 @@ describe("publish_result_notification", () => {
     );
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({
-        status: expect.stringContaining(
-          "https://giveaway.test/zh-CN/giveaways/event-1",
-        ),
+        status:
+          "叮叮！中奖者是：@winner！请联系发布者 @organizer 进行兑奖。\n详情：https://giveaway.test/zh-CN/giveaways/event-1",
+      }),
+    );
+  });
+
+  it("keeps the organizer-only no-winner announcement", async () => {
+    const repository = createRepository();
+    arrangePublication(repository, "no_winner");
+    vi.mocked(repository.createPublication).mockResolvedValue({
+      publicationId: "result-publication-1",
+      state: "pending",
+    });
+    const publish = vi.fn().mockResolvedValue({
+      statusId: "result-status-1",
+      url: "https://social.test/@bot/result-status-1",
+    });
+    const handler = createPublishResultNotificationHandler({
+      repository,
+      publish,
+      publicWebOrigin: "https://giveaway.test",
+      locale: "zh-CN",
+    });
+
+    await handler({ eventId: "event-1" });
+
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status:
+          "@organizer 本次抽奖没有符合条件的参与者。\n详情：https://giveaway.test/zh-CN/giveaways/event-1",
       }),
     );
   });
