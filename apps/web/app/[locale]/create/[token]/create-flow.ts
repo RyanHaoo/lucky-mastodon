@@ -515,6 +515,7 @@ export interface AssistanceMergeSnapshot {
     readonly deadline: AssistanceFieldSnapshot;
     readonly winnerCount: AssistanceFieldSnapshot;
     readonly displayTimezone: AssistanceFieldSnapshot;
+    readonly eligibilityRules: AssistanceFieldSnapshot;
   };
 }
 
@@ -685,6 +686,13 @@ export async function requestGiveawayAssistanceWithDependencies(
       timeoutMs: dependencies.modelConfiguration.timeoutMs,
     },
     source,
+    {
+      publicationInstant: targetPost.publishedAt,
+      selectedTimezone: parsedRequest.selectedTimezone,
+      timezoneLocked:
+        snapshot.fields.displayTimezone.provenance === "organizer" ||
+        snapshot.fields.deadline.provenance === "organizer",
+    },
   );
   if (proposalResult.kind === "failed") {
     return {
@@ -697,10 +705,9 @@ export async function requestGiveawayAssistanceWithDependencies(
   }
 
   const filtered = filterModelProposal(
-    applyTimezoneMergeEligibility(proposalResult.proposal, snapshot),
+    applyOrganizerMergeEligibility(proposalResult.proposal, snapshot),
     {
       selectedTimezone: parsedRequest.selectedTimezone,
-      publicationInstant: targetPost.publishedAt,
       now: input.now,
       source,
     },
@@ -1871,6 +1878,7 @@ const assistanceFieldNames = [
   "deadline",
   "winnerCount",
   "displayTimezone",
+  "eligibilityRules",
 ] as const;
 const draftProvenances = new Set<DraftProvenance>([
   "empty",
@@ -1953,6 +1961,7 @@ function createMergeSnapshot(
       deadline: { ...request.fields.deadline },
       winnerCount: { ...request.fields.winnerCount },
       displayTimezone: { ...request.fields.displayTimezone },
+      eligibilityRules: { ...request.fields.eligibilityRules },
     },
   };
 }
@@ -1966,17 +1975,22 @@ function normalizeStoredSourceText(value: string): string {
     .trim();
 }
 
-function applyTimezoneMergeEligibility(
+function applyOrganizerMergeEligibility(
   proposal: ModelProposal,
   snapshot: AssistanceMergeSnapshot,
 ): ModelProposal {
   const timezoneEligible =
     snapshot.fields.displayTimezone.provenance !== "organizer" &&
     snapshot.fields.deadline.provenance !== "organizer";
-  if (timezoneEligible) return proposal;
-
+  const eligibilityEligible =
+    snapshot.fields.eligibilityRules.provenance !== "organizer";
   return {
     ...proposal,
-    timezone: { disposition: "absent", value: null },
+    ...(timezoneEligible
+      ? {}
+      : { timezone: { disposition: "absent" as const, value: null } }),
+    ...(eligibilityEligible
+      ? {}
+      : { eligibilityRules: { disposition: "absent" as const, value: null } }),
   };
 }

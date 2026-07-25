@@ -213,17 +213,20 @@ disables assistance without affecting manual creation, startup, or liveness.
 The adapter uses AI SDK Core and `@ai-sdk/openai-compatible` for one
 non-streaming Chat Completions request with a project-owned closed JSON Schema.
 Retries, redirects, telemetry, tools, streaming, and media inputs are disabled.
-Only the stored content-warning and visible-body snapshots, normalized to two
-delimited plain-text fields, enter the prompt. The publication instant and
-selected timezone remain local semantic context and are never sent to the
-model. Provider output is treated as untrusted and passes project-owned schema,
-allowlist, civil-time, and giveaway validation before becoming a proposal.
+The prompt contains two delimited untrusted plain-text fields for the stored
+content-warning and visible-body snapshots, plus a separate trusted context
+containing the target-post publication datetime, selected supported timezone,
+and whether that timezone is organizer-locked. The model returns a final local
+deadline and effective timezone; project-owned schema, rule allowlisting,
+civil-time, and giveaway validation still reject invalid output before it
+becomes a proposal.
 
 The confirmation form owns transient draft revisions and provenance. It merges
 only into unchanged non-organizer fields, treats timezone and deadline as an
-atomic pair where required, ignores superseded or late responses, and never
-lets assistance submit the event. Prompts, completions, drafts, provenance, and
-provider error objects are not persisted.
+atomic pair where required, and treats eligibility as one organizer-owned group
+after any checkbox interaction. It ignores superseded or late responses and
+never lets assistance submit the event. Prompts, completions, drafts,
+provenance, and provider error objects are not persisted.
 
 ### Component Usage Guidelines
 

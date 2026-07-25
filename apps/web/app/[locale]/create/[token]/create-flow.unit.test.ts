@@ -1085,14 +1085,16 @@ describe("AI assistance action", () => {
           contentWarning: "奖品说明",
           visibleBody: "抽 奖 正文",
         },
+        {
+          publicationInstant: new Date("2026-07-18T01:00:00.000Z"),
+          selectedTimezone: "Asia/Shanghai",
+          timezoneLocked: false,
+        },
       );
       expect(
         vi.mocked(repository.reserveAiAssistanceAttempt).mock
           .invocationCallOrder[0],
       ).toBeLessThan(requestProposal.mock.invocationCallOrder[0] ?? 0);
-      expect(JSON.stringify(requestProposal.mock.calls)).not.toContain(
-        "eligibility",
-      );
       expect(JSON.stringify(result)).not.toContain("secret-token");
       expect(JSON.stringify(result)).not.toContain("抽 奖 正文");
     },
@@ -1182,7 +1184,7 @@ describe("AI assistance action", () => {
     expect(requestProposal).toHaveBeenCalledOnce();
   });
 
-  it("resolves relative deadlines locally while protecting organizer timezone/deadline context", async () => {
+  it("keeps a locked organizer timezone while accepting the model's final deadline", async () => {
     const repository = authorizedAssistanceRepository();
     const baseRequest = validAssistanceRequest();
     const request = {
@@ -1196,12 +1198,7 @@ describe("AI assistance action", () => {
       ...fullProposal(),
       deadline: {
         disposition: "explicit" as const,
-        value: {
-          kind: "elapsed_from_publication" as const,
-          days: 1,
-          hours: 2,
-          minutes: 0,
-        },
+        value: "2026-07-19T11:00",
       },
       timezone: { disposition: "explicit" as const, value: "Asia/Tokyo" },
     };
@@ -1225,7 +1222,10 @@ describe("AI assistance action", () => {
 
     expect(result).toMatchObject({
       kind: "partial",
-      proposals: { deadline: "2026-07-19T11:00" },
+      proposals: {
+        deadline: "2026-07-19T11:00",
+        eligibilityRules: ["favorite"],
+      },
       omissions: { timezone: "absent" },
     });
     if (result.kind === "partial") {
@@ -1905,6 +1905,7 @@ function validAssistanceRequest() {
       deadline: { revision: 0, provenance: "empty" as const },
       winnerCount: { revision: 0, provenance: "empty" as const },
       displayTimezone: { revision: 1, provenance: "automatic" as const },
+      eligibilityRules: { revision: 0, provenance: "empty" as const },
     },
   };
 }
@@ -1912,14 +1913,9 @@ function validAssistanceRequest() {
 function fullProposal() {
   return {
     title: { disposition: "explicit" as const, value: "周末抽奖" },
-    deadline: {
-      disposition: "explicit" as const,
-      value: {
-        kind: "absolute_local" as const,
-        localDateTime: "2026-07-19T12:00",
-      },
-    },
+    deadline: { disposition: "explicit" as const, value: "2026-07-19T12:00" },
     winnerCount: { disposition: "explicit" as const, value: 2 },
     timezone: { disposition: "explicit" as const, value: "Asia/Shanghai" },
+    eligibilityRules: { disposition: "explicit" as const, value: ["favorite"] },
   };
 }

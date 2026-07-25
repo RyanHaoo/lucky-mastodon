@@ -15,6 +15,7 @@ const emptyProposal: ModelProposal = {
   deadline: { disposition: "absent", value: null },
   winnerCount: { disposition: "absent", value: null },
   timezone: { disposition: "absent", value: null },
+  eligibilityRules: { disposition: "absent", value: null },
 };
 
 const fixture: ModelEvaluationFixture = {
@@ -33,6 +34,7 @@ const fixture: ModelEvaluationFixture = {
         deadline: { action: "omit", category: "absent" },
         winnerCount: { action: "omit", category: "absent" },
         timezone: { action: "omit", category: "absent" },
+        eligibilityRules: { action: "omit", category: "absent" },
       },
     },
     {
@@ -48,6 +50,7 @@ const fixture: ModelEvaluationFixture = {
         deadline: { action: "omit", category: "absent" },
         winnerCount: { action: "omit", category: "absent" },
         timezone: { action: "omit", category: "absent" },
+        eligibilityRules: { action: "omit", category: "absent" },
       },
     },
   ],
@@ -101,7 +104,7 @@ describe("configured model evaluator", () => {
       fixtureVersion: "test-v1",
       caseCount: 2,
       acceptedFields: { passed: 1, total: 1, score: 1 },
-      omittedFields: { passed: 7, total: 7, score: 1 },
+      omittedFields: { passed: 9, total: 9, score: 1 },
       failingCaseIds: [],
       failingFieldIds: [],
       passed: true,
@@ -162,6 +165,7 @@ describe("configured model evaluator", () => {
       "accepted:deadline",
       "accepted:winnerCount",
       "accepted:timezone",
+      "accepted:eligibilityRules",
     ]);
   });
 });

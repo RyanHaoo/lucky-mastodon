@@ -60,7 +60,8 @@ timeline.
 - Eligibility uses one or more checkboxes from favorite, boost, and direct
   reply. Parse repeated form values as a canonical non-empty rule array; reject
   missing, empty, duplicated, unknown, malformed, or unavailable selections
-  before persistence. Never let model assistance select or change these rules.
+  before persistence. Assistance may fill an untouched group only from explicit,
+  canonical model rules; any organizer checkbox change owns the entire group.
 - Public and organizer-facing summaries always render the canonical selection
   as an explicit localized inclusive OR, including single-rule events.
 - Keep model configuration and transport server-only. `LLM_API_TOKEN`, endpoint,
@@ -68,15 +69,17 @@ timeline.
   enter Client Component props, browser bundles, health output, or logs.
 - The assistance Server Action loads the stored target-post content warning and
   visible-body snapshots. Never accept model source text from the browser or
-  send publication time, selected timezone, media, authorization, session, link,
-  account, or interaction data to the model.
+  send media, authorization, session, link, account, or interaction data to the
+  model. Send the immutable publication datetime plus selected timezone and its
+  organizer-lock state only as separate trusted calculation context.
 - Treat model output as untrusted. Reuse the production closed schema and
   semantic filter, return only stable codes and allowlisted proposals, and keep
   prompts, completions, drafts, field provenance, and provider errors transient.
 - Keep form revisions and provenance in the confirmation Client Component.
   Organizer edits win over AI proposals; timezone/deadline dependencies merge
-  atomically; timed-out, superseded, or post-confirmation responses are ignored;
-  assistance must never submit the form.
+  atomically; the eligibility group merges only while untouched; timed-out,
+  superseded, or post-confirmation responses are ignored; assistance must never
+  submit the form. Do not render field-level AI provenance markers.
 - Confirmation correctness belongs to the repository transaction, not button
   state. After validating the protected token and matching organizer session,
   a used link may return its stored event without a pending OAuth grant; it must

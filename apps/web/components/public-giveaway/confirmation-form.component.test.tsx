@@ -332,7 +332,7 @@ describe("ConfirmationForm", () => {
     },
   );
 
-  it("gates transmission on disclosure and merges only non-organizer fields with visible provenance", async () => {
+  it("gates transmission on disclosure and merges only non-organizer fields without field markers", async () => {
     const user = userEvent.setup();
     const confirmationAction: ConfirmationAction = vi.fn();
     const assistanceAction: AssistanceAction = vi.fn(async (request) => ({
@@ -348,6 +348,7 @@ describe("ConfirmationForm", () => {
         deadline: "2026-07-21T12:30",
         winnerCount: 2,
         timezone: "America/New_York",
+        eligibilityRules: ["favorite"] as ("favorite" | "boost" | "reply")[],
       },
       omissions: {},
     }));
@@ -385,11 +386,9 @@ describe("ConfirmationForm", () => {
         deadline: { revision: 0, provenance: "empty" },
         winnerCount: { revision: 0, provenance: "empty" },
         displayTimezone: { revision: 1, provenance: "automatic" },
+        eligibilityRules: { revision: 1, provenance: "organizer" },
       },
     });
-    expect(
-      JSON.stringify(vi.mocked(assistanceAction).mock.calls),
-    ).not.toContain("eligibility");
     expect(boostRule).toBeChecked();
     await screen.findByText(messages.ai.full);
     expect(screen.getByLabelText(messages.fields.title)).toHaveValue(
@@ -402,8 +401,53 @@ describe("ConfirmationForm", () => {
     expect(
       screen.getByRole("combobox", { name: messages.fields.displayTimezone }),
     ).toHaveTextContent("UTC-04:00 · 纽约");
-    expect(screen.getAllByText(messages.ai.provenance)).toHaveLength(3);
+    expect(screen.queryByText(/AI\s*建议/)).not.toBeInTheDocument();
     expect(confirmationAction).not.toHaveBeenCalled();
+  });
+
+  it("selects explicit AI criteria only while the eligibility group is untouched", async () => {
+    const user = userEvent.setup();
+    const assistanceAction: AssistanceAction = vi.fn(async (request) => ({
+      kind: "partial" as const,
+      requestId: request.requestId,
+      attemptsRemaining: 4,
+      snapshot: {
+        selectedTimezone: request.selectedTimezone,
+        fields: request.fields,
+      },
+      proposals: {
+        eligibilityRules: ["favorite", "reply"] as (
+          | "favorite"
+          | "boost"
+          | "reply"
+        )[],
+      },
+      omissions: {
+        title: "absent" as const,
+        deadline: "absent" as const,
+        winnerCount: "absent" as const,
+        timezone: "absent" as const,
+      },
+    }));
+    renderForm(undefined, {
+      assistance: enabledAssistance(),
+      assistanceAction,
+    });
+
+    await user.click(screen.getByRole("button", { name: messages.ai.request }));
+
+    await screen.findByText(messages.ai.partial);
+    expect(
+      screen.getByRole("checkbox", {
+        name: new RegExp(messages.fields.favorite),
+      }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: new RegExp(messages.fields.boost) }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: new RegExp(messages.fields.reply) }),
+    ).toBeChecked();
   });
 
   it("keeps fields editable during AI pending and rejects a stale timezone/deadline pair", async () => {
@@ -453,6 +497,7 @@ describe("ConfirmationForm", () => {
         deadline: "2026-07-21T12:30",
         winnerCount: 2,
         timezone: "America/New_York",
+        eligibilityRules: ["favorite"],
       },
       omissions: {},
     });
@@ -514,7 +559,7 @@ describe("ConfirmationForm", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(screen.getByLabelText(messages.fields.title)).toHaveValue("");
-    expect(screen.queryByText(messages.ai.provenance)).not.toBeInTheDocument();
+    expect(screen.queryByText(/AI\s*建议/)).not.toBeInTheDocument();
   });
 
   it("accepts a repeated request after timeout and ignores the superseded first result", async () => {

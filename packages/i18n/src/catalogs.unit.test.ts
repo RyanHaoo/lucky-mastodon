@@ -86,7 +86,6 @@ describe("catalog accessors", () => {
         infoTitle: expect.any(String),
         usageSummary: expect.any(String),
         hostDeclaration: expect.any(String),
-        provenance: expect.any(String),
         limitReached: expect.any(String),
         timeout: expect.any(String),
         providerUnavailable: expect.any(String),

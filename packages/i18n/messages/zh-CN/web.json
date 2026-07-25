@@ -89,7 +89,6 @@
         "invalidOutput": "模型返回内容无法安全使用，请重试或手动完成。",
         "failed": "暂时无法生成建议，请重试或手动完成。",
         "noSourceContent": "目标嘟文没有可发送的文本，请手动完成。",
-        "provenance": "AI 建议",
         "retry": "再次识别"
       },
       "submit": "创建抽奖",

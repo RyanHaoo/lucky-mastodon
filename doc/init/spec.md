@@ -134,14 +134,24 @@ minutes in the future.
 
 Model assistance is optional and never runs on page load. Before the first
 request, the page discloses that the normalized content warning and visible
-body will be sent as plain text, media and authorization material are excluded,
-and the hoster declares that the configured service neither retains submitted
-content nor uses it for training. One request may propose only title, deadline,
-winner count, and timezone. Clearly supported proposals are visibly marked;
-absent, ambiguous, unsupported, or invalid values leave the corresponding
-field unchanged. Organizer edits always take precedence, later or out-of-order
-responses cannot overwrite them, and assistance never selects eligibility or
-submits the form.
+body, plus the target-post publication datetime and current timezone context,
+will be sent to the configured service; media and authorization material are
+excluded, and the hoster declares that the configured service neither retains
+submitted content nor uses it for training. One request may propose title, a
+final local deadline, winner count, timezone, and one or more participation
+rules. The model calculates deadline using the post publication datetime, post
+text, and the effective timezone: an organizer-selected timezone wins; otherwise
+an explicit post timezone wins; otherwise the browser-selected supported timezone
+is used. Date-only relative expressions resolve to 00:00 on the target date;
+explicit elapsed-hour expressions resolve from the publication instant.
+
+Absent, ambiguous, unsupported, or invalid values leave the corresponding field
+unchanged. Field-level AI suggestion markers are never displayed. Organizer edits
+always take precedence, later or out-of-order responses cannot overwrite them,
+and assistance never submits the form. Participation rules are treated as one
+group: assistance may select an untouched group only when the post explicitly
+states supported rules; any organizer change to that group prevents assistance
+from changing it.
 
 The page distinguishes full, partial, no-usable-value, timeout, exhaustion,
 configuration-unavailable, and provider-failure outcomes with localized scoped

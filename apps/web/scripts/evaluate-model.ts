@@ -4,6 +4,7 @@ import {
   filterModelProposal,
   MODEL_PROMPT_VERSION,
   MODEL_SCHEMA_VERSION,
+  type ModelProposalContext,
   type ModelProposalRequestResult,
   type ModelServiceRequestConfiguration,
   type ModelSourceText,
@@ -11,10 +12,15 @@ import {
 } from "../lib/model-service";
 import { parseModelServiceConfiguration } from "../lib/model-service-config";
 
-type EvaluationField = "title" | "deadline" | "winnerCount" | "timezone";
+type EvaluationField =
+  | "title"
+  | "deadline"
+  | "winnerCount"
+  | "timezone"
+  | "eligibilityRules";
 
 export type EvaluationExpectation =
-  | { readonly action: "accept"; readonly value: string | number }
+  | { readonly action: "accept"; readonly value: string | number | string[] }
   | {
       readonly action: "omit";
       readonly category: "absent" | "ambiguous" | "unsupported" | "invalid";
@@ -58,6 +64,7 @@ export interface ModelEvaluationReport {
 type RequestModelProposal = (
   configuration: ModelServiceRequestConfiguration,
   source: ModelSourceText,
+  context: ModelProposalContext,
 ) => Promise<ModelProposalRequestResult>;
 
 function scoreSummary(passed: number, total: number): ScoreSummary {
@@ -65,10 +72,13 @@ function scoreSummary(passed: number, total: number): ScoreSummary {
 }
 
 function expectedValueMatches(
-  actual: string | number | undefined,
-  expected: string | number,
+  actual: string | number | string[] | undefined,
+  expected: string | number | string[],
 ) {
-  return actual === expected;
+  return Array.isArray(actual) && Array.isArray(expected)
+    ? actual.length === expected.length &&
+        actual.every((value, index) => value === expected[index])
+    : actual === expected;
 }
 
 export async function evaluateModelFixture(input: {
@@ -85,14 +95,17 @@ export async function evaluateModelFixture(input: {
   const failingFieldIds: string[] = [];
 
   for (const testCase of input.fixture.cases) {
-    const result = await request(input.configuration, testCase.source);
+    const result = await request(input.configuration, testCase.source, {
+      publicationInstant: testCase.context.publicationInstant
+        ? new Date(testCase.context.publicationInstant)
+        : null,
+      selectedTimezone: testCase.context.selectedTimezone,
+      timezoneLocked: false,
+    });
     const filtered =
       result.kind === "success"
         ? filterModelProposal(result.proposal, {
             selectedTimezone: testCase.context.selectedTimezone,
-            publicationInstant: testCase.context.publicationInstant
-              ? new Date(testCase.context.publicationInstant)
-              : null,
             now: new Date(testCase.context.now),
             source: testCase.source,
           })
@@ -104,6 +117,7 @@ export async function evaluateModelFixture(input: {
       "deadline",
       "winnerCount",
       "timezone",
+      "eligibilityRules",
     ] as const) {
       const expectation = testCase.expected[field];
       if (expectation.action === "accept") {

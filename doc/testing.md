@@ -103,7 +103,7 @@ rather than localized Simplified Chinese values.
 The creation-form component suite covers blank business fields, explicit
 favorite selection, browser timezone detection and fallback, offset-first
 search and keyboard behavior, exact deadline previews, preserved validation
-input, independent pending regions, disclosure, proposal provenance,
+input, independent pending regions, disclosure, proposal merge protection,
 organizer-edit precedence, repeated and timed-out requests, and the guarantee
 that assistance never confirms the form.
 

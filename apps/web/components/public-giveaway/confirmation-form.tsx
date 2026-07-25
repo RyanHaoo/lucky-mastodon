@@ -66,6 +66,12 @@ interface DraftField {
   revision: number;
 }
 
+interface EligibilityDraftField {
+  value: EligibilityRule[];
+  provenance: DraftProvenance;
+  revision: number;
+}
+
 type DraftTextField = Exclude<keyof ConfirmationValues, "eligibilityRules">;
 type Draft = Record<DraftTextField, DraftField>;
 
@@ -137,8 +143,8 @@ export function ConfirmationForm({
   const [draft, setDraft] = useState<Draft>(() =>
     createInitialDraft(restoredValues),
   );
-  const [eligibilityRules, setEligibilityRules] = useState<EligibilityRule[]>(
-    () => [...(restoredValues?.eligibilityRules ?? [])],
+  const [eligibility, setEligibility] = useState<EligibilityDraftField>(() =>
+    createInitialEligibilityDraft(restoredValues),
   );
   const [attemptsRemaining, setAttemptsRemaining] = useState(
     assistance.state === "enabled" ? assistance.remainingAttempts : 0,
@@ -182,7 +188,7 @@ export function ConfirmationForm({
   useEffect(() => {
     if (state.status === "error") {
       setDraft(createInitialDraft(state.values));
-      setEligibilityRules([...state.values.eligibilityRules]);
+      setEligibility(createInitialEligibilityDraft(state.values));
       validationSummary.current?.focus();
     }
     if (state.status === "success") {
@@ -257,6 +263,7 @@ export function ConfirmationForm({
         deadline: snapshotField(draft.deadline),
         winnerCount: snapshotField(draft.winnerCount),
         displayTimezone: snapshotField(draft.displayTimezone),
+        eligibilityRules: snapshotEligibilityField(eligibility),
       },
     };
     const deadline = performance.now() + assistance.timeoutMs;
@@ -354,6 +361,19 @@ export function ConfirmationForm({
         }
       }
       return next;
+    });
+    setEligibility((current) => {
+      if (
+        result.proposals.eligibilityRules === undefined ||
+        current.provenance === "organizer" ||
+        !fieldMatchesSnapshot(current, result.snapshot.fields.eligibilityRules)
+      ) {
+        return current;
+      }
+      return aiEligibilityField(
+        result.proposals.eligibilityRules,
+        current.revision,
+      );
     });
   }
 
@@ -455,7 +475,6 @@ export function ConfirmationForm({
             type="text"
             value={draft.title.value}
           />
-          <ProvenanceMarker field={draft.title} messages={messages} />
         </Field>
 
         <Field
@@ -476,7 +495,6 @@ export function ConfirmationForm({
             type="datetime-local"
             value={draft.deadline.value}
           />
-          <ProvenanceMarker field={draft.deadline} messages={messages} />
         </Field>
 
         <Field
@@ -502,7 +520,6 @@ export function ConfirmationForm({
             onValueChange={(value) => updateField("displayTimezone", value)}
             value={draft.displayTimezone.value}
           />
-          <ProvenanceMarker field={draft.displayTimezone} messages={messages} />
         </Field>
 
         <Field
@@ -528,7 +545,6 @@ export function ConfirmationForm({
             type="number"
             value={draft.winnerCount.value}
           />
-          <ProvenanceMarker field={draft.winnerCount} messages={messages} />
         </Field>
 
         <fieldset
@@ -549,7 +565,7 @@ export function ConfirmationForm({
             {messages.fields.eligibilityAny}
           </p>
           {ELIGIBILITY_RULES.map((rule) => {
-            const selected = eligibilityRules.includes(rule);
+            const selected = eligibility.value.includes(rule);
             const Icon =
               rule === "favorite"
                 ? Heart
@@ -566,13 +582,19 @@ export function ConfirmationForm({
                   className="mt-1 size-4 accent-current"
                   name="eligibilityRules"
                   onChange={(event) => {
-                    setEligibilityRules((current) => {
+                    setEligibility((current) => {
                       const next = event.target.checked
-                        ? [...current, rule]
-                        : current.filter((candidate) => candidate !== rule);
-                      return ELIGIBILITY_RULES.filter((candidate) =>
-                        next.includes(candidate),
-                      );
+                        ? [...current.value, rule]
+                        : current.value.filter(
+                            (candidate) => candidate !== rule,
+                          );
+                      return {
+                        value: ELIGIBILITY_RULES.filter((candidate) =>
+                          next.includes(candidate),
+                        ),
+                        provenance: "organizer",
+                        revision: current.revision + 1,
+                      };
                     });
                   }}
                   type="checkbox"
@@ -617,6 +639,17 @@ function createInitialDraft(values: ConfirmationValues | null = null): Draft {
     deadline: createField(source.deadline),
     displayTimezone: createField(source.displayTimezone),
     winnerCount: createField(source.winnerCount),
+  };
+}
+
+function createInitialEligibilityDraft(
+  values: ConfirmationValues | null = null,
+): EligibilityDraftField {
+  const rules = [...(values?.eligibilityRules ?? [])];
+  return {
+    value: rules,
+    provenance: values && rules.length > 0 ? "organizer" : "empty",
+    revision: 0,
   };
 }
 
@@ -722,27 +755,18 @@ function assistanceFeedback(
   return ai.failed;
 }
 
-function ProvenanceMarker({
-  field,
-  messages,
-}: {
-  field: DraftField;
-  messages: ConfirmationMessages;
-}) {
-  return field.provenance === "ai" ? (
-    <p className="inline-flex items-center gap-1 text-xs font-medium text-sky-700">
-      <Sparkles aria-hidden="true" className="size-3" />
-      {messages.ai.provenance}
-    </p>
-  ) : null;
-}
-
 function snapshotField(field: DraftField): AssistanceFieldSnapshot {
   return { revision: field.revision, provenance: field.provenance };
 }
 
+function snapshotEligibilityField(
+  field: EligibilityDraftField,
+): AssistanceFieldSnapshot {
+  return { revision: field.revision, provenance: field.provenance };
+}
+
 function fieldMatchesSnapshot(
-  field: DraftField,
+  field: Pick<DraftField, "provenance" | "revision">,
   snapshot: AssistanceFieldSnapshot,
 ): boolean {
   return field.revision === snapshot.revision;
@@ -750,6 +774,13 @@ function fieldMatchesSnapshot(
 
 function aiField(value: string, currentRevision: number): DraftField {
   return { value, provenance: "ai", revision: currentRevision + 1 };
+}
+
+function aiEligibilityField(
+  value: EligibilityRule[],
+  currentRevision: number,
+): EligibilityDraftField {
+  return { value: [...value], provenance: "ai", revision: currentRevision + 1 };
 }
 
 function mergeIndependentField(

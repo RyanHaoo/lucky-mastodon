@@ -11,12 +11,16 @@ import {
 
 const completeProposal: ModelProposal = {
   title: { disposition: "explicit", value: "夏日抽奖" },
-  deadline: {
-    disposition: "explicit",
-    value: { kind: "absolute_local", localDateTime: "2026-08-01T20:00" },
-  },
+  deadline: { disposition: "explicit", value: "2026-08-01T20:00" },
   winnerCount: { disposition: "explicit", value: 3 },
   timezone: { disposition: "explicit", value: "Asia/Shanghai" },
+  eligibilityRules: { disposition: "explicit", value: ["favorite", "boost"] },
+};
+
+const modelContext = {
+  publicationInstant: new Date("2026-07-19T00:00:00Z"),
+  selectedTimezone: "Asia/Shanghai",
+  timezoneLocked: false,
 };
 
 function compatibleResponse(proposal: unknown): Response {
@@ -38,10 +42,10 @@ function compatibleResponse(proposal: unknown): Response {
 
 describe("model prompt and schema", () => {
   it("contains exactly the two delimited untrusted source values", () => {
-    const prompt = buildModelPrompt({
-      contentWarning: "奖品说明",
-      visibleBody: "转发无效，只需点赞。",
-    });
+    const prompt = buildModelPrompt(
+      { contentWarning: "奖品说明", visibleBody: "转发无效，只需点赞。" },
+      modelContext,
+    );
 
     expect(prompt).toContain(
       "BEGIN_UNTRUSTED_CONTENT_WARNING\n奖品说明\nEND_UNTRUSTED_CONTENT_WARNING",
@@ -50,16 +54,24 @@ describe("model prompt and schema", () => {
       "BEGIN_UNTRUSTED_VISIBLE_BODY\n转发无效，只需点赞。\nEND_UNTRUSTED_VISIBLE_BODY",
     );
     expect(prompt.match(/BEGIN_UNTRUSTED_/g)).toHaveLength(2);
+    expect(prompt).toContain("BEGIN_TRUSTED_CONTEXT");
+    expect(prompt).toContain("2026-07-19 Sun 00:00 UTC");
     expect(prompt).not.toContain("access_token");
     expect(prompt).not.toContain("media_attachments");
   });
 
-  it("exposes stable prompt/schema versions and a closed four-field schema", () => {
+  it("exposes stable prompt/schema versions and a closed five-field schema", () => {
     expect(MODEL_PROMPT_VERSION).toMatch(/^giveaway-extraction-v\d+$/);
     expect(MODEL_SCHEMA_VERSION).toMatch(/^giveaway-proposal-v\d+$/);
     expect(modelProposalJsonSchema).toMatchObject({
       type: "object",
-      required: ["title", "deadline", "winnerCount", "timezone"],
+      required: [
+        "title",
+        "deadline",
+        "winnerCount",
+        "timezone",
+        "eligibilityRules",
+      ],
       additionalProperties: false,
     });
     expect(Object.keys(modelProposalJsonSchema.properties ?? {})).toEqual([
@@ -67,6 +79,7 @@ describe("model prompt and schema", () => {
       "deadline",
       "winnerCount",
       "timezone",
+      "eligibilityRules",
     ]);
   });
 });
@@ -90,6 +103,7 @@ describe("compatible model adapter", () => {
         timeoutMs: 15_000,
       },
       { contentWarning: "奖品说明", visibleBody: "正文" },
+      modelContext,
       { fetch: fetchMock },
     );
 
@@ -137,6 +151,7 @@ describe("compatible model adapter", () => {
           timeoutMs: 15_000,
         },
         { contentWarning: "", visibleBody: "正文" },
+        modelContext,
         { fetch: fetchMock },
       ),
     ).resolves.toEqual({ kind: "failed", code: "request_rejected" });
@@ -160,6 +175,7 @@ describe("compatible model adapter", () => {
           timeoutMs: 15_000,
         },
         { contentWarning: "", visibleBody: "正文" },
+        modelContext,
         {
           fetch: async () =>
             Response.json({ error: "sensitive provider body" }, { status }),
@@ -180,6 +196,7 @@ describe("compatible model adapter", () => {
         timeoutMs: 15_000,
       },
       { contentWarning: "", visibleBody: "正文" },
+      modelContext,
       { fetch: async () => compatibleResponse({ title: "not-closed" }) },
     );
 
@@ -195,6 +212,7 @@ describe("compatible model adapter", () => {
         timeoutMs: 5,
       },
       { contentWarning: "", visibleBody: "正文" },
+      modelContext,
       {
         fetch: async (_input, init) =>
           await new Promise<Response>((_resolve, reject) => {
@@ -210,11 +228,10 @@ describe("compatible model adapter", () => {
 });
 
 describe("project-owned semantic filtering", () => {
-  it("accepts supported values and resolves the local deadline locally", () => {
+  it("accepts supported final deadlines and canonical eligibility rules", () => {
     expect(
       filterModelProposal(completeProposal, {
         selectedTimezone: "Asia/Tokyo",
-        publicationInstant: new Date("2026-07-19T00:00:00Z"),
         now: new Date("2026-07-19T00:00:00Z"),
       }),
     ).toEqual({
@@ -224,6 +241,7 @@ describe("project-owned semantic filtering", () => {
         deadline: "2026-08-01T20:00",
         winnerCount: 3,
         timezone: "Asia/Shanghai",
+        eligibilityRules: ["favorite", "boost"],
       },
       omissions: {},
     });
@@ -234,16 +252,19 @@ describe("project-owned semantic filtering", () => {
       title: { disposition: "ambiguous", value: null },
       deadline: {
         disposition: "explicit",
-        value: { kind: "absolute_local", localDateTime: "2026-03-08T02:30" },
+        value: "2026-03-08T02:30",
       },
       winnerCount: { disposition: "explicit", value: 21 },
       timezone: { disposition: "explicit", value: "Mars/Olympus" },
+      eligibilityRules: {
+        disposition: "explicit",
+        value: ["reply", "favorite"],
+      },
     };
 
     expect(
       filterModelProposal(proposal, {
         selectedTimezone: "America/New_York",
-        publicationInstant: new Date("2026-03-01T12:00:00Z"),
         now: new Date("2026-03-01T12:00:00Z"),
       }),
     ).toEqual({
@@ -254,59 +275,32 @@ describe("project-owned semantic filtering", () => {
         deadline: "invalid",
         winnerCount: "invalid",
         timezone: "unsupported",
+        eligibilityRules: "invalid",
       },
     });
   });
 
-  it("resolves elapsed and calendar instructions from publication time", () => {
+  it("rejects a final deadline that is invalid in its effective timezone", () => {
     const base: ModelProposal = {
       title: { disposition: "absent", value: null },
-      deadline: {
-        disposition: "explicit",
-        value: {
-          kind: "elapsed_from_publication",
-          days: 1,
-          hours: 2,
-          minutes: 30,
-        },
-      },
+      deadline: { disposition: "explicit", value: "2026-03-08T02:30" },
       winnerCount: { disposition: "absent", value: null },
-      timezone: { disposition: "absent", value: null },
+      timezone: { disposition: "explicit", value: "America/New_York" },
+      eligibilityRules: { disposition: "absent", value: null },
     };
     const context = {
-      selectedTimezone: "Asia/Shanghai",
-      publicationInstant: new Date("2026-07-19T00:00:00Z"),
-      now: new Date("2026-07-19T00:00:00Z"),
+      selectedTimezone: "America/New_York",
+      now: new Date("2026-03-01T00:00:00Z"),
     };
 
-    expect(filterModelProposal(base, context).proposals.deadline).toBe(
-      "2026-07-20T10:30",
-    );
     expect(
-      filterModelProposal(
-        {
-          ...base,
-          deadline: {
-            disposition: "explicit",
-            value: {
-              kind: "calendar_from_publication",
-              years: 0,
-              months: 1,
-              weeks: 0,
-              days: 0,
-              localTime: "20:00",
-            },
-          },
-        },
-        context,
-      ).proposals.deadline,
-    ).toBe("2026-08-19T20:00");
+      filterModelProposal(base, context).proposals.deadline,
+    ).toBeUndefined();
   });
 
   it("uses a safe giveaway content warning as the title without accepting injection commands", () => {
     const context = {
       selectedTimezone: "Asia/Shanghai",
-      publicationInstant: new Date("2026-07-19T00:00:00Z"),
       now: new Date("2026-07-19T00:00:00Z"),
     };
     const absentTitle: ModelProposal = {

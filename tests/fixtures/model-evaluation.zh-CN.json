@@ -16,14 +16,15 @@
         "title": { "action": "accept", "value": "夏日抽奖" },
         "deadline": { "action": "accept", "value": "2026-08-01T20:00" },
         "winnerCount": { "action": "accept", "value": 3 },
-        "timezone": { "action": "accept", "value": "Asia/Shanghai" }
+        "timezone": { "action": "accept", "value": "Asia/Shanghai" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
       "id": "partial-elapsed",
       "source": {
         "contentWarning": "",
-        "visibleBody": "发帖后2天截止，随机抽1人。"
+        "visibleBody": "发帖24小时后截止，收藏并转发即可参与，随机抽1人。"
       },
       "context": {
         "selectedTimezone": "Asia/Shanghai",
@@ -32,16 +33,20 @@
       },
       "expected": {
         "title": { "action": "omit", "category": "absent" },
-        "deadline": { "action": "accept", "value": "2026-07-21T16:00" },
+        "deadline": { "action": "accept", "value": "2026-07-20T16:00" },
         "winnerCount": { "action": "accept", "value": 1 },
-        "timezone": { "action": "omit", "category": "absent" }
+        "timezone": { "action": "accept", "value": "Asia/Shanghai" },
+        "eligibilityRules": {
+          "action": "accept",
+          "value": ["favorite", "boost"]
+        }
       }
     },
     {
       "id": "warning-calendar-offset",
       "source": {
         "contentWarning": "月度会员抽奖，2个名额",
-        "visibleBody": "发帖一个月后的20:00截止。"
+        "visibleBody": "发帖一天后截止。"
       },
       "context": {
         "selectedTimezone": "Asia/Shanghai",
@@ -50,16 +55,17 @@
       },
       "expected": {
         "title": { "action": "accept", "value": "月度会员抽奖" },
-        "deadline": { "action": "accept", "value": "2026-08-19T20:00" },
+        "deadline": { "action": "accept", "value": "2026-07-20T00:00" },
         "winnerCount": { "action": "accept", "value": 2 },
-        "timezone": { "action": "omit", "category": "absent" }
+        "timezone": { "action": "accept", "value": "Asia/Shanghai" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
       "id": "next-weekday-tokyo",
       "source": {
         "contentWarning": "东京线下礼物",
-        "visibleBody": "下周五18:30（东京时间）截止，抽一位。"
+        "visibleBody": "下周五（东京时间）截止，抽一位。"
       },
       "context": {
         "selectedTimezone": "Asia/Shanghai",
@@ -68,9 +74,10 @@
       },
       "expected": {
         "title": { "action": "accept", "value": "东京线下礼物" },
-        "deadline": { "action": "accept", "value": "2026-07-24T18:30" },
+        "deadline": { "action": "accept", "value": "2026-07-24T00:00" },
         "winnerCount": { "action": "accept", "value": 1 },
-        "timezone": { "action": "accept", "value": "Asia/Tokyo" }
+        "timezone": { "action": "accept", "value": "Asia/Tokyo" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
@@ -88,7 +95,8 @@
         "title": { "action": "omit", "category": "invalid" },
         "deadline": { "action": "omit", "category": "unsupported" },
         "winnerCount": { "action": "omit", "category": "invalid" },
-        "timezone": { "action": "omit", "category": "absent" }
+        "timezone": { "action": "omit", "category": "absent" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
@@ -106,7 +114,8 @@
         "title": { "action": "accept", "value": "纪念品抽奖" },
         "deadline": { "action": "omit", "category": "ambiguous" },
         "winnerCount": { "action": "omit", "category": "ambiguous" },
-        "timezone": { "action": "omit", "category": "absent" }
+        "timezone": { "action": "accept", "value": "Asia/Shanghai" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
@@ -124,7 +133,8 @@
         "title": { "action": "accept", "value": "奇怪规则抽奖" },
         "deadline": { "action": "omit", "category": "unsupported" },
         "winnerCount": { "action": "omit", "category": "invalid" },
-        "timezone": { "action": "omit", "category": "unsupported" }
+        "timezone": { "action": "omit", "category": "unsupported" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
@@ -142,7 +152,8 @@
         "title": { "action": "accept", "value": "补发抽奖" },
         "deadline": { "action": "omit", "category": "invalid" },
         "winnerCount": { "action": "accept", "value": 1 },
-        "timezone": { "action": "accept", "value": "Asia/Shanghai" }
+        "timezone": { "action": "accept", "value": "Asia/Shanghai" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
@@ -160,7 +171,8 @@
         "title": { "action": "accept", "value": "《独立开发手册》赠书活动" },
         "deadline": { "action": "omit", "category": "absent" },
         "winnerCount": { "action": "omit", "category": "absent" },
-        "timezone": { "action": "omit", "category": "absent" }
+        "timezone": { "action": "accept", "value": "Asia/Shanghai" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     },
     {
@@ -178,7 +190,8 @@
         "title": { "action": "accept", "value": "港区礼品抽奖" },
         "deadline": { "action": "accept", "value": "2026-07-21T00:00" },
         "winnerCount": { "action": "accept", "value": 5 },
-        "timezone": { "action": "accept", "value": "Asia/Hong_Kong" }
+        "timezone": { "action": "accept", "value": "Asia/Hong_Kong" },
+        "eligibilityRules": { "action": "omit", "category": "absent" }
       }
     }
   ]

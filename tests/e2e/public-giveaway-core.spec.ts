@@ -363,9 +363,7 @@ test("keeps unlisted AI assistance bounded and converges concurrent recovery", a
   await expect(page.getByLabel(messages.confirmation.fields.title)).toHaveValue(
     "部分信息抽奖",
   );
-  await expect(page.getByText(messages.confirmation.ai.provenance)).toHaveCount(
-    2,
-  );
+  await expect(page.getByText(/AI\s*建议/)).toHaveCount(0);
   await expect(
     page.getByRole("checkbox", {
       name: messages.confirmation.fields.favorite,
