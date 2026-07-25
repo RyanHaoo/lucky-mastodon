@@ -13,6 +13,8 @@ import {
   PublicGiveawayRepository,
 } from "../src/public-giveaway-repositories.js";
 import {
+  candidateExclusions,
+  candidateObservations,
   candidateSnapshots,
   candidates,
   eventAuthorizations,
@@ -40,7 +42,10 @@ afterAll(async () => {
   await pool.end();
 });
 
-async function createEvent(winnerCount = 1) {
+async function createEvent(
+  winnerCount = 1,
+  eligibilityRules?: readonly ("favorite" | "boost" | "reply")[],
+) {
   const suffix = randomUUID();
   const connection = await getTestConnection();
   const organizerIdentity = await repository.upsertAccountIdentity({
@@ -51,6 +56,19 @@ async function createEvent(winnerCount = 1) {
   if (organizerIdentity.kind !== "resolved")
     throw new Error("account conflict");
   const organizer = organizerIdentity.account;
+  const botIdentity =
+    eligibilityRules === undefined
+      ? null
+      : await repository.upsertAccountIdentity({
+          instanceConnectionId: connection.instanceConnectionId,
+          mastodonAccountId: `bot-${suffix}`,
+          canonicalActorUri: `https://result.social.test/users/bot-${suffix}`,
+          acct: `bot-${suffix}@result.social.test`,
+        });
+  if (botIdentity?.kind === "identity_conflict") {
+    throw new Error("Bot account conflict");
+  }
+  const bot = botIdentity?.account ?? null;
   const targetIdentity = await repository.upsertTargetPostIdentity({
     instanceConnectionId: connection.instanceConnectionId,
     mastodonStatusId: `status-${suffix}`,
@@ -65,6 +83,7 @@ async function createEvent(winnerCount = 1) {
     targetPostId: targetPost.targetPostId,
     organizerAccountId: organizer.accountId,
     instanceConnectionId: connection.instanceConnectionId,
+    ...(bot ? { boundBotAccountId: bot.accountId } : {}),
     tokenDigest: `digest-${suffix}`,
     encryptedToken: "encrypted-link-token",
     expiresAt: new Date("2030-01-02T00:00:00.000Z"),
@@ -77,14 +96,16 @@ async function createEvent(winnerCount = 1) {
     authorizationCheckLeadTimeMs: DEFAULT_AUTHORIZATION_CHECK_LEAD_TIME_MS,
     displayTimezone: "UTC",
     winnerCount,
-    eligibilityRule: "favorite_only",
+    ...(eligibilityRules
+      ? { eligibilityRules }
+      : { eligibilityRule: "favorite_only" as const }),
     scopeSet: ["read:favourites", "read:blocks"],
     encryptedCredential: "encrypted-event-token",
     closeTaskIdempotencyKey: `close-${suffix}`,
     eventPublicationTaskIdempotencyKey: `publish-event-${suffix}`,
     now: new Date("2030-01-01T00:00:00.000Z"),
   });
-  return { event, organizer, targetPost, connection };
+  return { event, organizer, bot, targetPost, connection };
 }
 
 async function getTestConnection() {
@@ -243,6 +264,196 @@ describe("resumable candidate freezing", () => {
     ).resolves.toEqual([
       expect.objectContaining({ displayAcct: "eligible@result.social.test" }),
     ]);
+  });
+
+  it("forms one exclusion-filtered union across engagement phases before immutable finalization", async () => {
+    const { event, organizer, bot, connection } = await createEvent(1, [
+      "favorite",
+      "boost",
+      "reply",
+    ]);
+    if (!bot) throw new Error("Expected an engagement-policy Bot binding");
+    const now = new Date("2030-01-01T01:00:01.000Z");
+    const snapshot = await repository.startCandidateFreeze({
+      eventId: event.eventId,
+      drawRuleVersion: "0.2.0/canonical-actor-v2",
+      initialCursor: "blocks:",
+      now,
+    });
+
+    await expect(
+      database
+        .select({ accountId: candidateExclusions.accountId })
+        .from(candidateExclusions)
+        .where(eq(candidateExclusions.snapshotId, snapshot.snapshotId)),
+    ).resolves.toEqual(
+      expect.arrayContaining([
+        { accountId: organizer.accountId },
+        { accountId: bot.accountId },
+      ]),
+    );
+
+    const blocked = await upsertTestAccount({
+      mastodonAccountId: `blocked-${event.eventId}`,
+      acct: `blocked-${event.eventId}@result.social.test`,
+    });
+    const eligible = await upsertTestAccount({
+      mastodonAccountId: `eligible-${event.eventId}`,
+      canonicalActorUri: `https://result.social.test/users/eligible-${event.eventId}`,
+      acct: `eligible-${event.eventId}@result.social.test`,
+    });
+    await expect(
+      repository.upsertAccountIdentity({
+        instanceConnectionId: connection.instanceConnectionId,
+        mastodonAccountId: `eligible-${event.eventId}`,
+        canonicalActorUri: `https://result.social.test/users/eligible-${event.eventId}`,
+        acct: `renamed-${event.eventId}@result.social.test`,
+      }),
+    ).resolves.toMatchObject({
+      kind: "resolved",
+      account: { accountId: eligible.accountId },
+    });
+    await expect(
+      repository.upsertAccountIdentity({
+        instanceConnectionId: connection.instanceConnectionId,
+        mastodonAccountId: `eligible-${event.eventId}`,
+        canonicalActorUri: `https://result.social.test/users/conflict-${event.eventId}`,
+        acct: `conflict-${event.eventId}@result.social.test`,
+      }),
+    ).resolves.toMatchObject({ kind: "identity_conflict" });
+    const second = await upsertTestAccount({
+      mastodonAccountId: `second-${event.eventId}`,
+      acct: `second-${event.eventId}@result.social.test`,
+    });
+
+    await expect(
+      repository.persistFreezePage({
+        snapshotId: snapshot.snapshotId,
+        expectedCursor: "blocks:",
+        nextCursor: "favorites:",
+        blockedAccountIds: [blocked.accountId],
+        candidateAccountIds: [],
+        now,
+      }),
+    ).resolves.toMatchObject({
+      applied: true,
+      observationCount: 0,
+      eligibleCount: 0,
+    });
+    await expect(
+      repository.persistFreezePage({
+        snapshotId: snapshot.snapshotId,
+        expectedCursor: "favorites:",
+        nextCursor: "boosts:",
+        blockedAccountIds: [],
+        candidateAccountIds: [
+          organizer.accountId,
+          blocked.accountId,
+          eligible.accountId,
+          eligible.accountId,
+        ],
+        now,
+      }),
+    ).resolves.toMatchObject({
+      applied: true,
+      observationCount: 3,
+      eligibleCount: 1,
+    });
+    await expect(
+      repository.persistFreezePage({
+        snapshotId: snapshot.snapshotId,
+        expectedCursor: "boosts:",
+        nextCursor: "replies:",
+        blockedAccountIds: [],
+        candidateAccountIds: [
+          bot.accountId,
+          eligible.accountId,
+          second.accountId,
+        ],
+        now,
+      }),
+    ).resolves.toMatchObject({
+      applied: true,
+      observationCount: 5,
+      eligibleCount: 2,
+    });
+    await expect(
+      repository.persistFreezePage({
+        snapshotId: snapshot.snapshotId,
+        expectedCursor: "replies:",
+        nextCursor: "ready",
+        blockedAccountIds: [],
+        candidateAccountIds: [
+          eligible.accountId,
+          second.accountId,
+          eligible.accountId,
+        ],
+        now,
+      }),
+    ).resolves.toMatchObject({
+      applied: true,
+      observationCount: 5,
+      eligibleCount: 2,
+    });
+
+    await expect(
+      repository.persistFreezePage({
+        snapshotId: snapshot.snapshotId,
+        expectedCursor: "favorites:",
+        nextCursor: "ready",
+        blockedAccountIds: [],
+        candidateAccountIds: [organizer.accountId],
+        now,
+      }),
+    ).resolves.toMatchObject({
+      applied: false,
+      observationCount: 5,
+      eligibleCount: 2,
+    });
+    await expect(
+      database
+        .select()
+        .from(candidateObservations)
+        .where(eq(candidateObservations.snapshotId, snapshot.snapshotId)),
+    ).resolves.toHaveLength(5);
+
+    const inputs = await repository.listEligibleCandidateInputs(
+      snapshot.snapshotId,
+    );
+    expect(inputs.map((candidate) => candidate.accountId)).toEqual([
+      eligible.accountId,
+      second.accountId,
+    ]);
+    const completed = await repository.completeCandidateSnapshot({
+      eventId: event.eventId,
+      snapshotId: snapshot.snapshotId,
+      expectedCursor: "ready",
+      candidates: inputs.map((candidate, index) => ({
+        ...candidate,
+        canonicalPosition: index + 1,
+      })),
+      snapshotDigest: "engagement-union-digest",
+      completedAt: now,
+    });
+    expect(completed).toMatchObject({
+      status: "complete",
+      candidateCount: 2,
+      snapshotDigest: "engagement-union-digest",
+    });
+    await expect(
+      repository.completeCandidateSnapshot({
+        eventId: event.eventId,
+        snapshotId: snapshot.snapshotId,
+        expectedCursor: "ready",
+        candidates: [],
+        snapshotDigest: "must-not-replace",
+        completedAt: new Date(now.getTime() + 1_000),
+      }),
+    ).resolves.toMatchObject({
+      status: "complete",
+      candidateCount: 2,
+      snapshotDigest: "engagement-union-digest",
+    });
   });
 });
 

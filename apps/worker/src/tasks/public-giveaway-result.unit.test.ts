@@ -639,6 +639,259 @@ describe("freeze_favorite_candidates", () => {
     });
   });
 
+  it("routes boost and reply phases in canonical order without persisting pending reply refreshes", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "boosts:");
+    const event = {
+      eventId: "event-1",
+      state: "freezing",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      eligibilityRules: ["favorite", "boost", "reply"],
+      candidatePolicyVersion: "engagement_or_v1",
+      boundBotAccountId: "bot-1",
+    } as const;
+    vi.mocked(repository.findEvent).mockResolvedValue(event);
+    vi.mocked(repository.upsertAccountIdentity).mockResolvedValue({
+      kind: "resolved",
+      account: { accountId: "boost-account-1" },
+    });
+    vi.mocked(repository.persistFreezePage).mockResolvedValue({
+      applied: true,
+      observationCount: 1,
+      eligibleCount: 1,
+    });
+    const listBoostAccounts = vi.fn().mockResolvedValue({
+      accounts: [
+        {
+          mastodonAccountId: "boost-external-1",
+          canonicalActorUri: "https://social.test/users/boost",
+          instanceOrigin: "https://social.test",
+          acct: "boost@social.test",
+          username: "boost",
+          displayName: "Boost",
+          url: "https://social.test/@boost",
+        },
+      ],
+      nextCursor: null,
+    });
+    const readReplyContext = vi.fn();
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: vi.fn().mockReturnValue("organizer-token"),
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn(),
+        listBoostAccounts,
+        readReplyContext,
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(listBoostAccounts).toHaveBeenCalledWith({
+      targetStatusId: "status-1",
+      cursor: null,
+      limit: 80,
+    });
+    expect(repository.persistFreezePage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedCursor: "boosts:",
+        nextCursor: "replies:",
+        candidateAccountIds: ["boost-account-1"],
+      }),
+    );
+
+    arrangeCollectingFreeze(repository, "replies:");
+    vi.mocked(repository.findEvent).mockResolvedValue(event);
+    readReplyContext.mockResolvedValue({
+      accounts: [{ mastodonAccountId: "reply-1" }],
+      asyncRefresh: { pending: true, retryAfterSeconds: 7 },
+      saturated: false,
+    });
+    vi.mocked(repository.persistFreezePage).mockClear();
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+    expect(repository.persistFreezePage).not.toHaveBeenCalled();
+    expect(repository.deferCandidateFreeze).toHaveBeenCalledWith(
+      expect.objectContaining({
+        failureCode: "reply_context_refresh_pending",
+        retryAfterAt: new Date(now.getTime() + 7_000),
+      }),
+    );
+  });
+
+  it("skips unselected sources without calling their external readers", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "favorites:");
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "freezing",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      eligibilityRules: ["reply"],
+      candidatePolicyVersion: "engagement_or_v1",
+      boundBotAccountId: "bot-1",
+    });
+    vi.mocked(repository.persistFreezePage).mockResolvedValue({
+      applied: true,
+      observationCount: 0,
+      eligibleCount: 0,
+    });
+    const listFavoriteAccounts = vi.fn();
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: () => "token",
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts,
+        readReplyContext: vi.fn(),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(listFavoriteAccounts).not.toHaveBeenCalled();
+    expect(repository.persistFreezePage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedCursor: "favorites:",
+        nextCursor: "replies:",
+        candidateAccountIds: [],
+      }),
+    );
+  });
+
+  it("fails a saturated reply context without persisting partial observations", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "replies:");
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "freezing",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      eligibilityRules: ["reply"],
+      candidatePolicyVersion: "engagement_or_v1",
+      boundBotAccountId: "bot-1",
+    });
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: () => "token",
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn(),
+        readReplyContext: vi.fn().mockResolvedValue({
+          accounts: [{ mastodonAccountId: "must-not-persist" }],
+          asyncRefresh: { pending: false, retryAfterSeconds: null },
+          saturated: true,
+        }),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.persistFreezePage).not.toHaveBeenCalled();
+    expect(repository.upsertAccountIdentity).not.toHaveBeenCalled();
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: "reply_context_saturated",
+      now,
+    });
+  });
+
+  it.each([
+    [4_095, false],
+    [4_096, true],
+  ] as const)(
+    "accepts an eligible union of %i only when it is within the global limit",
+    async (eligibleCount, shouldFail) => {
+      const repository = createRepository();
+      arrangeCollectingFreeze(repository, "replies:");
+      vi.mocked(repository.findEvent).mockResolvedValue({
+        eventId: "event-1",
+        state: "freezing",
+        winnerCount: 1,
+        targetPostId: "target-1",
+        organizerAccountId: "organizer-1",
+        eligibilityRules: ["reply"],
+        candidatePolicyVersion: "engagement_or_v1",
+        boundBotAccountId: "bot-1",
+      });
+      vi.mocked(repository.persistFreezePage).mockResolvedValue({
+        applied: true,
+        observationCount: eligibleCount + 2,
+        eligibleCount,
+      });
+      const handler = createFreezeFavoriteCandidatesHandler({
+        repository,
+        decryptCredential: () => "token",
+        createReader: vi.fn().mockReturnValue({
+          readTargetStatus: vi.fn(),
+          listOrganizerBlocks: vi.fn(),
+          listFavoriteAccounts: vi.fn(),
+          readReplyContext: vi.fn().mockResolvedValue({
+            accounts: [],
+            asyncRefresh: { pending: false, retryAfterSeconds: null },
+            saturated: false,
+          }),
+        }),
+        clock: () => now,
+      });
+
+      await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+      if (shouldFail) {
+        expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+          eventId: "event-1",
+          failureCode: "candidate_limit_exceeded",
+          now,
+        });
+      } else {
+        expect(repository.failCandidateFreeze).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("maps a missing selected-source capability to a stable source failure", async () => {
+    const repository = createRepository();
+    arrangeCollectingFreeze(repository, "boosts:");
+    vi.mocked(repository.findEvent).mockResolvedValue({
+      eventId: "event-1",
+      state: "freezing",
+      winnerCount: 1,
+      targetPostId: "target-1",
+      organizerAccountId: "organizer-1",
+      eligibilityRules: ["boost"],
+      candidatePolicyVersion: "engagement_or_v1",
+      boundBotAccountId: "bot-1",
+    });
+    const handler = createFreezeFavoriteCandidatesHandler({
+      repository,
+      decryptCredential: () => "token",
+      createReader: vi.fn().mockReturnValue({
+        readTargetStatus: vi.fn(),
+        listOrganizerBlocks: vi.fn(),
+        listFavoriteAccounts: vi.fn(),
+      }),
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
+      eventId: "event-1",
+      failureCode: "freeze_boosts_source_failed",
+      now,
+    });
+  });
+
   it.each([
     ["configured", "connection-configured", "https://bot.test"],
     ["dynamic", "connection-dynamic", "https://another.test"],
@@ -759,7 +1012,7 @@ describe("freeze_favorite_candidates", () => {
 
     expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
       eventId: "event-1",
-      failureCode: INSTANCE_FAILURE_CODES.unknown,
+      failureCode: "freeze_favorites_source_failed",
       now,
     });
   });
@@ -894,7 +1147,7 @@ describe("freeze_favorite_candidates", () => {
 
     expect(repository.failCandidateFreeze).toHaveBeenCalledWith({
       eventId: "event-1",
-      failureCode: INSTANCE_FAILURE_CODES.unknown,
+      failureCode: "freeze_blocks_source_failed",
       now,
     });
   });
@@ -990,6 +1243,30 @@ describe("freeze_favorite_candidates", () => {
 });
 
 describe("snapshot finalization and randomness", () => {
+  it("does not finalize or draw a partially collected source union", async () => {
+    const repository = createRepository();
+    arrangeFinalization(repository, [], 1);
+    vi.mocked(repository.findCandidateSnapshot).mockResolvedValue({
+      snapshotId: "snapshot-1",
+      status: "collecting",
+      collectionCursor: "boosts:opaque-next-page",
+      drawRuleVersion: "0.1.0",
+    });
+    const lockFutureRound = vi.fn();
+    const handler = createFinalizePublicGiveawaySnapshotHandler({
+      repository,
+      randomness: { lockFutureRound, get: vi.fn() },
+      applicationVersion: "0.1.0",
+      clock: () => now,
+    });
+
+    await handler({ eventId: "event-1", snapshotId: "snapshot-1" });
+
+    expect(repository.listEligibleCandidateInputs).not.toHaveBeenCalled();
+    expect(repository.completeCandidateSnapshot).not.toHaveBeenCalled();
+    expect(lockFutureRound).not.toHaveBeenCalled();
+  });
+
   it("freezes canonical candidates before locking a future round", async () => {
     const repository = createRepository();
     vi.mocked(repository.findEvent).mockResolvedValue({

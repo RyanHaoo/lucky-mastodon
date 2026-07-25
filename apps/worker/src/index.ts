@@ -412,6 +412,17 @@ async function main(useSystemTestRandomness: boolean): Promise<void> {
                 context.targetRepresentation.mastodonStatusId,
                 cursor,
               ),
+            listBoostAccounts: ({ cursor }) =>
+              resolved.client.listBoosts(
+                accessToken,
+                context.targetRepresentation.mastodonStatusId,
+                cursor,
+              ),
+            readReplyContext: () =>
+              resolved.client.readReplyContext(
+                accessToken,
+                context.targetRepresentation.mastodonStatusId,
+              ),
           };
         },
       }),

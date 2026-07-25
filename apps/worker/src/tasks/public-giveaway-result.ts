@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import {
+  type CandidatePolicyVersion,
   createDrawRuleVersion,
   createPublicGiveawayCandidateSnapshot,
   determinePublicGiveawayResult,
+  ELIGIBILITY_RULES,
+  type EligibilityRule,
   MAX_PUBLIC_GIVEAWAY_CANDIDATES,
   PUBLIC_GIVEAWAY_RESULT_CODES,
   type WinnerResultOutcome,
@@ -13,9 +16,12 @@ import {
   buildPublicationIdempotencyKey,
   buildResultPublicationRequest,
   classifyInstanceError,
+  INSTANCE_FAILURE_CODES,
   MASTODON_DEFAULT_PAGE_LIMIT,
   type MastodonPublicationRequest,
+  type NormalizedMastodonAccount,
   type NormalizedMastodonAccountPage,
+  type NormalizedMastodonReplyContext,
   type NormalizedMastodonStatus,
 } from "@lucky-mastodon/mastodon";
 import type { BotPublicationService } from "./bot-publication.js";
@@ -27,6 +33,9 @@ interface EventReference {
   readonly targetPostId: string;
   readonly organizerAccountId: string;
   readonly winnerCount: number;
+  readonly eligibilityRules?: readonly string[];
+  readonly candidatePolicyVersion?: CandidatePolicyVersion | string;
+  readonly boundBotAccountId?: string | null;
   readonly state: string;
   readonly latestEventPublicationId?: string | null;
   readonly failureCode?: string | null;
@@ -128,7 +137,11 @@ export interface PublicGiveawayResultRepository {
     blockedAccountIds: string[];
     candidateAccountIds: string[];
     now: Date;
-  }): Promise<{ applied: boolean; observationCount: number }>;
+  }): Promise<{
+    applied: boolean;
+    observationCount: number;
+    eligibleCount?: number;
+  }>;
   listEligibleCandidateInputs(snapshotId: string): Promise<
     {
       accountId: string;
@@ -334,7 +347,24 @@ export interface PublicGiveawayMastodonReader {
     cursor: string | null;
     limit: number;
   }): Promise<NormalizedMastodonAccountPage>;
+  listBoostAccounts?(input: {
+    targetStatusId: string;
+    cursor: string | null;
+    limit: number;
+  }): Promise<NormalizedMastodonAccountPage>;
+  readReplyContext?(input: {
+    targetStatusId: string;
+  }): Promise<NormalizedMastodonReplyContext>;
 }
+
+export const PUBLIC_GIVEAWAY_FREEZE_SOURCE_CODES = {
+  blocks: "freeze_blocks_source_failed",
+  favorites: "freeze_favorites_source_failed",
+  boosts: "freeze_boosts_source_failed",
+  replies: "freeze_replies_source_failed",
+  replyRefreshPending: "reply_context_refresh_pending",
+  replySaturated: "reply_context_saturated",
+} as const;
 
 export interface PublicRandomnessBoundary {
   lockFutureRound(now: Date): Promise<{ round: string; availableAt: Date }>;
@@ -434,6 +464,9 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
     }
 
     const cursor = parseCollectionCursor(snapshot.collectionCursor);
+    const eligibilityRules = normalizeEventEligibilityRules(
+      event.eligibilityRules,
+    );
     try {
       const reader = await dependencies.createReader(
         dependencies.decryptCredential(authorization.encryptedCredential),
@@ -492,7 +525,7 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
           expectedCursor: snapshot.collectionCursor,
           nextCursor: page.nextCursor
             ? encodeCollectionCursor("blocks", page.nextCursor)
-            : encodeCollectionCursor("favorites", null),
+            : encodeNextSelectedPhase(null, eligibilityRules),
           blockedAccountIds,
           candidateAccountIds: [],
           now,
@@ -500,39 +533,117 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
         return;
       }
 
-      const page = await reader.listFavoriteAccounts({
-        targetStatusId: targetRepresentation.representation.mastodonStatusId,
-        cursor: cursor.cursor,
-        limit: MASTODON_DEFAULT_PAGE_LIMIT,
-      });
-      const accounts = await Promise.all(
-        page.accounts.map((account) =>
-          dependencies.repository.upsertAccountIdentity({
+      if (!phaseIsSelected(cursor.phase, eligibilityRules)) {
+        await dependencies.repository.persistFreezePage({
+          snapshotId,
+          expectedCursor: snapshot.collectionCursor,
+          nextCursor: encodeNextSelectedPhase(cursor.phase, eligibilityRules),
+          blockedAccountIds: [],
+          candidateAccountIds: [],
+          now,
+        });
+        return;
+      }
+
+      if (cursor.phase === "replies") {
+        if (!reader.readReplyContext) {
+          throw new Error("Reply context capability is unavailable");
+        }
+        const context = await reader.readReplyContext({
+          targetStatusId: targetRepresentation.representation.mastodonStatusId,
+        });
+        if (context.asyncRefresh.pending) {
+          await dependencies.repository.deferCandidateFreeze({
+            eventId,
             instanceConnectionId: authorization.instanceConnectionId,
-            mastodonAccountId: account.mastodonAccountId,
-            canonicalActorUri: account.canonicalActorUri,
-            acct: account.acct,
-            url: account.url,
-            observedAt: now,
-          }),
-        ),
+            failureCode:
+              PUBLIC_GIVEAWAY_FREEZE_SOURCE_CODES.replyRefreshPending,
+            recoveryWindowSeconds:
+              dependencies.freezeRecoveryWindowSeconds ?? 86_400,
+            retryAfterAt:
+              context.asyncRefresh.retryAfterSeconds === null
+                ? null
+                : new Date(
+                    now.getTime() +
+                      context.asyncRefresh.retryAfterSeconds * 1_000,
+                  ),
+            now,
+          });
+          return;
+        }
+        if (context.saturated) {
+          await dependencies.repository.failCandidateFreeze({
+            eventId,
+            failureCode: PUBLIC_GIVEAWAY_FREEZE_SOURCE_CODES.replySaturated,
+            now,
+          });
+          return;
+        }
+        const candidateAccountIds = await upsertSourceAccounts(
+          context.accounts,
+          authorization.instanceConnectionId,
+          now,
+          dependencies.repository,
+        );
+        const persisted = await dependencies.repository.persistFreezePage({
+          snapshotId,
+          expectedCursor: snapshot.collectionCursor,
+          nextCursor: "ready",
+          blockedAccountIds: [],
+          candidateAccountIds,
+          now,
+        });
+        if (
+          (persisted.eligibleCount ?? persisted.observationCount) >
+          MAX_PUBLIC_GIVEAWAY_CANDIDATES
+        ) {
+          await dependencies.repository.failCandidateFreeze({
+            eventId,
+            failureCode: PUBLIC_GIVEAWAY_RESULT_CODES.candidateLimitExceeded,
+            now,
+          });
+        }
+        return;
+      }
+
+      const page =
+        cursor.phase === "favorites"
+          ? await reader.listFavoriteAccounts({
+              targetStatusId:
+                targetRepresentation.representation.mastodonStatusId,
+              cursor: cursor.cursor,
+              limit: MASTODON_DEFAULT_PAGE_LIMIT,
+            })
+          : reader.listBoostAccounts
+            ? await reader.listBoostAccounts({
+                targetStatusId:
+                  targetRepresentation.representation.mastodonStatusId,
+                cursor: cursor.cursor,
+                limit: MASTODON_DEFAULT_PAGE_LIMIT,
+              })
+            : (() => {
+                throw new Error("Boost account capability is unavailable");
+              })();
+      const candidateAccountIds = await upsertSourceAccounts(
+        page.accounts,
+        authorization.instanceConnectionId,
+        now,
+        dependencies.repository,
       );
       const persisted = await dependencies.repository.persistFreezePage({
         snapshotId,
         expectedCursor: snapshot.collectionCursor,
         nextCursor: page.nextCursor
-          ? encodeCollectionCursor("favorites", page.nextCursor)
-          : "ready",
+          ? encodeCollectionCursor(cursor.phase, page.nextCursor)
+          : encodeNextSelectedPhase(cursor.phase, eligibilityRules),
         blockedAccountIds: [],
-        candidateAccountIds: accounts.map((account) => {
-          if (account.kind === "identity_conflict") {
-            throw new Error("Mastodon account identity is inconsistent");
-          }
-          return account.account.accountId;
-        }),
+        candidateAccountIds,
         now,
       });
-      if (persisted.observationCount > MAX_PUBLIC_GIVEAWAY_CANDIDATES) {
+      if (
+        (persisted.eligibleCount ?? persisted.observationCount) >
+        MAX_PUBLIC_GIVEAWAY_CANDIDATES
+      ) {
         await dependencies.repository.failCandidateFreeze({
           eventId,
           failureCode: PUBLIC_GIVEAWAY_RESULT_CODES.candidateLimitExceeded,
@@ -558,11 +669,42 @@ export function createFreezeFavoriteCandidatesHandler(dependencies: {
       }
       await dependencies.repository.failCandidateFreeze({
         eventId,
-        failureCode: outcome.code,
+        failureCode:
+          outcome.code === INSTANCE_FAILURE_CODES.unknown
+            ? cursor.phase === "blocks"
+              ? PUBLIC_GIVEAWAY_FREEZE_SOURCE_CODES.blocks
+              : PUBLIC_GIVEAWAY_FREEZE_SOURCE_CODES[cursor.phase]
+            : outcome.code,
         now,
       });
     }
   };
+}
+
+async function upsertSourceAccounts(
+  accounts: readonly NormalizedMastodonAccount[],
+  instanceConnectionId: string,
+  observedAt: Date,
+  repository: PublicGiveawayResultRepository,
+): Promise<string[]> {
+  const identities = await Promise.all(
+    accounts.map((account) =>
+      repository.upsertAccountIdentity({
+        instanceConnectionId,
+        mastodonAccountId: account.mastodonAccountId,
+        canonicalActorUri: account.canonicalActorUri,
+        acct: account.acct,
+        url: account.url,
+        observedAt,
+      }),
+    ),
+  );
+  return identities.map((identity) => {
+    if (identity.kind === "identity_conflict") {
+      throw new Error("Mastodon account identity is inconsistent");
+    }
+    return identity.account.accountId;
+  });
 }
 
 export function createFinalizePublicGiveawaySnapshotHandler(dependencies: {
@@ -579,22 +721,25 @@ export function createFinalizePublicGiveawaySnapshotHandler(dependencies: {
     snapshotId: string;
   }) => {
     const now = dependencies.clock?.() ?? new Date();
-    const [event, storedSnapshot, candidateInputs] = await Promise.all([
+    const [event, storedSnapshot] = await Promise.all([
       dependencies.repository.findEvent(eventId),
       dependencies.repository.findCandidateSnapshot(eventId),
-      dependencies.repository.listEligibleCandidateInputs(snapshotId),
     ]);
     if (
       !event ||
       event.state !== "freezing" ||
       !storedSnapshot ||
-      storedSnapshot.snapshotId !== snapshotId
+      storedSnapshot.snapshotId !== snapshotId ||
+      storedSnapshot.status !== "collecting" ||
+      storedSnapshot.collectionCursor !== "ready"
     ) {
       return;
     }
+    const candidateInputs =
+      await dependencies.repository.listEligibleCandidateInputs(snapshotId);
 
     const snapshotResult = createPublicGiveawayCandidateSnapshot({
-      favoriteCandidates: candidateInputs,
+      candidateInputs,
       blockedAccountIds: [],
       applicationVersion: dependencies.applicationVersion,
       hash: sha256,
@@ -905,24 +1050,74 @@ function requireCanonicalPublishedStatusUrl(value: string | null | undefined) {
   return url.toString();
 }
 
+type InteractionCollectionPhase = "favorites" | "boosts" | "replies";
+type CollectionPhase = "blocks" | InteractionCollectionPhase;
+
+const COLLECTION_PHASES: readonly {
+  readonly phase: InteractionCollectionPhase;
+  readonly rule: EligibilityRule;
+}[] = [
+  { phase: "favorites", rule: "favorite" },
+  { phase: "boosts", rule: "boost" },
+  { phase: "replies", rule: "reply" },
+];
+
 function encodeCollectionCursor(
-  phase: "blocks" | "favorites",
+  phase: CollectionPhase,
   cursor: string | null,
 ): string {
   return `${phase}:${cursor ?? ""}`;
 }
 
 function parseCollectionCursor(value: string): {
-  phase: "blocks" | "favorites";
+  phase: CollectionPhase;
   cursor: string | null;
 } {
-  if (value.startsWith("blocks:")) {
-    return { phase: "blocks", cursor: value.slice(7) || null };
-  }
-  if (value.startsWith("favorites:")) {
-    return { phase: "favorites", cursor: value.slice(10) || null };
+  for (const phase of ["blocks", "favorites", "boosts", "replies"] as const) {
+    const prefix = `${phase}:`;
+    if (value.startsWith(prefix)) {
+      return { phase, cursor: value.slice(prefix.length) || null };
+    }
   }
   throw new Error("Invalid freeze cursor");
+}
+
+function phaseIsSelected(
+  phase: CollectionPhase,
+  eligibilityRules: readonly EligibilityRule[],
+): boolean {
+  const entry = COLLECTION_PHASES.find(
+    (candidate) => candidate.phase === phase,
+  );
+  return entry !== undefined && eligibilityRules.includes(entry.rule);
+}
+
+function normalizeEventEligibilityRules(
+  rules: readonly string[] | undefined,
+): readonly EligibilityRule[] {
+  if (rules === undefined) return ["favorite"];
+  const selected = new Set(rules);
+  const normalized = ELIGIBILITY_RULES.filter((rule) => selected.has(rule));
+  if (normalized.length !== selected.size || normalized.length === 0) {
+    throw new Error("Event eligibility rules are invalid");
+  }
+  return normalized;
+}
+
+function encodeNextSelectedPhase(
+  currentPhase: InteractionCollectionPhase | null,
+  eligibilityRules: readonly EligibilityRule[],
+): string {
+  const currentIndex =
+    currentPhase === null
+      ? -1
+      : COLLECTION_PHASES.findIndex(
+          (candidate) => candidate.phase === currentPhase,
+        );
+  const next = COLLECTION_PHASES.slice(currentIndex + 1).find((candidate) =>
+    eligibilityRules.includes(candidate.rule),
+  );
+  return next ? encodeCollectionCursor(next.phase, null) : "ready";
 }
 
 function sha256(value: string): string {

@@ -102,13 +102,13 @@ describe("eligibility rule sets", () => {
     expect(
       createPublicGiveawayCandidateSnapshot({
         ...common,
-        favoriteCandidates: candidates.slice(0, MAX_PUBLIC_GIVEAWAY_CANDIDATES),
+        candidateInputs: candidates.slice(0, MAX_PUBLIC_GIVEAWAY_CANDIDATES),
       }),
     ).toMatchObject({ ok: true });
     expect(
       createPublicGiveawayCandidateSnapshot({
         ...common,
-        favoriteCandidates: candidates,
+        candidateInputs: candidates,
       }),
     ).toEqual({
       ok: false,
@@ -392,6 +392,34 @@ describe("candidate snapshot material", () => {
     });
     expect(hash).toHaveBeenCalledOnce();
     expect(hash).toHaveBeenCalledWith(material);
+  });
+
+  it("keeps union-source duplicates out of canonical snapshot material", () => {
+    const hash = (material: string) => `digest:${material}`;
+    const once = createPublicGiveawayCandidateSnapshot({
+      candidateInputs: [
+        { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
+        { accountId: "account-m", canonicalMaterial: "acct:m@example.test" },
+        { accountId: "account-z", canonicalMaterial: "acct:z@example.test" },
+      ],
+      blockedAccountIds: [],
+      applicationVersion: "0.1.0",
+      hash,
+    });
+    const repeatedAcrossSources = createPublicGiveawayCandidateSnapshot({
+      candidateInputs: [
+        { accountId: "account-z", canonicalMaterial: "acct:z@example.test" },
+        { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
+        { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
+        { accountId: "account-m", canonicalMaterial: "acct:m@example.test" },
+        { accountId: "account-z", canonicalMaterial: "acct:z@example.test" },
+      ],
+      blockedAccountIds: [],
+      applicationVersion: "0.1.0",
+      hash,
+    });
+
+    expect(repeatedAcrossSources).toEqual(once);
   });
 
   it("labels the canonical-actor draw rule independently from legacy snapshots", () => {

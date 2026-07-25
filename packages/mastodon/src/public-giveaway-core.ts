@@ -215,6 +215,16 @@ export interface MastodonFavoriteAccountsPageRequest {
   readonly limit: number;
 }
 
+export interface MastodonBoostAccountsPageRequest {
+  readonly targetStatusId: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+export interface MastodonReplyContextRequest {
+  readonly targetStatusId: string;
+}
+
 export interface MastodonOrganizerBlocksPageRequest {
   readonly cursor: string | null;
   readonly limit: number;
@@ -228,6 +238,21 @@ export interface MastodonAccountPageDto {
 export interface NormalizedMastodonAccountPage {
   readonly accounts: readonly NormalizedMastodonAccount[];
   readonly nextCursor: string | null;
+}
+
+export interface MastodonReplyDescendantDto {
+  readonly inReplyToStatusId: string | null;
+  readonly visibility: string;
+  readonly account: MastodonAccountDto;
+}
+
+export interface NormalizedMastodonReplyContext {
+  readonly accounts: readonly NormalizedMastodonAccount[];
+  readonly asyncRefresh: {
+    readonly pending: boolean;
+    readonly retryAfterSeconds: number | null;
+  };
+  readonly saturated: boolean;
 }
 
 export interface MastodonPublishedStatusDto {
@@ -259,6 +284,12 @@ export interface PublicGiveawayMastodonRestAdapter {
   listFavoriteAccounts(
     request: MastodonFavoriteAccountsPageRequest,
   ): Promise<NormalizedMastodonAccountPage>;
+  listBoostAccounts(
+    request: MastodonBoostAccountsPageRequest,
+  ): Promise<NormalizedMastodonAccountPage>;
+  readReplyContext(
+    request: MastodonReplyContextRequest,
+  ): Promise<NormalizedMastodonReplyContext>;
   listOrganizerBlocks(
     request: MastodonOrganizerBlocksPageRequest,
   ): Promise<NormalizedMastodonAccountPage>;
@@ -555,6 +586,49 @@ export function normalizeMastodonAccountPage(
       ),
     ),
     nextCursor: normalizePageCursor(page.nextCursor),
+  });
+}
+
+export function normalizeMastodonReplyContext(input: {
+  readonly descendants: readonly MastodonReplyDescendantDto[];
+  readonly targetStatusId: string;
+  readonly sourceInstanceOrigin: string;
+  readonly webfingerDomain?: string;
+  readonly asyncRefreshPending: boolean;
+  readonly retryAfterSeconds?: number | null;
+  readonly descendantLimit: number;
+}): NormalizedMastodonReplyContext {
+  const targetStatusId = requireNonEmpty(
+    input.targetStatusId,
+    "Target status id",
+  );
+  const accounts = input.descendants
+    .filter(
+      (descendant) =>
+        descendant.inReplyToStatusId === targetStatusId &&
+        (descendant.visibility === "public" ||
+          descendant.visibility === "unlisted"),
+    )
+    .map((descendant) =>
+      normalizeMastodonAccount(
+        descendant.account,
+        input.sourceInstanceOrigin,
+        input.webfingerDomain,
+      ),
+    );
+  return Object.freeze({
+    accounts: Object.freeze(accounts),
+    asyncRefresh: Object.freeze({
+      pending: input.asyncRefreshPending,
+      retryAfterSeconds:
+        input.retryAfterSeconds === undefined ||
+        input.retryAfterSeconds === null ||
+        !Number.isSafeInteger(input.retryAfterSeconds) ||
+        input.retryAfterSeconds < 0
+          ? null
+          : input.retryAfterSeconds,
+    }),
+    saturated: input.descendants.length >= input.descendantLimit,
   });
 }
 

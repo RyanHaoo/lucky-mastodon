@@ -8,6 +8,7 @@ export const INSTANCE_FAILURE_CODES = {
   requestInvalid: "instance_request_invalid",
   resourceMissing: "instance_resource_missing",
   responseInvalid: "instance_response_invalid",
+  responseTooLarge: "instance_response_too_large",
   serverUnavailable: "instance_server_unavailable",
   success: "instance_success",
   timeout: "instance_timeout",
@@ -142,7 +143,7 @@ const REMOTE_CODE_CLASSIFICATIONS: Readonly<
   },
   remote_response_too_large: {
     classification: "permanent",
-    code: INSTANCE_FAILURE_CODES.responseInvalid,
+    code: INSTANCE_FAILURE_CODES.responseTooLarge,
   },
   remote_revocation_unconfirmed: {
     classification: "recoverable_definite",

@@ -3030,6 +3030,23 @@ export class PublicGiveawayRepository {
       if (!snapshot) {
         throw new Error("Candidate snapshot insert returned no row.");
       }
+      if (
+        event.candidatePolicyVersion === "engagement_or_v1" &&
+        event.boundBotAccountId !== null
+      ) {
+        await transaction
+          .insert(schema.candidateExclusions)
+          .values(
+            [event.organizerAccountId, event.boundBotAccountId].map(
+              (accountId) => ({
+                snapshotId: snapshot.snapshotId,
+                accountId,
+                observedAt: input.now,
+              }),
+            ),
+          )
+          .onConflictDoNothing();
+      }
 
       if (event.state === "active") {
         await transaction
@@ -3061,7 +3078,11 @@ export class PublicGiveawayRepository {
     blockedAccountIds: string[];
     candidateAccountIds: string[];
     now: Date;
-  }): Promise<{ applied: boolean; observationCount: number }> {
+  }): Promise<{
+    applied: boolean;
+    observationCount: number;
+    eligibleCount: number;
+  }> {
     return this.database.transaction(async (transaction) => {
       const [snapshot] = await transaction
         .select()
@@ -3077,6 +3098,10 @@ export class PublicGiveawayRepository {
         return {
           applied: false,
           observationCount: await countCandidateObservations(
+            transaction,
+            input.snapshotId,
+          ),
+          eligibleCount: await countEligibleCandidateObservations(
             transaction,
             input.snapshotId,
           ),
@@ -3119,6 +3144,10 @@ export class PublicGiveawayRepository {
       return {
         applied: true,
         observationCount: await countCandidateObservations(
+          transaction,
+          input.snapshotId,
+        ),
+        eligibleCount: await countEligibleCandidateObservations(
           transaction,
           input.snapshotId,
         ),
@@ -4531,5 +4560,34 @@ async function countCandidateObservations(
     .select({ value: count() })
     .from(schema.candidateObservations)
     .where(eq(schema.candidateObservations.snapshotId, snapshotId));
+  return row?.value ?? 0;
+}
+
+async function countEligibleCandidateObservations(
+  database: PublicGiveawayDatabase,
+  snapshotId: string,
+): Promise<number> {
+  const [row] = await database
+    .select({ value: count() })
+    .from(schema.candidateObservations)
+    .leftJoin(
+      schema.candidateExclusions,
+      and(
+        eq(
+          schema.candidateExclusions.snapshotId,
+          schema.candidateObservations.snapshotId,
+        ),
+        eq(
+          schema.candidateExclusions.accountId,
+          schema.candidateObservations.accountId,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(schema.candidateObservations.snapshotId, snapshotId),
+        isNull(schema.candidateExclusions.accountId),
+      ),
+    );
   return row?.value ?? 0;
 }

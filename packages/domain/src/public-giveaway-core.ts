@@ -523,7 +523,7 @@ export interface PublicGiveawayCandidateSnapshot {
 }
 
 export interface CreatePublicGiveawayCandidateSnapshotInput {
-  readonly favoriteCandidates: readonly CandidateInput[];
+  readonly candidateInputs: readonly CandidateInput[];
   readonly blockedAccountIds: readonly string[];
   readonly applicationVersion: string;
   readonly hash: DomainHashFunction;
@@ -534,7 +534,7 @@ export function createPublicGiveawayCandidateSnapshot(
 ): PublicGiveawayDomainResult<PublicGiveawayCandidateSnapshot> {
   const blockedAccountIds = new Set(input.blockedAccountIds);
   const candidates = canonicalizeCandidates(
-    input.favoriteCandidates.filter(
+    input.candidateInputs.filter(
       (candidate) => !blockedAccountIds.has(candidate.accountId),
     ),
   );

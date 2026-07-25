@@ -86,9 +86,9 @@ describe("public giveaway candidate freezing", () => {
     ).toBe("mastodon-account:https://social.test:42");
   });
 
-  it("deduplicates favorites, excludes blocked accounts, and freezes canonical output", () => {
+  it("deduplicates source-neutral observations, excludes blocked accounts, and freezes canonical output", () => {
     const result = createPublicGiveawayCandidateSnapshot({
-      favoriteCandidates: [
+      candidateInputs: [
         { accountId: "account-c", canonicalMaterial: "acct:c@example.test" },
         { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
         { accountId: "account-b", canonicalMaterial: "acct:b@example.test" },
@@ -139,7 +139,7 @@ describe("public giveaway candidate freezing", () => {
     ];
     const blockedAccountIds: string[] = [];
     const result = createPublicGiveawayCandidateSnapshot({
-      favoriteCandidates,
+      candidateInputs: favoriteCandidates,
       blockedAccountIds,
       applicationVersion: "0.1.0",
       hash,
@@ -171,7 +171,7 @@ describe("public giveaway candidate freezing", () => {
 
     expect(
       createPublicGiveawayCandidateSnapshot({
-        favoriteCandidates,
+        candidateInputs: favoriteCandidates,
         blockedAccountIds: [],
         applicationVersion: "0.1.0",
         hash,
@@ -181,18 +181,64 @@ describe("public giveaway candidate freezing", () => {
       code: PUBLIC_GIVEAWAY_RESULT_CODES.candidateLimitExceeded,
     });
   });
+
+  it("gives one candidacy and identical draw inputs across overlapping rule sources", () => {
+    const singleSource = createPublicGiveawayCandidateSnapshot({
+      candidateInputs: [
+        { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
+        { accountId: "account-b", canonicalMaterial: "acct:b@example.test" },
+        { accountId: "account-c", canonicalMaterial: "acct:c@example.test" },
+      ],
+      blockedAccountIds: [],
+      applicationVersion: "0.1.0",
+      hash,
+    });
+    const overlappingSources = createPublicGiveawayCandidateSnapshot({
+      candidateInputs: [
+        { accountId: "account-c", canonicalMaterial: "acct:c@example.test" },
+        { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
+        { accountId: "account-a", canonicalMaterial: "acct:a@example.test" },
+        { accountId: "account-b", canonicalMaterial: "acct:b@example.test" },
+        { accountId: "account-c", canonicalMaterial: "acct:c@example.test" },
+      ],
+      blockedAccountIds: [],
+      applicationVersion: "0.1.0",
+      hash,
+    });
+    if (!singleSource.ok || !overlappingSources.ok) {
+      throw new Error("Expected both candidate unions to freeze");
+    }
+    const selectionHash = (material: string) =>
+      ({ "account-a": "30", "account-b": "10", "account-c": "20" })[
+        (JSON.parse(material) as { accountId: string }).accountId
+      ] ?? "99";
+
+    expect(overlappingSources.value).toEqual(singleSource.value);
+    expect(
+      determinePublicGiveawayResult({
+        snapshot: overlappingSources.value,
+        winnerCount: 1,
+        randomnessValue: "same-randomness",
+        hash: selectionHash,
+      }),
+    ).toEqual(
+      determinePublicGiveawayResult({
+        snapshot: singleSource.value,
+        winnerCount: 1,
+        randomnessValue: "same-randomness",
+        hash: selectionHash,
+      }),
+    );
+  });
 });
 
 describe("public giveaway result determination", () => {
   function createSnapshot(candidateCount: number) {
     const result = createPublicGiveawayCandidateSnapshot({
-      favoriteCandidates: Array.from(
-        { length: candidateCount },
-        (_, index) => ({
-          accountId: `account-${index}`,
-          canonicalMaterial: `acct:${index}@example.test`,
-        }),
-      ),
+      candidateInputs: Array.from({ length: candidateCount }, (_, index) => ({
+        accountId: `account-${index}`,
+        canonicalMaterial: `acct:${index}@example.test`,
+      })),
       blockedAccountIds: [],
       applicationVersion: "0.1.0",
       hash,

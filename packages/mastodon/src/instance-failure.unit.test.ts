@@ -61,6 +61,7 @@ describe("classifyInstanceOutcome", () => {
     ["remote_scope_unsupported", INSTANCE_FAILURE_CODES.incompatible],
     ["remote_author_mismatch", INSTANCE_FAILURE_CODES.identityMismatch],
     ["remote_status_mismatch", INSTANCE_FAILURE_CODES.identityMismatch],
+    ["remote_response_too_large", INSTANCE_FAILURE_CODES.responseTooLarge],
     [
       "remote_oauth_scope_insufficient",
       INSTANCE_FAILURE_CODES.permissionDenied,

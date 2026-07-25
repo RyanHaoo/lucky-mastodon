@@ -7,12 +7,15 @@ import {
 } from "./instance-failure.js";
 import {
   type MastodonAccountDto,
+  type MastodonReplyDescendantDto,
   type MastodonStatusDto,
   type NormalizedMastodonAccount,
   type NormalizedMastodonAccountPage,
+  type NormalizedMastodonReplyContext,
   type NormalizedMastodonStatus,
   normalizeMastodonAccount,
   normalizeMastodonAccountPage,
+  normalizeMastodonReplyContext,
   normalizeMastodonStatus,
   normalizeMastodonWebfingerDomain,
   requireCanonicalMastodonUriOnOrigin,
@@ -36,6 +39,10 @@ export const MASTODON_EVENT_RESOLUTION_SCOPES = Object.freeze([
   "read:search",
   "read:statuses",
 ] as const);
+
+export const MASTODON_REPLY_CONTEXT_TIMEOUT_MS = 30_000;
+export const MASTODON_REPLY_CONTEXT_MAX_BYTES = 64 * 1024 * 1024;
+export const MASTODON_REPLY_CONTEXT_DESCENDANT_LIMIT = 4_096;
 
 export const REMOTE_MASTODON_ERROR_CODES = {
   appRegistrationFailed: "remote_app_registration_failed",
@@ -225,6 +232,15 @@ export interface RemoteMastodonClient {
     mastodonStatusId: string,
     cursor?: string | null,
   ): Promise<NormalizedMastodonAccountPage>;
+  listBoosts(
+    accessToken: string,
+    mastodonStatusId: string,
+    cursor?: string | null,
+  ): Promise<NormalizedMastodonAccountPage>;
+  readReplyContext(
+    accessToken: string,
+    mastodonStatusId: string,
+  ): Promise<NormalizedMastodonReplyContext>;
   listBlocks(
     accessToken: string,
     cursor?: string | null,
@@ -241,6 +257,7 @@ const JSON_LIMITS = {
   oauth: 256 * 1024,
   identity: 1024 * 1024,
   accounts: 4 * 1024 * 1024,
+  context: MASTODON_REPLY_CONTEXT_MAX_BYTES,
 } as const;
 
 export function createRemoteMastodonClient(
@@ -252,19 +269,29 @@ export function createRemoteMastodonClient(
   const requestOrigin = options.trustedApiOrigin
     ? new PlatformUrl(options.trustedApiOrigin).origin
     : origin;
-  const fetch = options.trustedApiOrigin
+  const defaultFetch = options.trustedApiOrigin
     ? (options.fetch ?? platformFetch)
     : createSafeRemoteMastodonFetch({
         fetch: options.fetch,
         responseMaxSize: JSON_LIMITS.accounts,
         timeout: 10_000,
       });
+  const contextFetch = options.trustedApiOrigin
+    ? (options.fetch ?? platformFetch)
+    : createSafeRemoteMastodonFetch({
+        fetch: options.fetch,
+        responseMaxSize: JSON_LIMITS.context,
+        timeout: MASTODON_REPLY_CONTEXT_TIMEOUT_MS,
+      });
   let instanceDomainPromise: Promise<string> | undefined;
 
   async function request(
     pathOrUrl: string,
     init: FetchInit,
-    requestOptions: { readonly followGetRedirects?: boolean } = {},
+    requestOptions: {
+      readonly followGetRedirects?: boolean;
+      readonly profile?: "default" | "reply_context";
+    } = {},
   ): Promise<FetchResponse> {
     const requested = new PlatformUrl(pathOrUrl, origin);
     if (requested.origin !== origin) {
@@ -280,10 +307,20 @@ export function createRemoteMastodonClient(
     for (let redirectCount = 0; redirectCount <= 3; redirectCount += 1) {
       let response: FetchResponse;
       try {
-        response = await fetch(url, {
+        const requestFetch =
+          requestOptions.profile === "reply_context"
+            ? contextFetch
+            : defaultFetch;
+        response = await requestFetch(url, {
           ...init,
           ...(options.trustedApiOrigin && init.signal === undefined
-            ? { signal: PlatformAbortSignal.timeout(10_000) }
+            ? {
+                signal: PlatformAbortSignal.timeout(
+                  requestOptions.profile === "reply_context"
+                    ? MASTODON_REPLY_CONTEXT_TIMEOUT_MS
+                    : 10_000,
+                ),
+              }
             : {}),
           redirect: "manual",
         });
@@ -343,7 +380,10 @@ export function createRemoteMastodonClient(
     pathOrUrl: string,
     init: FetchInit,
     maxBytes: number,
-    requestOptions: { readonly followGetRedirects?: boolean } = {},
+    requestOptions: {
+      readonly followGetRedirects?: boolean;
+      readonly profile?: "default" | "reply_context";
+    } = {},
   ): Promise<{ readonly value: unknown; readonly response: FetchResponse }> {
     const response = await request(pathOrUrl, init, requestOptions);
     if (!response.ok) {
@@ -664,6 +704,39 @@ export function createRemoteMastodonClient(
       );
     },
 
+    async listBoosts(accessToken, mastodonStatusId, cursor = null) {
+      return readAccountPage(
+        `/api/v1/statuses/${encodeURIComponent(mastodonStatusId)}/reblogged_by`,
+        accessToken,
+        cursor,
+      );
+    },
+
+    async readReplyContext(accessToken, mastodonStatusId) {
+      const instanceDomain = await loadInstanceDomain();
+      const { value, response } = await requestJson(
+        `/api/v1/statuses/${encodeURIComponent(mastodonStatusId)}/context`,
+        authorizedGet(accessToken),
+        JSON_LIMITS.context,
+        { profile: "reply_context" },
+      );
+      const context = requireObject(value);
+      const descendants = requireArray(context, "descendants").map(
+        replyDescendantDtoForConnection,
+      );
+      const refreshHeader = response.headers.get("mastodon-async-refresh");
+      return normalizeMastodonReplyContext({
+        descendants,
+        targetStatusId: mastodonStatusId,
+        sourceInstanceOrigin: origin,
+        webfingerDomain: instanceDomain,
+        asyncRefreshPending:
+          refreshHeader !== null && refreshHeader.trim().length > 0,
+        retryAfterSeconds: parseAsyncRefreshRetrySeconds(refreshHeader),
+        descendantLimit: MASTODON_REPLY_CONTEXT_DESCENDANT_LIMIT,
+      });
+    },
+
     async listBlocks(accessToken, cursor = null) {
       return readAccountPage("/api/v1/blocks", accessToken, cursor);
     },
@@ -789,6 +862,26 @@ function statusDtoForConnection(value: unknown): MastodonStatusDto {
       uri: canonicalHttpsUriOrNull(status.account.uri),
     },
   };
+}
+
+function replyDescendantDtoForConnection(
+  value: unknown,
+): MastodonReplyDescendantDto {
+  const descendant = requireObject(value);
+  const inReplyToStatusId = optionalString(descendant, "in_reply_to_id");
+  return {
+    inReplyToStatusId,
+    visibility: requireString(descendant, "visibility").toLowerCase(),
+    account: accountDtoForConnection(descendant.account),
+  };
+}
+
+function parseAsyncRefreshRetrySeconds(value: string | null): number | null {
+  if (value === null) return null;
+  const match = value.match(/(?:^|[;,\s])retry=(?:"?)(\d+)(?:"?)(?:$|[;,\s])/i);
+  if (!match?.[1]) return null;
+  const seconds = Number(match[1]);
+  return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : null;
 }
 
 function canonicalHttpsUriOrNull(

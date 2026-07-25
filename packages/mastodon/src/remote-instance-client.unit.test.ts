@@ -5,6 +5,9 @@ import {
   createRemoteMastodonClient,
   MASTODON_EVENT_BASE_SCOPES,
   MASTODON_EVENT_RESOLUTION_SCOPES,
+  MASTODON_REPLY_CONTEXT_DESCENDANT_LIMIT,
+  MASTODON_REPLY_CONTEXT_MAX_BYTES,
+  MASTODON_REPLY_CONTEXT_TIMEOUT_MS,
   RemoteMastodonError,
 } from "./remote-instance-client.js";
 
@@ -149,7 +152,10 @@ describe("remote Mastodon client", () => {
         scopes_supported: MASTODON_EVENT_RESOLUTION_SCOPES,
       }),
     );
-    const client = createRemoteMastodonClient({ origin, fetch });
+    const client = createRemoteMastodonClient({
+      origin,
+      fetch,
+    });
 
     await expect(client.discoverOAuthMetadata()).resolves.toMatchObject({
       issuer: origin,
@@ -539,6 +545,130 @@ describe("remote Mastodon client", () => {
     await expect(client.listBlocks("token-1")).resolves.toEqual({
       accounts: [],
       nextCursor: "next-1",
+    });
+  });
+
+  it("paginates boost accounts with the opaque same-origin Link cursor and limit 80", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(
+        json([], 200, {
+          link: `<${origin}/api/v1/statuses/status-1/reblogged_by?limit=80&max_id=boost-next>; rel="next"`,
+        }),
+      );
+    const client = createRemoteMastodonClient({ origin, fetch });
+
+    await expect(
+      client.listBoosts("token-1", "status-1", "boost-current"),
+    ).resolves.toEqual({
+      accounts: [],
+      nextCursor: "boost-next",
+    });
+    const request = fetch.mock.calls[1]?.[0] as { url?: string };
+    const requestUrl = new PlatformUrl(request.url ?? String(request));
+    expect(requestUrl.searchParams.get("limit")).toBe("80");
+    expect(requestUrl.searchParams.get("max_id")).toBe("boost-current");
+  });
+
+  it("projects only public or unlisted direct-reply authors and reports refresh and saturation metadata", async () => {
+    const author = (id: string) => ({
+      id,
+      uri: `${origin}/users/${id}`,
+      username: id,
+      acct: id,
+      url: `${origin}/@${id}`,
+    });
+    const descendant = (
+      id: string,
+      inReplyToId: string | null,
+      visibility: string,
+      accountId = id,
+    ) => ({
+      id,
+      in_reply_to_id: inReplyToId,
+      visibility,
+      account: author(accountId),
+      content: `private-content-${id}`,
+    });
+    const settledFetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(
+        json({
+          ancestors: [],
+          descendants: [
+            descendant("public-1", "status-1", "public", "alice"),
+            descendant("unlisted-1", "status-1", "unlisted", "alice"),
+            descendant("descendant-1", "public-1", "public", "bob"),
+            descendant("private-1", "status-1", "private", "carol"),
+            descendant("direct-1", "status-1", "direct", "dave"),
+          ],
+        }),
+      );
+    const settledClient = createRemoteMastodonClient({
+      origin,
+      fetch: settledFetch,
+    });
+
+    await expect(
+      settledClient.readReplyContext("token-1", "status-1"),
+    ).resolves.toEqual({
+      accounts: [
+        expect.objectContaining({ mastodonAccountId: "alice" }),
+        expect.objectContaining({ mastodonAccountId: "alice" }),
+      ],
+      asyncRefresh: { pending: false, retryAfterSeconds: null },
+      saturated: false,
+    });
+
+    const saturatedDescendants = Array.from(
+      { length: MASTODON_REPLY_CONTEXT_DESCENDANT_LIMIT },
+      (_, index) =>
+        descendant(`reply-${index}`, "status-1", "public", `user-${index}`),
+    );
+    const pendingFetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(
+        json({ ancestors: [], descendants: saturatedDescendants }, 200, {
+          "mastodon-async-refresh": 'id="refresh-1"; retry=7',
+        }),
+      );
+    const pendingClient = createRemoteMastodonClient({
+      origin,
+      fetch: pendingFetch,
+    });
+    const pending = await pendingClient.readReplyContext("token-1", "status-1");
+    expect(pending).toMatchObject({
+      asyncRefresh: { pending: true, retryAfterSeconds: 7 },
+      saturated: true,
+    });
+    expect(JSON.stringify(pending)).not.toContain("private-content");
+    expect(MASTODON_REPLY_CONTEXT_TIMEOUT_MS).toBe(30_000);
+    expect(MASTODON_REPLY_CONTEXT_MAX_BYTES).toBe(64 * 1024 * 1024);
+  });
+
+  it("rejects an oversized reply context with a content-free permanent code", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ domain: "identity.example" }))
+      .mockResolvedValueOnce(
+        json({ ancestors: [], descendants: [] }, 200, {
+          "content-length": String(MASTODON_REPLY_CONTEXT_MAX_BYTES + 1),
+        }),
+      );
+    const client = createRemoteMastodonClient({
+      origin,
+      trustedApiOrigin: origin,
+      fetch,
+    });
+
+    await expect(
+      client.readReplyContext("token-1", "status-1"),
+    ).rejects.toMatchObject({
+      code: "remote_response_too_large",
+      message: "remote_response_too_large",
     });
   });
 
